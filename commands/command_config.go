@@ -16,6 +16,7 @@ package commands
 import (
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -109,6 +110,7 @@ type CmdConfig struct {
 	ActionGateway       func() do.ActionGatewayService
 	Secrets             func() do.SecretsService
 	Signals             func() do.SignalsService
+	Ask                 func() do.AskService
 }
 
 // NewCmdConfig creates an instance of a CmdConfig.
@@ -213,6 +215,15 @@ func NewCmdConfig(ns string, dc doctl.Config, out io.Writer, args []string, init
 			c.ActionGateway = func() do.ActionGatewayService { return do.NewActionGatewayService(godoClient) }
 			c.Secrets = func() do.SecretsService { return do.NewSecretsService(godoClient) }
 			c.Signals = func() do.SignalsService { return do.NewSignalsService(godoClient) }
+			c.Ask = func() do.AskService {
+				// A retry would ask the question again and bill it twice, and
+				// the backoff would wait out the service's Retry-After silently.
+				askClient, err := c.Doit.GetGodoClient(Trace, false, accessToken)
+				if err != nil {
+					askClient = godoClient
+				}
+				return do.NewAskService(askClient, os.Getenv("DOCTL_ASK_URL"))
+			}
 			return nil
 		},
 
