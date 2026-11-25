@@ -15,8 +15,6 @@ package commands
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -24,8 +22,6 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/digitalocean/doctl"
 	"github.com/digitalocean/doctl/commands/displayers"
@@ -36,19 +32,7 @@ import (
 
 // addSandboxCommandCmds adds `exec` and the `command` group to `doctl sandbox`.
 func addSandboxCommandCmds(parent *Command) {
-	cmdExec := CmdBuilder(parent, RunSandboxExec, "exec <sandbox-id> -- <command> [args...]",
-		"Run a command in a sandbox",
-		"Runs an executable in a sandbox, streams its output and exits with a non-zero status when the command does. "+
-			"The command is an executable and its arguments, not a shell string: use `-- bash -lc '...'` for a shell. "+
-			"Output can only be read while the command runs, so doctl holds the command until it has attached to the output, which also makes fast commands such as `echo` safe.",
-		Writer)
-	AddStringFlag(cmdExec, doctl.ArgSandboxCwd, "", "", "The working directory of the command")
-	AddStringArrayFlag(cmdExec, doctl.ArgSandboxEnv, "", nil,
-		"An environment variable for the command, in `KEY=VALUE` form. Repeatable")
-	AddIntFlag(cmdExec, doctl.ArgSandboxTimeout, "", 0, "Kill the command after this many seconds. Zero means no timeout")
-	AddBoolFlag(cmdExec, doctl.ArgSandboxStdin, "", false, "Send this terminal's standard input to the command")
-	cmdExec.Example = "The following example runs a shell command: doctl sandbox exec 01a0ef1a-d873-793d-ae6a-5dd6239be62a -- bash -lc 'echo hello'\n\n" +
-		"The following example pipes a file to a command: cat data.txt | doctl sandbox exec 01a0ef1a-d873-793d-ae6a-5dd6239be62a --stdin -- wc -l"
+	addSandboxExecCmd(parent)
 
 	cmd := &Command{
 		Command: &cobra.Command{
@@ -81,92 +65,6 @@ func addSandboxCommandCmds(parent *Command) {
 	cmdKill.Example = "The following example force-stops process 42: doctl sandbox command kill 01a0ef1a-d873-793d-ae6a-5dd6239be62a 42 --signal kill"
 }
 
-// RunSandboxExec starts a command and streams its output.
-func RunSandboxExec(c *CmdConfig) error {
-	if len(c.Args) < 2 {
-		return doctl.NewMissingArgsErr(c.NS)
-	}
-	id, argv := c.Args[0], c.Args[1:]
-
-	cwd, err := c.Doit.GetString(c.NS, doctl.ArgSandboxCwd)
-	if err != nil {
-		return err
-	}
-	pairs, err := c.Doit.GetStringSlice(c.NS, doctl.ArgSandboxEnv)
-	if err != nil {
-		return err
-	}
-	env, err := parseEnvPairs(pairs)
-	if err != nil {
-		return err
-	}
-	timeout, err := c.Doit.GetInt(c.NS, doctl.ArgSandboxTimeout)
-	if err != nil {
-		return err
-	}
-	if timeout < 0 {
-		return errors.New("--timeout must not be negative")
-	}
-	withStdin, err := c.Doit.GetBool(c.NS, doctl.ArgSandboxStdin)
-	if err != nil {
-		return err
-	}
-
-	// Output can only be read while the command runs, so a short command can
-	// exit before the stream attaches. The gate holds it until doctl has
-	// attached; see gatedArgs.
-	gate := newGatePath()
-	req := &godo.SandboxCommandStartRequest{
-		Cmd:            "sh",
-		Args:           gatedArgs(gate, argv),
-		Cwd:            cwd,
-		Stdin:          withStdin,
-		TimeoutSeconds: int64(timeout),
-	}
-	if len(env) > 0 {
-		req.EnvVars = env
-	}
-
-	svc := c.Sandboxes()
-	pid, err := svc.StartCommand(id, req)
-	if err != nil {
-		return err
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-
-	if withStdin {
-		go forwardStdin(svc, id, pid, os.Stdin)
-	}
-
-	var once sync.Once
-	release := func() {
-		once.Do(func() {
-			if _, err := svc.StartCommand(id, &godo.SandboxCommandStartRequest{Cmd: "touch", Args: []string{gate}}); err != nil {
-				fmt.Fprintf(os.Stderr, "warning: could not release the command, it starts after %s: %v\n", gateMaxWait, err)
-			}
-		})
-	}
-	// Fallback for a stream that only returns once the command prints.
-	timer := time.AfterFunc(gateReleaseAfter, release)
-	defer timer.Stop()
-
-	code, err := streamSandboxCommand(ctx, svc, id, pid, c.Out, os.Stderr, release)
-	if err != nil {
-		if ctx.Err() != nil {
-			// Ctrl-C: ask the command to stop rather than leave it running.
-			_ = svc.SignalCommand(id, pid, godo.SandboxCommandSignalTerm)
-			return errors.New("interrupted; sent SIGTERM to the command")
-		}
-		return err
-	}
-	if code != 0 {
-		return fmt.Errorf("command exited with code %d", code)
-	}
-	return nil
-}
-
 // RunSandboxCommandList lists the commands running in a sandbox.
 func RunSandboxCommandList(c *CmdConfig) error {
 	if err := ensureOneArg(c); err != nil {
@@ -188,7 +86,7 @@ func RunSandboxCommandAttach(c *CmdConfig) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	code, err := streamSandboxCommand(ctx, c.Sandboxes(), id, pid, c.Out, os.Stderr, nil)
+	code, err := streamSandboxCommand(ctx, c.Sandboxes(), id, pid, c.Out, os.Stderr)
 	if err != nil {
 		if ctx.Err() != nil {
 			return errors.New("detached; the command is still running")
@@ -248,9 +146,7 @@ func parseSandboxSignal(value string) (godo.SandboxCommandSignal, error) {
 // streamSandboxCommand copies a command's output to stdout and stderr until it
 // exits, and returns its exit code. A stream that ends without an exit event is
 // an error: the outcome is unknown.
-// streamSandboxCommand copies a command's output until it exits. onAttach, if
-// set, runs once the stream is open.
-func streamSandboxCommand(ctx context.Context, svc do.SandboxesService, id string, pid int64, stdout, stderr io.Writer, onAttach func()) (int32, error) {
+func streamSandboxCommand(ctx context.Context, svc do.SandboxesService, id string, pid int64, stdout, stderr io.Writer) (int32, error) {
 	stream, err := svc.StreamCommand(ctx, id, pid)
 	if err != nil {
 		var apiErr *godo.ErrorResponse
@@ -260,9 +156,6 @@ func streamSandboxCommand(ctx context.Context, svc do.SandboxesService, id strin
 		return 0, err
 	}
 	defer stream.Close()
-	if onAttach != nil {
-		onAttach()
-	}
 
 	for {
 		ev, err := stream.Next()
@@ -288,46 +181,4 @@ func streamSandboxCommand(ctx context.Context, svc do.SandboxesService, id strin
 			return ev.Exit.ExitCode, nil
 		}
 	}
-}
-
-// forwardStdin sends r to the command's stdin in chunks, then closes it.
-func forwardStdin(svc do.SandboxesService, id string, pid int64, r io.Reader) {
-	buf := make([]byte, 32*1024)
-	for {
-		n, err := r.Read(buf)
-		if n > 0 {
-			if werr := svc.WriteCommandStdin(id, pid, append([]byte(nil), buf[:n]...), false); werr != nil {
-				fmt.Fprintf(os.Stderr, "warning: writing to the command's stdin failed: %v\n", werr)
-				return
-			}
-		}
-		if err != nil {
-			_ = svc.WriteCommandStdin(id, pid, nil, true)
-			return
-		}
-	}
-}
-
-const (
-	// gateReleaseAfter releases a gated command when the stream has not opened yet.
-	gateReleaseAfter = 3 * time.Second
-	// gateMaxWait is how long a gated command waits before it runs anyway.
-	gateMaxWait = 30 * time.Second
-)
-
-// gateScript waits for the file named by $1, deletes it, and then replaces
-// itself with the rest of the arguments, so argv, cwd, env and stdin reach
-// the command unchanged. It polls every 50 ms, up to gateMaxWait.
-const gateScript = `g=$1; shift; i=0; while [ ! -e "$g" ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done; rm -f "$g"; exec "$@"`
-
-// gatedArgs are the sh arguments that run argv behind the gate file.
-func gatedArgs(gate string, argv []string) []string {
-	return append([]string{"-c", gateScript, "doctl-gate", gate}, argv...)
-}
-
-// newGatePath returns a unique gate file path. Tests replace it.
-var newGatePath = func() string {
-	b := make([]byte, 8)
-	_, _ = rand.Read(b)
-	return "/tmp/.doctl-gate-" + hex.EncodeToString(b)
 }

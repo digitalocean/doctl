@@ -43,6 +43,10 @@ type SandboxesService interface {
 	SignalCommand(sandboxID string, pid int64, signal godo.SandboxCommandSignal) error
 	WriteCommandStdin(sandboxID string, pid int64, data []byte, eof bool) error
 
+	StartExec(ctx context.Context, sandboxID string, req *godo.SandboxExecStartRequest) (SandboxExecStream, error)
+	WriteExecStdin(ctx context.Context, sandboxID, execID string, data []byte, offset int64, eof bool) (int64, error)
+	ResizeExec(ctx context.Context, sandboxID, execID string, rows, cols int64) error
+
 	ListTemplates() (SandboxTemplates, error)
 	GetTemplate(templateID string) (*SandboxTemplate, error)
 	CreateTemplate(req *godo.SandboxTemplateCreateRequest) (*SandboxTemplate, error)
@@ -55,6 +59,33 @@ type SandboxesService interface {
 	GetSnapshot(snapshotID string) (*SandboxSnapshot, error)
 	CreateSnapshot(sandboxID string, req *godo.SandboxSnapshotCreateRequest) (*SandboxSnapshot, error)
 	DeleteSnapshot(snapshotID string) error
+
+	UploadFile(sandboxID string, req *godo.SandboxFileUploadRequest) (*SandboxFileUpload, error)
+	DownloadFile(sandboxID string, req *godo.SandboxFileDownloadRequest) ([]byte, error)
+	ListFiles(sandboxID, path string, depth int) (SandboxFileEntries, error)
+	GetFileInfo(sandboxID, path string) (*SandboxFileEntry, error)
+	FileExists(sandboxID, path string) (bool, error)
+	MakeDirectory(sandboxID, path string) (*SandboxDirectoryCreated, error)
+	MoveFile(sandboxID, source, destination string) (*SandboxFileEntry, error)
+	RemoveFile(sandboxID, path string) error
+}
+
+// SandboxFileEntry wraps a godo SandboxFileEntry.
+type SandboxFileEntry struct {
+	*godo.SandboxFileEntry
+}
+
+// SandboxFileEntries is a slice of SandboxFileEntry.
+type SandboxFileEntries []SandboxFileEntry
+
+// SandboxFileUpload wraps a godo SandboxFileUpload.
+type SandboxFileUpload struct {
+	*godo.SandboxFileUpload
+}
+
+// SandboxDirectoryCreated wraps a godo SandboxDirectoryCreated.
+type SandboxDirectoryCreated struct {
+	*godo.SandboxDirectoryCreated
 }
 
 // SandboxSnapshot wraps a godo SandboxSnapshot.
@@ -93,6 +124,13 @@ type SandboxCommands []SandboxCommand
 // io.EOF when the stream ends. Close it when done.
 type SandboxCommandStream interface {
 	Next() (*godo.SandboxCommandEvent, error)
+	Close() error
+}
+
+// SandboxExecStream reads the events of an exec. Next returns io.EOF when the
+// stream ends. Close it when done.
+type SandboxExecStream interface {
+	Next() (*godo.SandboxExecEvent, error)
 	Close() error
 }
 
@@ -197,6 +235,25 @@ func (s *sandboxesService) SignalCommand(sandboxID string, pid int64, signal god
 func (s *sandboxesService) WriteCommandStdin(sandboxID string, pid int64, data []byte, eof bool) error {
 	_, err := s.client.Sandboxes.WriteCommandStdin(context.TODO(), sandboxID, pid,
 		&godo.SandboxCommandStdinRequest{Data: data, EOF: eof})
+	return err
+}
+
+func (s *sandboxesService) StartExec(ctx context.Context, sandboxID string, req *godo.SandboxExecStartRequest) (SandboxExecStream, error) {
+	stream, _, err := s.client.Sandboxes.StartExec(ctx, sandboxID, req)
+	if err != nil {
+		return nil, err
+	}
+	return stream, nil
+}
+
+func (s *sandboxesService) WriteExecStdin(ctx context.Context, sandboxID, execID string, data []byte, offset int64, eof bool) (int64, error) {
+	n, _, err := s.client.Sandboxes.WriteExecStdin(ctx, sandboxID, execID,
+		&godo.SandboxExecStdinRequest{Data: data, Offset: offset, EOF: eof})
+	return n, err
+}
+
+func (s *sandboxesService) ResizeExec(ctx context.Context, sandboxID, execID string, rows, cols int64) error {
+	_, err := s.client.Sandboxes.ResizeExec(ctx, sandboxID, execID, rows, cols)
 	return err
 }
 
@@ -315,5 +372,66 @@ func (s *sandboxesService) CreateSnapshot(sandboxID string, req *godo.SandboxSna
 
 func (s *sandboxesService) DeleteSnapshot(snapshotID string) error {
 	_, err := s.client.Sandboxes.DeleteSnapshot(context.TODO(), snapshotID)
+	return err
+}
+
+func (s *sandboxesService) UploadFile(sandboxID string, req *godo.SandboxFileUploadRequest) (*SandboxFileUpload, error) {
+	up, _, err := s.client.Sandboxes.UploadFile(context.TODO(), sandboxID, req)
+	if err != nil {
+		return nil, err
+	}
+	return &SandboxFileUpload{SandboxFileUpload: up}, nil
+}
+
+// DownloadFile returns the payload of a download. godo has already checked it
+// against the integrity footer and stripped the footer.
+func (s *sandboxesService) DownloadFile(sandboxID string, req *godo.SandboxFileDownloadRequest) ([]byte, error) {
+	data, _, err := s.client.Sandboxes.DownloadFile(context.TODO(), sandboxID, req)
+	return data, err
+}
+
+func (s *sandboxesService) ListFiles(sandboxID, path string, depth int) (SandboxFileEntries, error) {
+	list, _, err := s.client.Sandboxes.ListFiles(context.TODO(), sandboxID, path, depth)
+	if err != nil {
+		return nil, err
+	}
+	out := make(SandboxFileEntries, len(list))
+	for i := range list {
+		out[i] = SandboxFileEntry{SandboxFileEntry: &list[i]}
+	}
+	return out, nil
+}
+
+func (s *sandboxesService) GetFileInfo(sandboxID, path string) (*SandboxFileEntry, error) {
+	e, _, err := s.client.Sandboxes.GetFileInfo(context.TODO(), sandboxID, path)
+	if err != nil {
+		return nil, err
+	}
+	return &SandboxFileEntry{SandboxFileEntry: e}, nil
+}
+
+func (s *sandboxesService) FileExists(sandboxID, path string) (bool, error) {
+	ok, _, err := s.client.Sandboxes.FileExists(context.TODO(), sandboxID, path)
+	return ok, err
+}
+
+func (s *sandboxesService) MakeDirectory(sandboxID, path string) (*SandboxDirectoryCreated, error) {
+	d, _, err := s.client.Sandboxes.MakeDirectory(context.TODO(), sandboxID, path)
+	if err != nil {
+		return nil, err
+	}
+	return &SandboxDirectoryCreated{SandboxDirectoryCreated: d}, nil
+}
+
+func (s *sandboxesService) MoveFile(sandboxID, source, destination string) (*SandboxFileEntry, error) {
+	e, _, err := s.client.Sandboxes.MoveFile(context.TODO(), sandboxID, source, destination)
+	if err != nil {
+		return nil, err
+	}
+	return &SandboxFileEntry{SandboxFileEntry: e}, nil
+}
+
+func (s *sandboxesService) RemoveFile(sandboxID, path string) error {
+	_, err := s.client.Sandboxes.RemoveFile(context.TODO(), sandboxID, path)
 	return err
 }
