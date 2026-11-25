@@ -609,6 +609,9 @@ const (
 	// ArgSandboxStdin forwards the local stdin to a sandbox command.
 	ArgSandboxStdin = "stdin"
 
+	// ArgSandboxTTY runs a sandbox command on a pseudo-terminal.
+	ArgSandboxTTY = "tty"
+
 	// ArgSandboxTimeout kills a sandbox command after this many seconds.
 	ArgSandboxTimeout = "timeout"
 
@@ -629,6 +632,15 @@ const (
 
 	// ArgSandboxID filters `sandbox snapshot list` to the snapshots of one sandbox.
 	ArgSandboxID = "sandbox-id"
+
+	// ArgSandboxFilesDepth is how many directory levels `sandbox files list` lists.
+	ArgSandboxFilesDepth = "depth"
+
+	// ArgSandboxFilesArchive makes `sandbox files download` fetch a tar archive.
+	ArgSandboxFilesArchive = "archive"
+
+	// ArgSandboxFilesExtract makes `sandbox files download --archive` extract the archive locally.
+	ArgSandboxFilesExtract = "extract"
 
 	// ArgForce forces confirmation on actions
 	ArgForce = "force"

@@ -298,3 +298,154 @@ func FormatSandboxSnapshotSize(bytes uint64) string {
 	}
 	return fmt.Sprintf("%.1f %ciB", float64(bytes)/float64(div), "KMGTPE"[exp])
 }
+
+// SandboxFile displays the files, directories and symlinks of a sandbox.
+type SandboxFile struct {
+	Entries do.SandboxFileEntries
+}
+
+var _ Displayable = &SandboxFile{}
+
+func (s *SandboxFile) JSON(out io.Writer) error {
+	return writeJSON(s.Entries, out)
+}
+
+func (s *SandboxFile) Cols() []string {
+	return []string{"Name", "Type", "Size", "Permissions", "Owner", "Modified", "Path"}
+}
+
+func (s *SandboxFile) ColMap() map[string]string {
+	return map[string]string{
+		"Name":          "Name",
+		"Type":          "Type",
+		"Size":          "Size",
+		"Permissions":   "Permissions",
+		"Owner":         "Owner",
+		"Group":         "Group",
+		"Modified":      "Modified At",
+		"Path":          "Path",
+		"SymlinkTarget": "Symlink Target",
+	}
+}
+
+func (s *SandboxFile) KV() []map[string]any {
+	out := make([]map[string]any, 0, len(s.Entries))
+	for _, e := range s.Entries {
+		out = append(out, sandboxFileEntryKV(e.SandboxFileEntry))
+	}
+	return out
+}
+
+func sandboxFileEntryKV(e *godo.SandboxFileEntry) map[string]any {
+	return map[string]any{
+		"Name":          e.Name,
+		"Type":          FormatSandboxFileEntryType(e.Type),
+		"Size":          e.Size,
+		"Permissions":   e.Permissions,
+		"Owner":         e.Owner,
+		"Group":         e.Group,
+		"Modified":      formatSandboxFileTime(e.ModifiedTime),
+		"Path":          e.Path,
+		"SymlinkTarget": e.SymlinkTarget,
+	}
+}
+
+func formatSandboxFileTime(t godo.Timestamp) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
+
+// FormatSandboxFileEntryType shortens an API type such as
+// FILE_ENTRY_TYPE_DIRECTORY to directory. JSON output keeps the API value.
+func FormatSandboxFileEntryType(t godo.SandboxFileEntryType) string {
+	return formatSandboxStatus(string(t), "FILE_ENTRY_TYPE_")
+}
+
+// SandboxDirectoryCreated displays the result of `sandbox files mkdir`.
+type SandboxDirectoryCreated struct {
+	Directory do.SandboxDirectoryCreated
+}
+
+var _ Displayable = &SandboxDirectoryCreated{}
+
+func (s *SandboxDirectoryCreated) JSON(out io.Writer) error {
+	return writeJSON(s.Directory, out)
+}
+
+func (s *SandboxDirectoryCreated) Cols() []string {
+	return []string{"Path", "Created", "Permissions", "Owner", "Modified"}
+}
+
+func (s *SandboxDirectoryCreated) ColMap() map[string]string {
+	m := (&SandboxFile{}).ColMap()
+	m["Created"] = "Created"
+	return m
+}
+
+func (s *SandboxDirectoryCreated) KV() []map[string]any {
+	if s.Directory.SandboxDirectoryCreated == nil {
+		return nil
+	}
+	kv := sandboxFileEntryKV(&s.Directory.Entry)
+	kv["Created"] = s.Directory.Created
+	return []map[string]any{kv}
+}
+
+// SandboxFileUpload displays the result of `sandbox files upload`.
+type SandboxFileUpload struct {
+	Upload do.SandboxFileUpload
+}
+
+var _ Displayable = &SandboxFileUpload{}
+
+func (s *SandboxFileUpload) JSON(out io.Writer) error {
+	return writeJSON(s.Upload, out)
+}
+
+func (s *SandboxFileUpload) Cols() []string {
+	return []string{"Path", "BytesWritten"}
+}
+
+func (s *SandboxFileUpload) ColMap() map[string]string {
+	return map[string]string{
+		"Path":         "Path",
+		"BytesWritten": "Bytes Written",
+	}
+}
+
+func (s *SandboxFileUpload) KV() []map[string]any {
+	if s.Upload.SandboxFileUpload == nil {
+		return nil
+	}
+	return []map[string]any{{
+		"Path":         s.Upload.Path,
+		"BytesWritten": s.Upload.BytesWritten,
+	}}
+}
+
+// SandboxFileExists displays the result of `sandbox files exists` as JSON.
+// Text output is the bare true or false, printed by the command.
+type SandboxFileExists struct {
+	Path   string `json:"path"`
+	Exists bool   `json:"exists"`
+}
+
+var _ Displayable = &SandboxFileExists{}
+
+func (s *SandboxFileExists) JSON(out io.Writer) error {
+	return writeJSON(s, out)
+}
+
+func (s *SandboxFileExists) Cols() []string {
+	return []string{"Exists"}
+}
+
+func (s *SandboxFileExists) ColMap() map[string]string {
+	return map[string]string{"Path": "Path", "Exists": "Exists"}
+}
+
+func (s *SandboxFileExists) KV() []map[string]any {
+	return []map[string]any{{"Path": s.Path, "Exists": s.Exists}}
+}

@@ -100,6 +100,7 @@ func Sandbox() *Command {
 	addSandboxCommandCmds(cmd)
 	addSandboxTemplateCmds(cmd)
 	addSandboxSnapshotCmds(cmd)
+	addSandboxFilesCmds(cmd)
 
 	return cmd
 }

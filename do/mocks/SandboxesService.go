@@ -129,6 +129,36 @@ func (mr *MockSandboxesServiceMockRecorder) DeleteTemplate(templateID any) *gomo
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteTemplate", reflect.TypeOf((*MockSandboxesService)(nil).DeleteTemplate), templateID)
 }
 
+// DownloadFile mocks base method.
+func (m *MockSandboxesService) DownloadFile(sandboxID string, req *godo.SandboxFileDownloadRequest) ([]byte, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DownloadFile", sandboxID, req)
+	ret0, _ := ret[0].([]byte)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DownloadFile indicates an expected call of DownloadFile.
+func (mr *MockSandboxesServiceMockRecorder) DownloadFile(sandboxID, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DownloadFile", reflect.TypeOf((*MockSandboxesService)(nil).DownloadFile), sandboxID, req)
+}
+
+// FileExists mocks base method.
+func (m *MockSandboxesService) FileExists(sandboxID, path string) (bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FileExists", sandboxID, path)
+	ret0, _ := ret[0].(bool)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FileExists indicates an expected call of FileExists.
+func (mr *MockSandboxesServiceMockRecorder) FileExists(sandboxID, path any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FileExists", reflect.TypeOf((*MockSandboxesService)(nil).FileExists), sandboxID, path)
+}
+
 // Get mocks base method.
 func (m *MockSandboxesService) Get(sandboxID string) (*do.Sandbox, error) {
 	m.ctrl.T.Helper()
@@ -142,6 +172,21 @@ func (m *MockSandboxesService) Get(sandboxID string) (*do.Sandbox, error) {
 func (mr *MockSandboxesServiceMockRecorder) Get(sandboxID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Get", reflect.TypeOf((*MockSandboxesService)(nil).Get), sandboxID)
+}
+
+// GetFileInfo mocks base method.
+func (m *MockSandboxesService) GetFileInfo(sandboxID, path string) (*do.SandboxFileEntry, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetFileInfo", sandboxID, path)
+	ret0, _ := ret[0].(*do.SandboxFileEntry)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetFileInfo indicates an expected call of GetFileInfo.
+func (mr *MockSandboxesServiceMockRecorder) GetFileInfo(sandboxID, path any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetFileInfo", reflect.TypeOf((*MockSandboxesService)(nil).GetFileInfo), sandboxID, path)
 }
 
 // GetSnapshot mocks base method.
@@ -219,6 +264,21 @@ func (mr *MockSandboxesServiceMockRecorder) ListCommands(sandboxID any) *gomock.
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListCommands", reflect.TypeOf((*MockSandboxesService)(nil).ListCommands), sandboxID)
 }
 
+// ListFiles mocks base method.
+func (m *MockSandboxesService) ListFiles(sandboxID, path string, depth int) (do.SandboxFileEntries, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListFiles", sandboxID, path, depth)
+	ret0, _ := ret[0].(do.SandboxFileEntries)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListFiles indicates an expected call of ListFiles.
+func (mr *MockSandboxesServiceMockRecorder) ListFiles(sandboxID, path, depth any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListFiles", reflect.TypeOf((*MockSandboxesService)(nil).ListFiles), sandboxID, path, depth)
+}
+
 // ListSnapshots mocks base method.
 func (m *MockSandboxesService) ListSnapshots(sandboxID string) (do.SandboxSnapshots, error) {
 	m.ctrl.T.Helper()
@@ -264,6 +324,36 @@ func (mr *MockSandboxesServiceMockRecorder) ListTemplates() *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListTemplates", reflect.TypeOf((*MockSandboxesService)(nil).ListTemplates))
 }
 
+// MakeDirectory mocks base method.
+func (m *MockSandboxesService) MakeDirectory(sandboxID, path string) (*do.SandboxDirectoryCreated, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "MakeDirectory", sandboxID, path)
+	ret0, _ := ret[0].(*do.SandboxDirectoryCreated)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// MakeDirectory indicates an expected call of MakeDirectory.
+func (mr *MockSandboxesServiceMockRecorder) MakeDirectory(sandboxID, path any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MakeDirectory", reflect.TypeOf((*MockSandboxesService)(nil).MakeDirectory), sandboxID, path)
+}
+
+// MoveFile mocks base method.
+func (m *MockSandboxesService) MoveFile(sandboxID, source, destination string) (*do.SandboxFileEntry, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "MoveFile", sandboxID, source, destination)
+	ret0, _ := ret[0].(*do.SandboxFileEntry)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// MoveFile indicates an expected call of MoveFile.
+func (mr *MockSandboxesServiceMockRecorder) MoveFile(sandboxID, source, destination any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "MoveFile", reflect.TypeOf((*MockSandboxesService)(nil).MoveFile), sandboxID, source, destination)
+}
+
 // Pause mocks base method.
 func (m *MockSandboxesService) Pause(sandboxID string) (*do.Sandbox, error) {
 	m.ctrl.T.Helper()
@@ -277,6 +367,34 @@ func (m *MockSandboxesService) Pause(sandboxID string) (*do.Sandbox, error) {
 func (mr *MockSandboxesServiceMockRecorder) Pause(sandboxID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Pause", reflect.TypeOf((*MockSandboxesService)(nil).Pause), sandboxID)
+}
+
+// RemoveFile mocks base method.
+func (m *MockSandboxesService) RemoveFile(sandboxID, path string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RemoveFile", sandboxID, path)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// RemoveFile indicates an expected call of RemoveFile.
+func (mr *MockSandboxesServiceMockRecorder) RemoveFile(sandboxID, path any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RemoveFile", reflect.TypeOf((*MockSandboxesService)(nil).RemoveFile), sandboxID, path)
+}
+
+// ResizeExec mocks base method.
+func (m *MockSandboxesService) ResizeExec(ctx context.Context, sandboxID, execID string, rows, cols int64) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ResizeExec", ctx, sandboxID, execID, rows, cols)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ResizeExec indicates an expected call of ResizeExec.
+func (mr *MockSandboxesServiceMockRecorder) ResizeExec(ctx, sandboxID, execID, rows, cols any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ResizeExec", reflect.TypeOf((*MockSandboxesService)(nil).ResizeExec), ctx, sandboxID, execID, rows, cols)
 }
 
 // Resume mocks base method.
@@ -323,6 +441,21 @@ func (mr *MockSandboxesServiceMockRecorder) StartCommand(sandboxID, req any) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StartCommand", reflect.TypeOf((*MockSandboxesService)(nil).StartCommand), sandboxID, req)
 }
 
+// StartExec mocks base method.
+func (m *MockSandboxesService) StartExec(ctx context.Context, sandboxID string, req *godo.SandboxExecStartRequest) (do.SandboxExecStream, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "StartExec", ctx, sandboxID, req)
+	ret0, _ := ret[0].(do.SandboxExecStream)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// StartExec indicates an expected call of StartExec.
+func (mr *MockSandboxesServiceMockRecorder) StartExec(ctx, sandboxID, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StartExec", reflect.TypeOf((*MockSandboxesService)(nil).StartExec), ctx, sandboxID, req)
+}
+
 // StreamCommand mocks base method.
 func (m *MockSandboxesService) StreamCommand(ctx context.Context, sandboxID string, pid int64) (do.SandboxCommandStream, error) {
 	m.ctrl.T.Helper()
@@ -353,6 +486,21 @@ func (mr *MockSandboxesServiceMockRecorder) UpdateTemplate(templateID, req any) 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateTemplate", reflect.TypeOf((*MockSandboxesService)(nil).UpdateTemplate), templateID, req)
 }
 
+// UploadFile mocks base method.
+func (m *MockSandboxesService) UploadFile(sandboxID string, req *godo.SandboxFileUploadRequest) (*do.SandboxFileUpload, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UploadFile", sandboxID, req)
+	ret0, _ := ret[0].(*do.SandboxFileUpload)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UploadFile indicates an expected call of UploadFile.
+func (mr *MockSandboxesServiceMockRecorder) UploadFile(sandboxID, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UploadFile", reflect.TypeOf((*MockSandboxesService)(nil).UploadFile), sandboxID, req)
+}
+
 // WriteCommandStdin mocks base method.
 func (m *MockSandboxesService) WriteCommandStdin(sandboxID string, pid int64, data []byte, eof bool) error {
 	m.ctrl.T.Helper()
@@ -365,6 +513,21 @@ func (m *MockSandboxesService) WriteCommandStdin(sandboxID string, pid int64, da
 func (mr *MockSandboxesServiceMockRecorder) WriteCommandStdin(sandboxID, pid, data, eof any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WriteCommandStdin", reflect.TypeOf((*MockSandboxesService)(nil).WriteCommandStdin), sandboxID, pid, data, eof)
+}
+
+// WriteExecStdin mocks base method.
+func (m *MockSandboxesService) WriteExecStdin(ctx context.Context, sandboxID, execID string, data []byte, offset int64, eof bool) (int64, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "WriteExecStdin", ctx, sandboxID, execID, data, offset, eof)
+	ret0, _ := ret[0].(int64)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// WriteExecStdin indicates an expected call of WriteExecStdin.
+func (mr *MockSandboxesServiceMockRecorder) WriteExecStdin(ctx, sandboxID, execID, data, offset, eof any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "WriteExecStdin", reflect.TypeOf((*MockSandboxesService)(nil).WriteExecStdin), ctx, sandboxID, execID, data, offset, eof)
 }
 
 // MockSandboxCommandStream is a mock of SandboxCommandStream interface.
@@ -418,4 +581,57 @@ func (m *MockSandboxCommandStream) Next() (*godo.SandboxCommandEvent, error) {
 func (mr *MockSandboxCommandStreamMockRecorder) Next() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Next", reflect.TypeOf((*MockSandboxCommandStream)(nil).Next))
+}
+
+// MockSandboxExecStream is a mock of SandboxExecStream interface.
+type MockSandboxExecStream struct {
+	ctrl     *gomock.Controller
+	recorder *MockSandboxExecStreamMockRecorder
+	isgomock struct{}
+}
+
+// MockSandboxExecStreamMockRecorder is the mock recorder for MockSandboxExecStream.
+type MockSandboxExecStreamMockRecorder struct {
+	mock *MockSandboxExecStream
+}
+
+// NewMockSandboxExecStream creates a new mock instance.
+func NewMockSandboxExecStream(ctrl *gomock.Controller) *MockSandboxExecStream {
+	mock := &MockSandboxExecStream{ctrl: ctrl}
+	mock.recorder = &MockSandboxExecStreamMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockSandboxExecStream) EXPECT() *MockSandboxExecStreamMockRecorder {
+	return m.recorder
+}
+
+// Close mocks base method.
+func (m *MockSandboxExecStream) Close() error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Close")
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// Close indicates an expected call of Close.
+func (mr *MockSandboxExecStreamMockRecorder) Close() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Close", reflect.TypeOf((*MockSandboxExecStream)(nil).Close))
+}
+
+// Next mocks base method.
+func (m *MockSandboxExecStream) Next() (*godo.SandboxExecEvent, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Next")
+	ret0, _ := ret[0].(*godo.SandboxExecEvent)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Next indicates an expected call of Next.
+func (mr *MockSandboxExecStreamMockRecorder) Next() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Next", reflect.TypeOf((*MockSandboxExecStream)(nil).Next))
 }

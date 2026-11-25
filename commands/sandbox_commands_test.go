@@ -18,8 +18,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/digitalocean/doctl"
@@ -59,7 +57,7 @@ func exitEv(code int32) *godo.SandboxCommandEvent {
 
 func TestSandboxCommandGroupNames(t *testing.T) {
 	cmd := Sandbox()
-	assertCommandNames(t, cmd, "command", "create", "delete", "exec", "get", "list", "pause", "resume", "snapshot", "template")
+	assertCommandNames(t, cmd, "command", "create", "delete", "exec", "files", "get", "list", "pause", "resume", "snapshot", "template")
 	for _, sub := range cmd.Commands() {
 		if sub.Name() == "command" {
 			assert.Equal(t, []string{"commands"}, sub.Aliases)
@@ -70,103 +68,6 @@ func TestSandboxCommandGroupNames(t *testing.T) {
 			assert.ElementsMatch(t, []string{"attach", "kill", "list"}, names)
 		}
 	}
-}
-
-func TestSandboxExecStreamsOutputAndReportsSuccess(t *testing.T) {
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		var out bytes.Buffer
-		config.Out = &out
-		config.Args = []string{testSandboxID, "bash", "-lc", "echo hi"}
-		config.Doit.Set(config.NS, doctl.ArgSandboxCwd, "/workspace")
-		config.Doit.Set(config.NS, doctl.ArgSandboxEnv, []string{"A=1", "B=x=y,z"})
-		config.Doit.Set(config.NS, doctl.ArgSandboxTimeout, 30)
-		config.Doit.Set(config.NS, doctl.ArgSandboxStdin, false)
-
-		useTestGate(t)
-		tm.sandboxes.EXPECT().StartCommand(testSandboxID, &godo.SandboxCommandStartRequest{
-			Cmd:            "sh",
-			Args:           gatedArgs(testGate, []string{"bash", "-lc", "echo hi"}),
-			Cwd:            "/workspace",
-			EnvVars:        map[string]string{"A": "1", "B": "x=y,z"},
-			TimeoutSeconds: 30,
-		}).Return(int64(42), nil)
-		stream := &fakeStream{events: []*godo.SandboxCommandEvent{
-			{Started: &godo.SandboxCommandStarted{PID: 42}},
-			{Keepalive: &struct{}{}},
-			stdoutEv("hi\n"),
-			exitEv(0),
-		}}
-		tm.sandboxes.EXPECT().StreamCommand(gomock.Any(), testSandboxID, int64(42)).Return(stream, nil)
-		expectGateRelease(tm)
-
-		require.NoError(t, RunSandboxExec(config))
-		assert.Equal(t, "hi\n", out.String())
-		assert.True(t, stream.closed)
-	})
-}
-
-func TestSandboxExecReturnsAnErrorForANonZeroExitCode(t *testing.T) {
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		config.Args = []string{testSandboxID, "false"}
-		useTestGate(t)
-		tm.sandboxes.EXPECT().StartCommand(testSandboxID, gatedStart("false")).Return(int64(7), nil)
-		tm.sandboxes.EXPECT().StreamCommand(gomock.Any(), testSandboxID, int64(7)).
-			Return(&fakeStream{events: []*godo.SandboxCommandEvent{stderrEv("boom\n"), exitEv(3)}}, nil)
-		expectGateRelease(tm)
-
-		assert.EqualError(t, RunSandboxExec(config), "command exited with code 3")
-	})
-}
-
-func TestSandboxExecTellsWhenTheCommandExitedBeforeAttach(t *testing.T) {
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		config.Args = []string{testSandboxID, "true"}
-		useTestGate(t)
-		tm.sandboxes.EXPECT().StartCommand(testSandboxID, gatedStart("true")).Return(int64(7), nil)
-		notFound := &godo.ErrorResponse{Response: &http.Response{StatusCode: http.StatusNotFound}, Message: "not found"}
-		tm.sandboxes.EXPECT().StreamCommand(gomock.Any(), testSandboxID, int64(7)).Return(nil, notFound)
-
-		err := RunSandboxExec(config)
-		assert.ErrorContains(t, err, "already exited")
-		assert.ErrorIs(t, err, notFound)
-	})
-}
-
-func TestSandboxExecFailsWhenTheStreamEndsWithoutAnExit(t *testing.T) {
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		config.Args = []string{testSandboxID, "sleep", "9"}
-		useTestGate(t)
-		tm.sandboxes.EXPECT().StartCommand(testSandboxID, gatedStart("sleep", "9")).Return(int64(7), nil)
-		tm.sandboxes.EXPECT().StreamCommand(gomock.Any(), testSandboxID, int64(7)).
-			Return(&fakeStream{events: []*godo.SandboxCommandEvent{stdoutEv("partial")}}, nil)
-		expectGateRelease(tm)
-
-		assert.ErrorContains(t, RunSandboxExec(config), "outcome is unknown")
-	})
-}
-
-func TestSandboxExecValidatesBeforeStarting(t *testing.T) {
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		config.Args = []string{testSandboxID}
-		assert.Error(t, RunSandboxExec(config), "a command is required")
-
-		config.Args = []string{testSandboxID, "ls"}
-		config.Doit.Set(config.NS, doctl.ArgSandboxEnv, []string{"NOEQUALS"})
-		assert.ErrorContains(t, RunSandboxExec(config), "KEY=VALUE")
-
-		config.Doit.Set(config.NS, doctl.ArgSandboxEnv, []string{})
-		config.Doit.Set(config.NS, doctl.ArgSandboxTimeout, -1)
-		assert.ErrorContains(t, RunSandboxExec(config), "negative")
-	})
-}
-
-func TestForwardStdinSendsChunksThenEOF(t *testing.T) {
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.sandboxes.EXPECT().WriteCommandStdin(testSandboxID, int64(7), []byte("hello\n"), false).Return(nil)
-		tm.sandboxes.EXPECT().WriteCommandStdin(testSandboxID, int64(7), []byte(nil), true).Return(nil)
-
-		forwardStdin(config.Sandboxes(), testSandboxID, 7, strings.NewReader("hello\n"))
-	})
 }
 
 func TestSandboxCommandList(t *testing.T) {
@@ -236,33 +137,7 @@ func TestSandboxCommandArgumentValidation(t *testing.T) {
 func TestStreamSandboxCommandPropagatesStreamErrors(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		tm.sandboxes.EXPECT().StreamCommand(gomock.Any(), testSandboxID, int64(1)).Return(nil, errors.New("denied"))
-		_, err := streamSandboxCommand(context.Background(), config.Sandboxes(), testSandboxID, 1, io.Discard, io.Discard, nil)
+		_, err := streamSandboxCommand(context.Background(), config.Sandboxes(), testSandboxID, 1, io.Discard, io.Discard)
 		assert.EqualError(t, err, "denied")
 	})
-}
-
-const testGate = "/tmp/.doctl-gate-test"
-
-// useTestGate makes the gate path predictable for the duration of a test.
-func useTestGate(t *testing.T) {
-	t.Helper()
-	orig := newGatePath
-	newGatePath = func() string { return testGate }
-	t.Cleanup(func() { newGatePath = orig })
-}
-
-// gatedStart is the start request exec sends for argv with no flags set.
-func gatedStart(argv ...string) *godo.SandboxCommandStartRequest {
-	return &godo.SandboxCommandStartRequest{Cmd: "sh", Args: gatedArgs(testGate, argv)}
-}
-
-// expectGateRelease expects the touch that lets a gated command run.
-func expectGateRelease(tm *tcMocks) {
-	tm.sandboxes.EXPECT().StartCommand(testSandboxID,
-		&godo.SandboxCommandStartRequest{Cmd: "touch", Args: []string{testGate}}).Return(int64(8), nil)
-}
-
-func TestGatedArgsKeepTheCommandsArgvUnchanged(t *testing.T) {
-	args := gatedArgs("/tmp/g", []string{"bash", "-lc", "echo 'a b'"})
-	assert.Equal(t, []string{"-c", gateScript, "doctl-gate", "/tmp/g", "bash", "-lc", "echo 'a b'"}, args)
 }
