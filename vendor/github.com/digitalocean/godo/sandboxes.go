@@ -28,6 +28,10 @@ type SandboxesService interface {
 	SignalCommand(context.Context, string, int64, SandboxCommandSignal) (*Response, error)
 	WriteCommandStdin(context.Context, string, int64, *SandboxCommandStdinRequest) (*Response, error)
 
+	StartExec(context.Context, string, *SandboxExecStartRequest) (*SandboxExecStream, *Response, error)
+	WriteExecStdin(context.Context, string, string, *SandboxExecStdinRequest) (int64, *Response, error)
+	ResizeExec(context.Context, string, string, int64, int64) (*Response, error)
+
 	ListTemplates(context.Context, *SandboxTemplateListOptions) (*SandboxTemplateList, *Response, error)
 	CreateTemplate(context.Context, *SandboxTemplateCreateRequest) (*SandboxTemplate, *Response, error)
 	GetTemplate(context.Context, string) (*SandboxTemplate, *Response, error)
@@ -39,6 +43,15 @@ type SandboxesService interface {
 	GetSnapshot(context.Context, string) (*SandboxSnapshot, *Response, error)
 	ListSnapshots(context.Context, *SandboxSnapshotListOptions) (*SandboxSnapshotList, *Response, error)
 	DeleteSnapshot(context.Context, string) (*Response, error)
+
+	UploadFile(context.Context, string, *SandboxFileUploadRequest) (*SandboxFileUpload, *Response, error)
+	DownloadFile(context.Context, string, *SandboxFileDownloadRequest) ([]byte, *Response, error)
+	ListFiles(context.Context, string, string, int) ([]SandboxFileEntry, *Response, error)
+	GetFileInfo(context.Context, string, string) (*SandboxFileEntry, *Response, error)
+	FileExists(context.Context, string, string) (bool, *Response, error)
+	MakeDirectory(context.Context, string, string) (*SandboxDirectoryCreated, *Response, error)
+	MoveFile(context.Context, string, string, string) (*SandboxFileEntry, *Response, error)
+	RemoveFile(context.Context, string, string) (*Response, error)
 }
 
 // SandboxesServiceOp handles communication with the sandbox related methods of
