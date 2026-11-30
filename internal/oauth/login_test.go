@@ -56,6 +56,7 @@ func TestLogin(t *testing.T) {
 		assert.Equal(t, responseTypeCode, query.Get("response_type"))
 		assert.Equal(t, CodeChallengeMethodS256, query.Get("code_challenge_method"))
 		assert.Equal(t, "read write", query.Get("scope"))
+		assert.Equal(t, "doctl", query.Get("onboarding_origin"))
 		assert.NotEmpty(t, query.Get("state"))
 		assert.Empty(t, query.Get("resource"), "resource indicators are not requested")
 
@@ -326,6 +327,7 @@ func TestLoginOmitsAnEmptyScope(t *testing.T) {
 	// Sending no scope leaves the granted permissions up to the authorization
 	// screen rather than having doctl choose them.
 	assert.False(t, parsed.Query().Has("scope"))
+	assert.Equal(t, "doctl", parsed.Query().Get("onboarding_origin"))
 }
 
 func TestCodeVerifier(t *testing.T) {

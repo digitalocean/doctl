@@ -22,8 +22,9 @@ import (
 const (
 	// digitalOceanSignupURL is the control-panel page that creates a new
 	// DigitalOcean account. Account creation is web-only; doctl only opens
-	// or prints this URL.
-	digitalOceanSignupURL = "https://cloud.digitalocean.com/registrations/new"
+	// or prints this URL. onboarding_origin=doctl tags the signup so the
+	// control panel can attribute the registration to doctl.
+	digitalOceanSignupURL = "https://cloud.digitalocean.com/registrations/new?onboarding_origin=doctl"
 )
 
 // openSignupURL opens a URL in the user's browser. Tests replace it.

@@ -196,6 +196,7 @@ func authorizationURL(opts LoginOptions, redirectURI, state, verifier string) st
 		"state":                 {state},
 		"code_challenge":        {codeChallengeS256(verifier)},
 		"code_challenge_method": {CodeChallengeMethodS256},
+		"onboarding_origin":     {"doctl"},
 	}
 	if scope := strings.TrimSpace(strings.Join(opts.Scopes, " ")); scope != "" {
 		query.Set("scope", scope)
