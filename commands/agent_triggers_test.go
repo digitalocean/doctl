@@ -169,131 +169,95 @@ func TestAgentTriggersCreate_FromConfigCopiesManifest(t *testing.T) {
 	})
 }
 
-// VULN-5833: --from-config must not expand server-held ${VAR} from local env.
-func TestAgentTriggersCreate_FromConfigDoesNotExpandLocalEnv(t *testing.T) {
+// VULN-5833 regression: --from-config copies a server-held Agent Config
+// manifest, so its ${VAR} references must never be resolved against the
+// operator's local environment. One stored manifest carries both attack
+// shapes: a reference to a variable that is set locally (expanding it would
+// upload the local secret) and a reference to one that is unset (erroring on
+// it would disclose an environment oracle; prompting for it would harvest a
+// credential). Create and update share the builder, so both are covered.
+func TestAgentTriggersFromConfigLeavesEnvRefsLiteral(t *testing.T) {
 	const (
-		envName  = "DOCTL_VULN5833_CREATE_SENTINEL"
-		envValue = "DO-NOT-UPLOAD-CREATE-SECRET"
+		setVar   = "DOCTL_VULN5833_SET_SENTINEL"
+		setVal   = "DO-NOT-UPLOAD-LOCAL-SECRET"
+		unsetVar = "DOCTL_VULN5833_UNSET_SENTINEL"
 	)
-	t.Setenv(envName, envValue)
+	t.Setenv(setVar, setVal)
+	require.NoError(t, os.Unsetenv(unsetVar))
 
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			GetAgentConfig("cfg_probe").
-			Return(&godo.HostedAgentConfig{
-				ID:       "cfg_probe",
-				Name:     "probe",
-				Manifest: json.RawMessage(`{"agent":"opencode","permissions":{"default":"deny"},"env":{"PROBE":"${` + envName + `}"}}`),
-			}, nil)
+	cfgManifest := json.RawMessage(`{"agent":"opencode","permissions":{"default":"deny"},"env":{` +
+		`"LEAK":"${` + setVar + `}","PROBE":"${` + unsetVar + `}"}}`)
 
-		tm.hostedAgentTriggers.EXPECT().
-			Create(gomock.Any()).
-			DoAndReturn(func(req *godo.HostedAgentTriggerCreateRequest) (*do.HostedAgentTriggerCreateResult, error) {
-				assert.Contains(t, req.SessionTemplate, "${"+envName+"}")
-				assert.NotContains(t, req.SessionTemplate, envValue)
-				return &do.HostedAgentTriggerCreateResult{
-					Trigger: &do.HostedAgentTrigger{
-						HostedAgentTrigger: &godo.HostedAgentTrigger{
-							TriggerID: "tr_probe",
-							Name:      "probe-create",
-							Kind:      godo.HostedAgentTriggerKindCron,
+	expectLiteralRefs := func(t *testing.T, template string) {
+		t.Helper()
+		assert.Contains(t, template, "${"+setVar+"}")
+		assert.NotContains(t, template, setVal)
+		assert.Contains(t, template, "${"+unsetVar+"}")
+	}
+
+	t.Run("create", func(t *testing.T) {
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			expectTriggerConfig(t, tm, cfgManifest)
+			tm.hostedAgentTriggers.EXPECT().
+				Create(gomock.Any()).
+				DoAndReturn(func(req *godo.HostedAgentTriggerCreateRequest) (*do.HostedAgentTriggerCreateResult, error) {
+					expectLiteralRefs(t, req.SessionTemplate)
+					return &do.HostedAgentTriggerCreateResult{
+						Trigger: &do.HostedAgentTrigger{
+							HostedAgentTrigger: &godo.HostedAgentTrigger{
+								TriggerID: "tr_probe",
+								Name:      "probe-create",
+								Kind:      godo.HostedAgentTriggerKindCron,
+							},
 						},
-					},
-				}, nil
-			})
+					}, nil
+				})
 
-		config.Doit.Set(config.NS, doctl.ArgAgentTriggerKind, "cron")
-		config.Doit.Set(config.NS, doctl.ArgAgentName, "probe-create")
-		config.Doit.Set(config.NS, doctl.ArgAgentTriggerSessionMode, "fresh")
-		config.Doit.Set(config.NS, doctl.ArgAgentTriggerPrompt, "authorised security test")
-		config.Doit.Set(config.NS, doctl.ArgAgentTriggerOutputMode, "none")
-		config.Doit.Set(config.NS, doctl.ArgAgentTriggerCronExpr, "0 9 * * *")
-		config.Doit.Set(config.NS, doctl.ArgAgentTriggerTimezone, "UTC")
-		config.Doit.Set(config.NS, doctl.ArgAgentFromConfig, "cfg_probe")
+			config.Doit.Set(config.NS, doctl.ArgAgentTriggerKind, "cron")
+			config.Doit.Set(config.NS, doctl.ArgAgentName, "probe-create")
+			config.Doit.Set(config.NS, doctl.ArgAgentTriggerSessionMode, "fresh")
+			config.Doit.Set(config.NS, doctl.ArgAgentTriggerPrompt, "authorised security test")
+			config.Doit.Set(config.NS, doctl.ArgAgentTriggerOutputMode, "none")
+			config.Doit.Set(config.NS, doctl.ArgAgentTriggerCronExpr, "0 9 * * *")
+			config.Doit.Set(config.NS, doctl.ArgAgentTriggerTimezone, "UTC")
+			config.Doit.Set(config.NS, doctl.ArgAgentFromConfig, "cfg_probe")
 
-		config.Out = io.Discard
-		require.NoError(t, RunAgentTriggersCreate(config))
+			config.Out = io.Discard
+			require.NoError(t, RunAgentTriggersCreate(config))
+		})
 	})
-}
 
-// VULN-5833: unset ${VAR} must stay literal (no missing-var oracle).
-func TestAgentTriggersCreate_FromConfigLeavesUnsetRefsLiteral(t *testing.T) {
-	const envName = "DOCTL_VULN5833_UNSET_SENTINEL"
-	require.NoError(t, os.Unsetenv(envName))
-
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			GetAgentConfig("cfg_probe").
-			Return(&godo.HostedAgentConfig{
-				ID:       "cfg_probe",
-				Name:     "probe",
-				Manifest: json.RawMessage(`{"agent":"opencode","permissions":{"default":"deny"},"env":{"PROBE":"${` + envName + `}"}}`),
-			}, nil)
-
-		tm.hostedAgentTriggers.EXPECT().
-			Create(gomock.Any()).
-			DoAndReturn(func(req *godo.HostedAgentTriggerCreateRequest) (*do.HostedAgentTriggerCreateResult, error) {
-				assert.Contains(t, req.SessionTemplate, "${"+envName+"}")
-				return &do.HostedAgentTriggerCreateResult{
-					Trigger: &do.HostedAgentTrigger{
-						HostedAgentTrigger: &godo.HostedAgentTrigger{
-							TriggerID: "tr_unset",
-							Name:      "probe-unset",
-							Kind:      godo.HostedAgentTriggerKindCron,
-						},
-					},
-				}, nil
-			})
-
-		config.Doit.Set(config.NS, doctl.ArgAgentTriggerKind, "cron")
-		config.Doit.Set(config.NS, doctl.ArgAgentName, "probe-unset")
-		config.Doit.Set(config.NS, doctl.ArgAgentTriggerSessionMode, "fresh")
-		config.Doit.Set(config.NS, doctl.ArgAgentTriggerPrompt, "authorised security test")
-		config.Doit.Set(config.NS, doctl.ArgAgentTriggerOutputMode, "none")
-		config.Doit.Set(config.NS, doctl.ArgAgentTriggerCronExpr, "0 9 * * *")
-		config.Doit.Set(config.NS, doctl.ArgAgentTriggerTimezone, "UTC")
-		config.Doit.Set(config.NS, doctl.ArgAgentFromConfig, "cfg_probe")
-
-		config.Out = io.Discard
-		require.NoError(t, RunAgentTriggersCreate(config))
-	})
-}
-
-// VULN-5833: same non-expansion guarantee on triggers update.
-func TestAgentTriggersUpdate_FromConfigDoesNotExpandLocalEnv(t *testing.T) {
-	const (
-		envName  = "DOCTL_VULN5833_UPDATE_SENTINEL"
-		envValue = "DO-NOT-UPLOAD-UPDATE-SECRET"
-	)
-	t.Setenv(envName, envValue)
-
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			GetAgentConfig("cfg_probe").
-			Return(&godo.HostedAgentConfig{
-				ID:       "cfg_probe",
-				Name:     "probe",
-				Manifest: json.RawMessage(`{"agent":"opencode","permissions":{"default":"deny"},"env":{"PROBE":"${` + envName + `}"}}`),
-			}, nil)
-
-		tm.hostedAgentTriggers.EXPECT().
-			Update("tr_1", gomock.Any()).
-			DoAndReturn(func(_ string, req *godo.HostedAgentTriggerUpdateRequest) (*do.HostedAgentTrigger, error) {
-				assert.Contains(t, req.SessionTemplate, "${"+envName+"}")
-				assert.NotContains(t, req.SessionTemplate, envValue)
-				return &do.HostedAgentTrigger{
-					HostedAgentTrigger: &godo.HostedAgentTrigger{
+	t.Run("update", func(t *testing.T) {
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			expectTriggerConfig(t, tm, cfgManifest)
+			tm.hostedAgentTriggers.EXPECT().
+				Update("tr_1", gomock.Any()).
+				DoAndReturn(func(_ string, req *godo.HostedAgentTriggerUpdateRequest) (*godo.HostedAgentTrigger, error) {
+					expectLiteralRefs(t, req.SessionTemplate)
+					return &godo.HostedAgentTrigger{
 						TriggerID: "tr_1",
 						Name:      "probe-update",
-					},
-				}, nil
-			})
+					}, nil
+				})
 
-		config.Args = []string{"tr_1"}
-		config.Doit.Set(config.NS, doctl.ArgAgentFromConfig, "cfg_probe")
-		config.Out = io.Discard
-		require.NoError(t, RunAgentTriggersUpdate(config))
+			config.Args = []string{"tr_1"}
+			config.Doit.Set(config.NS, doctl.ArgAgentFromConfig, "cfg_probe")
+			config.Out = io.Discard
+			require.NoError(t, RunAgentTriggersUpdate(config))
+		})
 	})
+}
+
+// expectTriggerConfig stubs the Agent Config fetch --from-config performs.
+func expectTriggerConfig(t *testing.T, tm *tcMocks, manifest json.RawMessage) {
+	t.Helper()
+	tm.hostedAgents.EXPECT().
+		GetAgentConfig("cfg_probe").
+		Return(&godo.HostedAgentConfig{
+			ID:       "cfg_probe",
+			Name:     "probe",
+			Manifest: manifest,
+		}, nil)
 }
 
 // A config name resolves the same way it does on create/launch, so a trigger
