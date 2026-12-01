@@ -78,6 +78,7 @@ func TestRunSignupWaitsForOAuthAndSavesToken(t *testing.T) {
 	assert.Equal(t, oauth.DefaultClientID, capturedOpts.ClientID)
 	assert.Equal(t, "doo_v1_access", *token)
 	assert.Equal(t, "dor_v1_refresh", loadOAuthTokenState(doctl.ArgDefaultContext).RefreshToken)
+	assert.Contains(t, out.String(), "Initiating account signup.")
 	assert.Contains(t, out.String(), "No --context was passed")
 	assert.Contains(t, out.String(), doctl.ArgDefaultContext)
 	assert.Contains(t, out.String(), "OAuth token exchange")
@@ -112,7 +113,9 @@ func TestRunSignupSwitchesToTheNamedContext(t *testing.T) {
 
 	require.NoError(t, RunSignup(config))
 
+	assert.Contains(t, out.String(), "Initiating account signup.")
 	assert.NotContains(t, out.String(), "No --context was passed")
+	assert.Contains(t, out.String(), "deka")
 	assert.Equal(t, "deka", viper.GetString(doctl.ArgContext))
 	require.NotNil(t, loadOAuthTokenState("deka"))
 	assert.Equal(t, "dor_v1_refresh", loadOAuthTokenState("deka").RefreshToken)
