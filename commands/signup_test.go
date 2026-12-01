@@ -21,6 +21,7 @@ import (
 
 	"github.com/digitalocean/doctl"
 	"github.com/digitalocean/doctl/internal/oauth"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -32,8 +33,10 @@ func TestSignupCommand(t *testing.T) {
 	assert.Equal(t, configureDoctlGroup, cmd.GroupID)
 	assert.Contains(t, cmd.Long, "doctl auth login")
 	assert.Contains(t, cmd.Long, "10 minutes")
+	assert.Contains(t, cmd.Long, "--context")
 	assert.Contains(t, cmd.Long, "--no-browser")
 	assert.Contains(t, cmd.Example, "doctl signup")
+	assert.Contains(t, cmd.Example, "doctl signup --context your-team")
 }
 
 func TestDigitalOceanSignupURLRedirectsToAuthorize(t *testing.T) {
@@ -92,6 +95,25 @@ func TestRunSignupNoBrowserSkipsOpen(t *testing.T) {
 
 	require.NoError(t, RunSignup(config))
 	assert.True(t, capturedOpts.NoBrowser)
+}
+
+func TestRunSignupSwitchesToTheNamedContext(t *testing.T) {
+	config, _ := newOAuthTestCmdConfig(t, oauth.DefaultIssuer)
+	var out bytes.Buffer
+	config.Out = &out
+	Context = "deka"
+
+	stubOAuthLogin(t, func(_ context.Context, _ oauth.LoginOptions) (*oauth.Token, error) {
+		return &oauth.Token{AccessToken: "doo_v1_access", RefreshToken: "dor_v1_refresh"}, nil
+	})
+
+	require.NoError(t, RunSignup(config))
+
+	assert.NotContains(t, out.String(), "Credentials saved there will be replaced")
+	assert.Equal(t, "deka", viper.GetString(doctl.ArgContext))
+	require.NotNil(t, loadOAuthTokenState("deka"))
+	assert.Equal(t, "dor_v1_refresh", loadOAuthTokenState("deka").RefreshToken)
+	assert.Nil(t, loadOAuthTokenState(doctl.ArgDefaultContext))
 }
 
 func TestRunSignupFailureDoesNotStoreToken(t *testing.T) {
