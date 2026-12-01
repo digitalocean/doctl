@@ -183,10 +183,23 @@ func TestAgentTriggersFromConfigLeavesEnvRefsLiteral(t *testing.T) {
 		unsetVar = "DOCTL_VULN5833_UNSET_SENTINEL"
 	)
 	t.Setenv(setVar, setVal)
+	// t.Setenv first so the pre-test value is restored afterwards; unset
+	// after so the lookup sees the variable as absent, not empty-but-set.
+	t.Setenv(unsetVar, "")
 	require.NoError(t, os.Unsetenv(unsetVar))
 
 	cfgManifest := json.RawMessage(`{"agent":"opencode","permissions":{"default":"deny"},"env":{` +
 		`"LEAK":"${` + setVar + `}","PROBE":"${` + unsetVar + `}"}}`)
+
+	// Tripwire: nothing in this test reaches a terminal prompt, so any call
+	// means --from-config is consulting the operator interactively for a
+	// name the server-held manifest chose.
+	prevPrompt := promptEnvVarValue
+	promptEnvVarValue = func(name string) (string, error) {
+		t.Fatalf("--from-config must never prompt; prompted for %s", name)
+		return "", nil
+	}
+	t.Cleanup(func() { promptEnvVarValue = prevPrompt })
 
 	expectLiteralRefs := func(t *testing.T, template string) {
 		t.Helper()
