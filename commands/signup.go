@@ -77,11 +77,14 @@ func RunSignup(c *CmdConfig) error {
 	metadata := oauth.ServerMetadataFor(oauth.DefaultIssuer)
 	clientID := oauth.DefaultClientID
 
+	template.Render(c.Out, `{{nl}}Initiating account signup.{{nl}}`, nil)
 	// --context names the context to update. Without it, signup replaces the
 	// credentials in the default context and switches to it.
 	if !namedContext {
-		template.Render(c.Out, `{{nl}}No {{highlight "--context"}} was passed, so after signup the OAuth token exchange will save credentials to the {{highlight .}} context and replace any already stored there.{{nl}}`, authContext)
+		template.Render(c.Out, `No {{highlight "--context"}} was passed, so after signup the OAuth token exchange will save credentials to the {{highlight .}} context and replace any already stored there.{{nl}}`, authContext)
 		template.Render(c.Out, `{{muted "Later commands will use that context. To save the token to another context instead, cancel and run"}} {{highlight "doctl signup --context <name>"}}{{nl}}{{nl}}`, nil)
+	} else {
+		template.Render(c.Out, `After signup the OAuth token exchange will save credentials to the {{highlight .}} context.{{nl}}{{nl}}`, authContext)
 	}
 
 	token, err := oauth.Login(context.Background(), oauth.LoginOptions{
