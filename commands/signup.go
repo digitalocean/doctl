@@ -77,11 +77,14 @@ func RunSignup(c *CmdConfig) error {
 	metadata := oauth.ServerMetadataFor(oauth.DefaultIssuer)
 	clientID := oauth.DefaultClientID
 
+	template.Render(c.Out, `{{nl}}Initiating account signup.{{nl}}`, nil)
 	// --context names the context to update. Without it, signup replaces the
 	// credentials in the default context and switches to it.
+	template.Render(c.Out, `Creating an account and signing in to the {{highlight .}} context. Credentials saved there will be replaced.{{nl}}`, authContext)
 	if !namedContext {
-		template.Render(c.Out, `{{nl}}Creating an account and signing in to the {{highlight .}} context. Credentials saved there will be replaced.{{nl}}`, authContext)
-		template.Render(c.Out, `{{muted "Later commands will use it. To sign up into another context, cancel and run"}} {{highlight "doctl signup --context <name>"}}{{nl}}{{nl}}`, nil)
+		template.Render(c.Out, `{{muted "No"}} {{highlight "--context"}} {{muted "was passed, so the OAuth token exchange uses the default context. Later commands will use it. To save the token to another context instead, cancel and run"}} {{highlight "doctl signup --context <name>"}}{{nl}}{{nl}}`, nil)
+	} else {
+		template.Render(c.Out, `{{nl}}`, nil)
 	}
 
 	token, err := oauth.Login(context.Background(), oauth.LoginOptions{
@@ -110,6 +113,7 @@ func RunSignup(c *CmdConfig) error {
 		return err
 	}
 
+	template.Render(c.Out, `{{success "Successful onboarding."}}{{nl}}`, nil)
 	displayOAuthLoginSummary(c, authContext, token)
 	displayAgentSetupHint(c)
 	return nil
@@ -134,12 +138,12 @@ func signupURLPrinter(c *CmdConfig, noBrowser bool, timeout time.Duration) func(
 	return func(signupURL string) {
 		prompt := authorizationPrompt{URL: signupURL, Timeout: formatLoginTimeout(timeout)}
 		if noBrowser {
-			template.Render(c.Out, `{{nl}}Visit the link below to create a DigitalOcean account. After signup you will authorize doctl.{{nl}}{{nl}}The link below expires after {{highlight .Timeout}}.{{nl}}{{nl}}  {{underline .URL}}{{nl}}{{nl}}Waiting for authorization... `, prompt)
+			template.Render(c.Out, `{{nl}}Visit the link below to create a DigitalOcean account. After signup you will authorize doctl, then doctl exchanges the code for a token.{{nl}}{{nl}}The link below expires after {{highlight .Timeout}}.{{nl}}{{nl}}  {{underline .URL}}{{nl}}{{nl}}Waiting for authorization and token exchange... `, prompt)
 			return
 		}
 
 		template.Render(c.Out,
-			`{{nl}}Opening your browser to create a DigitalOcean account. After signup you will authorize doctl. If the browser does not open, visit the link below.{{nl}}{{nl}}The link below expires after {{highlight .Timeout}}.{{nl}}{{nl}}  {{underline .URL}}{{nl}}{{nl}}Waiting for authorization... `,
+			`{{nl}}Opening your browser to create a DigitalOcean account. After signup you will authorize doctl, then doctl exchanges the code for a token. If the browser does not open, visit the link below.{{nl}}{{nl}}The link below expires after {{highlight .Timeout}}.{{nl}}{{nl}}  {{underline .URL}}{{nl}}{{nl}}Waiting for authorization and token exchange... `,
 			prompt,
 		)
 	}

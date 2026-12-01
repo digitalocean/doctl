@@ -78,7 +78,13 @@ func TestRunSignupWaitsForOAuthAndSavesToken(t *testing.T) {
 	assert.Equal(t, oauth.DefaultClientID, capturedOpts.ClientID)
 	assert.Equal(t, "doo_v1_access", *token)
 	assert.Equal(t, "dor_v1_refresh", loadOAuthTokenState(doctl.ArgDefaultContext).RefreshToken)
-	assert.Contains(t, out.String(), "Waiting for authorization")
+	assert.Contains(t, out.String(), "Initiating account signup.")
+	assert.Contains(t, out.String(), "Creating an account and signing in to the default context")
+	assert.Contains(t, out.String(), "Credentials saved there will be replaced")
+	assert.Contains(t, out.String(), "No --context was passed")
+	assert.Contains(t, out.String(), "OAuth token exchange")
+	assert.Contains(t, out.String(), "Waiting for authorization and token exchange")
+	assert.Contains(t, out.String(), "Successful onboarding.")
 	assert.Contains(t, out.String(), "sammy@example.com")
 	assert.Contains(t, out.String(), oauth.AgentSetupPrompt)
 }
@@ -109,7 +115,10 @@ func TestRunSignupSwitchesToTheNamedContext(t *testing.T) {
 
 	require.NoError(t, RunSignup(config))
 
-	assert.NotContains(t, out.String(), "Credentials saved there will be replaced")
+	assert.Contains(t, out.String(), "Initiating account signup.")
+	assert.Contains(t, out.String(), "Creating an account and signing in to the deka context")
+	assert.Contains(t, out.String(), "Credentials saved there will be replaced")
+	assert.NotContains(t, out.String(), "No --context was passed")
 	assert.Equal(t, "deka", viper.GetString(doctl.ArgContext))
 	require.NotNil(t, loadOAuthTokenState("deka"))
 	assert.Equal(t, "dor_v1_refresh", loadOAuthTokenState("deka").RefreshToken)
