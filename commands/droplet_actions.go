@@ -149,13 +149,11 @@ The Droplet may require additional network configuration to properly use the new
 	cmdDropletActionEnableIPv6.Example = `The following example enables IPv6 on a Droplet with the ID ` + "`" + `386734086` + "`" + `: doctl compute droplet-action enable-ipv6 386734086`
 
 	cmdDropletActionEnablePrivateNetworking := CmdBuilder(cmd, RunDropletActionEnablePrivateNetworking,
-		"enable-private-networking <droplet-id>", "Enable private networking on a Droplet", `Enables private networking on a Droplet.
+		"enable-private-networking <droplet-id>", "Enable private networking on a Droplet", `Enables VPC networking on a Droplet. This command adds a private IPv4 address to the Droplet that other resources inside the Droplet's VPC network can access. The Droplet is placed in the default VPC network for the region it resides in.
 
-All Droplets created after 1 October 2020 are provided a private IP address and placed into a VPC network by default, so this command is not needed for them.
+All Droplets created after 1 October 2020 are provided a private IP address and placed into a VPC network by default. You cannot use this command to enable private networking on a Droplet that was created before 1 October 2020. To add such a Droplet to a VPC network, migrate it using a snapshot: take a snapshot of the Droplet, then create a new Droplet from that snapshot in the target VPC network.
 
-This command cannot add a Droplet created before 1 October 2020 to a VPC network. To move such a Droplet into a VPC network, take a snapshot of the Droplet, then create a new Droplet from that snapshot in the target VPC network. The new Droplet receives a new public IP address.
-
-If a Droplet is already in a VPC network but its private network interface was never configured, configure the interface from within the Droplet's operating system instead. For more information, see: https://docs.digitalocean.com/products/networking/vpc/how-to/enable`, Writer,
+Once you have manually enabled private networking for a Droplet, the Droplet requires additional internal network configuration for it to become accessible through the VPC network. For more information, see: https://docs.digitalocean.com/products/networking/vpc/how-to/enable`, Writer,
 		displayerType(&displayers.Action{}))
 	AddActionWaitFlags(cmdDropletActionEnablePrivateNetworking, false, "Instruct the terminal to wait for the action to complete before returning access to the user")
 	cmdDropletActionEnablePrivateNetworking.Example = `The following example enables private networking on a Droplet with the ID ` + "`" + `386734086` + "`" + `: doctl compute droplet-action enable-private-networking 386734086`
