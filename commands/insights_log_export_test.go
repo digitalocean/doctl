@@ -15,6 +15,7 @@ package commands
 
 import (
 	"bytes"
+	"errors"
 	"testing"
 
 	"github.com/digitalocean/doctl"
@@ -267,7 +268,7 @@ func TestRunInsightsLogExportDestinationTestByUUID(t *testing.T) {
 		var out bytes.Buffer
 		config.Out = &out
 
-		require.NoError(t, RunInsightsLogExportDestinationTest(config))
+		require.ErrorIs(t, RunInsightsLogExportDestinationTest(config), errInsightsLogExportDeliveryTestFailed)
 		assert.Contains(t, out.String(), "Delivery test failed")
 		assert.Contains(t, out.String(), "ERROR_CODE_AUTHENTICATION_FAILED")
 		assert.Contains(t, out.String(), "unauthorized")
@@ -291,6 +292,47 @@ func TestRunInsightsLogExportDestinationTestConfig(t *testing.T) {
 		require.NoError(t, RunInsightsLogExportDestinationTest(config))
 		assert.Contains(t, out.String(), "Delivery test succeeded")
 	})
+}
+
+func TestRunInsightsLogExportDestinationTestConfigAPIError(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		request := &godo.InsightsLogExportDestinationConfig{
+			Endpoint: "https://otlp.example.com/otlp",
+			Headers:  []godo.InsightsLogExportHeader{},
+		}
+		apiErr := errors.New("rate limited")
+		tm.insights.EXPECT().TestLogExportDestinationConfig(request).Return(nil, apiErr)
+		config.Doit.Set(config.NS, doctl.ArgInsightsEndpoint, "https://otlp.example.com/otlp")
+
+		err := RunInsightsLogExportDestinationTest(config)
+		require.ErrorIs(t, err, apiErr)
+		assert.NotErrorIs(t, err, errInsightsLogExportDeliveryTestFailed)
+	})
+}
+
+func TestRunInsightsLogExportDestinationTestJSONSkipsStatusLine(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		prev := Output
+		Output = "json"
+		t.Cleanup(func() { Output = prev })
+
+		tm.insights.EXPECT().TestLogExportDestination("dest-uuid").Return(&godo.InsightsLogExportTestResult{Success: true}, nil)
+		config.Args = []string{"dest-uuid"}
+		var out bytes.Buffer
+		config.Out = &out
+
+		require.NoError(t, RunInsightsLogExportDestinationTest(config))
+		assert.NotContains(t, out.String(), "Delivery test succeeded")
+		assert.Contains(t, out.String(), `"success"`)
+	})
+}
+
+func TestValidateInsightsLogExportEndpoint(t *testing.T) {
+	require.NoError(t, validateInsightsLogExportEndpoint("https://otlp.example.com/otlp"))
+	require.Error(t, validateInsightsLogExportEndpoint("http://otlp.example.com/otlp"))
+	require.Error(t, validateInsightsLogExportEndpoint("https://user:pass@otlp.example.com/otlp"))
+	require.Error(t, validateInsightsLogExportEndpoint("https://otlp.example.com/v1/logs"))
+	require.Error(t, validateInsightsLogExportEndpoint(""))
 }
 
 func TestRunInsightsLogExportPolicyCreate(t *testing.T) {

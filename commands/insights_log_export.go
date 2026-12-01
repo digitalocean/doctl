@@ -14,7 +14,9 @@ limitations under the License.
 package commands
 
 import (
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -26,6 +28,11 @@ import (
 )
 
 const insightsLogExportMaxPerPage = 200
+
+// errInsightsLogExportDeliveryTestFailed is returned after a delivery test
+// response is displayed when Success is false, so scripts can rely on a
+// non-zero exit code.
+var errInsightsLogExportDeliveryTestFailed = errors.New("delivery test failed")
 
 var logExportDestinationRequestFlags = []string{
 	doctl.ArgInsightsName,
@@ -104,12 +111,12 @@ func InsightsLogExportDestination() *Command {
 	AddBoolFlag(deleteCmd, doctl.ArgForce, doctl.ArgShortForce, false, "Delete the destination without a confirmation prompt")
 
 	test := CmdBuilder(cmd, RunInsightsLogExportDestinationTest, "test [destination-uuid]", "Test log export destination delivery",
-		"Sends one test payload to a saved destination UUID, or to an unsaved endpoint with --endpoint and optional headers. A failed delivery returns HTTP 200 with Success false and an Error; doctl prints that result clearly. This does not change destination delivery status.",
+		"Sends one test payload to a saved destination UUID, or to an unsaved endpoint with --endpoint and optional headers. A failed delivery returns HTTP 200 with Success false and an Error; doctl prints the result and exits non-zero on failure. This does not change destination delivery status.",
 		Writer, aliasOpt("t"), displayerType(&displayers.InsightsLogExportTestResult{}))
 	test.Args = cobra.MaximumNArgs(1)
 	AddStringFlag(test, doctl.ArgInsightsEndpoint, "", "", "HTTPS OTLP/HTTP base URL to test without saving a destination")
 	AddStringMapStringFlag(test, doctl.ArgInsightsHeader, "", nil, "Non-secret header in name=value form; repeat for multiple headers")
-	AddStringMapStringFlag(test, doctl.ArgInsightsHeaderSecret, "", nil, "Secret header in name=value form; repeat for multiple headers")
+	AddStringMapStringFlag(test, doctl.ArgInsightsHeaderSecret, "", nil, "Secret header in name=value form; repeat for multiple headers. Prefer --request-file - so the secret is not stored in shell history")
 
 	return cmd
 }
@@ -119,8 +126,8 @@ func addInsightsLogExportDestinationRequestFlags(cmd *Command) {
 	AddStringFlag(cmd, doctl.ArgInsightsEndpoint, "", "", "HTTPS OTLP/HTTP base URL; do not include /v1/logs or credentials")
 	AddBoolFlag(cmd, doctl.ArgInsightsEnabled, "", false, "Whether the destination is enabled; use --enabled=true or --enabled=false")
 	AddStringMapStringFlag(cmd, doctl.ArgInsightsHeader, "", nil, "Non-secret header in name=value form; repeat for multiple headers")
-	AddStringMapStringFlag(cmd, doctl.ArgInsightsHeaderSecret, "", nil, "Secret header in name=value form; repeat for multiple headers. On update, an empty value keeps the stored secret")
-	AddStringFlag(cmd, doctl.ArgInsightsRequestFile, "", "", "Path to a complete JSON or YAML request; use - for stdin")
+	AddStringMapStringFlag(cmd, doctl.ArgInsightsHeaderSecret, "", nil, "Secret header in name=value form; repeat for multiple headers. On update, an empty value keeps the stored secret. Prefer --request-file - so the secret is not stored in shell history")
+	AddStringFlag(cmd, doctl.ArgInsightsRequestFile, "", "", "Path to a complete JSON or YAML request; use - for stdin (preferred for secrets)")
 }
 
 // InsightsLogExportPolicy creates the policy subcommand group.
@@ -279,7 +286,10 @@ func RunInsightsLogExportDestinationTest(c *CmdConfig) error {
 	}
 	headersSet := anyInsightsFlagSet(c, doctl.ArgInsightsHeader, doctl.ArgInsightsHeaderSecret)
 
-	var result *godo.InsightsLogExportTestResult
+	var (
+		result  *godo.InsightsLogExportTestResult
+		headers []godo.InsightsLogExportHeader
+	)
 	switch {
 	case len(c.Args) == 1:
 		if endpoint != "" || headersSet {
@@ -291,7 +301,10 @@ func RunInsightsLogExportDestinationTest(c *CmdConfig) error {
 		}
 		result, err = c.Insights().TestLogExportDestination(uuid)
 	case endpoint != "":
-		headers, err := insightsLogExportHeadersFromFlags(c, nil)
+		if err := validateInsightsLogExportEndpoint(endpoint); err != nil {
+			return err
+		}
+		headers, err = insightsLogExportHeadersFromFlags(c, nil)
 		if err != nil {
 			return err
 		}
@@ -308,7 +321,13 @@ func RunInsightsLogExportDestinationTest(c *CmdConfig) error {
 	if err := printInsightsLogExportTestResult(c, result); err != nil {
 		return err
 	}
-	return c.Display(&displayers.InsightsLogExportTestResult{Result: result})
+	if err := c.Display(&displayers.InsightsLogExportTestResult{Result: result}); err != nil {
+		return err
+	}
+	if result == nil || !result.Success {
+		return errInsightsLogExportDeliveryTestFailed
+	}
+	return nil
 }
 
 // RunInsightsLogExportPolicyCreate creates a policy.
@@ -475,6 +494,11 @@ func insightsLogExportDestinationUpdateRequest(c *CmdConfig, current *godo.Insig
 		if request.Headers == nil {
 			request.Headers = current.WritableHeaders()
 		}
+		if request.Endpoint != nil {
+			if err := validateInsightsLogExportEndpoint(*request.Endpoint); err != nil {
+				return nil, err
+			}
+		}
 		if err := validateLogExportWriteHeaders(request.Headers, true); err != nil {
 			return nil, err
 		}
@@ -494,6 +518,9 @@ func insightsLogExportDestinationUpdateRequest(c *CmdConfig, current *godo.Insig
 	if c.Doit.IsSet(doctl.ArgInsightsEndpoint) {
 		endpoint, err := insightsTrimmedString(c, doctl.ArgInsightsEndpoint)
 		if err != nil {
+			return nil, err
+		}
+		if err := validateInsightsLogExportEndpoint(endpoint); err != nil {
 			return nil, err
 		}
 		request.Endpoint = godo.PtrTo(endpoint)
@@ -816,10 +843,25 @@ func validateLogExportDestinationCreateRequest(request *godo.InsightsLogExportDe
 	if strings.TrimSpace(request.Name) == "" {
 		return fmt.Errorf("--name is required")
 	}
-	if err := validateHTTPSURL(request.Endpoint, "endpoint"); err != nil {
+	if err := validateInsightsLogExportEndpoint(request.Endpoint); err != nil {
 		return err
 	}
 	return validateLogExportWriteHeaders(request.Headers, false)
+}
+
+func validateInsightsLogExportEndpoint(rawURL string) error {
+	parsed, err := url.ParseRequestURI(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		return fmt.Errorf("endpoint must be a valid HTTPS URL")
+	}
+	if parsed.User != nil {
+		return fmt.Errorf("endpoint must not include credentials; use headers instead")
+	}
+	path := strings.TrimSuffix(parsed.EscapedPath(), "/")
+	if strings.HasSuffix(strings.ToLower(path), "/v1/logs") {
+		return fmt.Errorf("endpoint must not include the /v1/logs path suffix")
+	}
+	return nil
 }
 
 func validateLogExportWriteHeaders(headers []godo.InsightsLogExportHeader, update bool) error {
@@ -869,6 +911,10 @@ func sortedMapKeys(values map[string]string) []string {
 func printInsightsLogExportTestResult(c *CmdConfig, result *godo.InsightsLogExportTestResult) error {
 	if result == nil {
 		return fmt.Errorf("empty test result")
+	}
+	// Keep -o json / -o yaml parseable; the structured displayers already carry Success/Error.
+	if Output != "text" {
+		return nil
 	}
 	if result.Success {
 		_, err := fmt.Fprintln(c.Out, "Delivery test succeeded.")
