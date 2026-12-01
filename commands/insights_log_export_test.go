@@ -178,6 +178,63 @@ func TestRunInsightsLogExportDestinationUpdateEnabledOnlyUsesWritableHeaders(t *
 	})
 }
 
+func TestRunInsightsLogExportDestinationUpdateRequestFileOmitsHeadersKeepsSecrets(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		updated := testInsightsLogExportDestination
+		updated.Name = "renamed"
+		request := &godo.InsightsLogExportDestinationUpdateRequest{
+			Name: godo.PtrTo("renamed"),
+			Headers: []godo.InsightsLogExportHeader{
+				{Name: "X-Scope-OrgID", Value: "tenant-1"},
+				{Name: "Authorization", Secret: true},
+			},
+		}
+		tm.insights.EXPECT().GetLogExportDestination("dest-uuid").Return(&testInsightsLogExportDestination, nil)
+		tm.insights.EXPECT().UpdateLogExportDestination("dest-uuid", request).Return(&updated, nil)
+
+		config.Args = []string{"dest-uuid"}
+		config.Doit.Set(config.NS, doctl.ArgInsightsRequestFile, writeInsightsTestFile(t, `{"name":"renamed"}`))
+
+		require.NoError(t, RunInsightsLogExportDestinationUpdate(config))
+	})
+}
+
+func TestRunInsightsLogExportDestinationUpdateRequestFileEmptyHeadersClears(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		updated := testInsightsLogExportDestination
+		updated.Headers = nil
+		request := &godo.InsightsLogExportDestinationUpdateRequest{
+			Name:    godo.PtrTo("cleared"),
+			Headers: []godo.InsightsLogExportHeader{},
+		}
+		tm.insights.EXPECT().GetLogExportDestination("dest-uuid").Return(&testInsightsLogExportDestination, nil)
+		tm.insights.EXPECT().UpdateLogExportDestination("dest-uuid", request).Return(&updated, nil)
+
+		config.Args = []string{"dest-uuid"}
+		config.Doit.Set(config.NS, doctl.ArgInsightsRequestFile, writeInsightsTestFile(t, `{"name":"cleared","headers":[]}`))
+
+		require.NoError(t, RunInsightsLogExportDestinationUpdate(config))
+	})
+}
+
+func TestRunInsightsLogExportPolicyUpdateRequestFileOmitsResourceURNsKeepsCurrent(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		updated := testInsightsLogExportPolicy
+		updated.Enabled = false
+		request := &godo.InsightsLogExportPolicyUpdateRequest{
+			Enabled:      godo.PtrTo(false),
+			ResourceURNs: []string{"do:droplet:12345"},
+		}
+		tm.insights.EXPECT().GetLogExportPolicy("policy-uuid").Return(&testInsightsLogExportPolicy, nil)
+		tm.insights.EXPECT().UpdateLogExportPolicy("policy-uuid", request).Return(&updated, nil)
+
+		config.Args = []string{"policy-uuid"}
+		config.Doit.Set(config.NS, doctl.ArgInsightsRequestFile, writeInsightsTestFile(t, `{"enabled":false}`))
+
+		require.NoError(t, RunInsightsLogExportPolicyUpdate(config))
+	})
+}
+
 func TestRunInsightsLogExportDestinationDelete(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		tm.insights.EXPECT().DeleteLogExportDestination("dest-uuid").Return(nil)

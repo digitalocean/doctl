@@ -92,7 +92,7 @@ func InsightsLogExportDestination() *Command {
 	AddStringFlag(list, doctl.ArgInsightsSortDirection, "", "", "Sort direction. Possible values: asc or desc")
 
 	update := CmdBuilder(cmd, RunInsightsLogExportDestinationUpdate, "update <destination-uuid>", "Update a log export destination",
-		"Updates an Insights log export destination. Omitted flags preserve their current values. Headers always replace the stored list: doctl starts from the current headers and overlays --header / --header-secret changes. An empty --header-secret value keeps the stored secret. Pause or resume a destination with --enabled=false or --enabled=true.",
+		"Updates an Insights log export destination. Omitted flags preserve their current values. Headers always replace the stored list: doctl starts from the current headers and overlays --header / --header-secret changes. An empty --header-secret value keeps the stored secret. With --request-file, omitted or null headers keep the stored list; set headers to [] to clear every header including secrets. Pause or resume a destination with --enabled=false or --enabled=true.",
 		Writer, aliasOpt("u"), displayerType(&displayers.InsightsLogExportDestination{}))
 	update.Args = cobra.ExactArgs(1)
 	addInsightsLogExportDestinationRequestFlags(update)
@@ -234,15 +234,14 @@ func RunInsightsLogExportDestinationUpdate(c *CmdConfig) error {
 		return err
 	}
 
-	var current *godo.InsightsLogExportDestination
-	if requestFile == "" {
-		if !anyInsightsFlagSet(c, logExportDestinationRequestFlags...) {
-			return fmt.Errorf("nothing to update")
-		}
-		current, err = c.Insights().GetLogExportDestination(uuid)
-		if err != nil {
-			return err
-		}
+	if requestFile == "" && !anyInsightsFlagSet(c, logExportDestinationRequestFlags...) {
+		return fmt.Errorf("nothing to update")
+	}
+	// Always fetch the current destination so --request-file can seed omitted
+	// headers from WritableHeaders instead of wiping secrets.
+	current, err := c.Insights().GetLogExportDestination(uuid)
+	if err != nil {
+		return err
 	}
 
 	request, err := insightsLogExportDestinationUpdateRequest(c, current)
@@ -362,15 +361,13 @@ func RunInsightsLogExportPolicyUpdate(c *CmdConfig) error {
 		return err
 	}
 
-	var current *godo.InsightsLogExportPolicy
-	if requestFile == "" {
-		if !anyInsightsFlagSet(c, doctl.ArgInsightsName, doctl.ArgInsightsDestinationUUID, doctl.ArgInsightsResourceURN, doctl.ArgInsightsEnabled) {
-			return fmt.Errorf("nothing to update")
-		}
-		current, err = c.Insights().GetLogExportPolicy(uuid)
-		if err != nil {
-			return err
-		}
+	if requestFile == "" && !anyInsightsFlagSet(c, doctl.ArgInsightsName, doctl.ArgInsightsDestinationUUID, doctl.ArgInsightsResourceURN, doctl.ArgInsightsEnabled) {
+		return fmt.Errorf("nothing to update")
+	}
+	// Always fetch so --request-file can keep omitted resource_urns.
+	current, err := c.Insights().GetLogExportPolicy(uuid)
+	if err != nil {
+		return err
 	}
 
 	request, err := insightsLogExportPolicyUpdateRequest(c, current)
@@ -472,10 +469,14 @@ func insightsLogExportDestinationUpdateRequest(c *CmdConfig, current *godo.Insig
 		if err != nil {
 			return nil, err
 		}
+		// Omitted or null headers would encode as null and wipe secrets.
+		// Seed from WritableHeaders unless the file sets an explicit list
+		// (including [] to clear every header).
 		if request.Headers == nil {
-			// Explicit wipe via request-file is allowed; warn through empty
-			// non-nil slice semantics when callers intend a clear.
-			return request, nil
+			request.Headers = current.WritableHeaders()
+		}
+		if err := validateLogExportWriteHeaders(request.Headers, true); err != nil {
+			return nil, err
 		}
 		return request, nil
 	}
@@ -576,7 +577,20 @@ func insightsLogExportPolicyUpdateRequest(c *CmdConfig, current *godo.InsightsLo
 		if err := rejectRequestFileFlagMix(c, requestFile, doctl.ArgInsightsName, doctl.ArgInsightsDestinationUUID, doctl.ArgInsightsResourceURN, doctl.ArgInsightsEnabled); err != nil {
 			return nil, err
 		}
-		return readInsightsRequest[godo.InsightsLogExportPolicyUpdateRequest](os.Stdin, requestFile)
+		request, err := readInsightsRequest[godo.InsightsLogExportPolicyUpdateRequest](os.Stdin, requestFile)
+		if err != nil {
+			return nil, err
+		}
+		// Omitted or null resource_urns would clear the list. Keep the
+		// current URNs unless the file sets an explicit list (including []).
+		if request.ResourceURNs == nil && current != nil {
+			if current.ResourceURNs == nil {
+				request.ResourceURNs = []string{}
+			} else {
+				request.ResourceURNs = append([]string{}, current.ResourceURNs...)
+			}
+		}
+		return request, nil
 	}
 
 	resourceURNs := []string{}
