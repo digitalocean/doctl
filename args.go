@@ -803,6 +803,27 @@ const (
 	// ArgInsightsPerPage is the page size for an Insights list operation.
 	ArgInsightsPerPage = "per-page"
 
+	// ArgInsightsEndpoint is an Insights log-export destination HTTPS endpoint.
+	ArgInsightsEndpoint = "endpoint"
+
+	// ArgInsightsEnabled filters or sets whether an Insights resource is enabled.
+	ArgInsightsEnabled = "enabled"
+
+	// ArgInsightsHeader is a non-secret log-export header in name=value form.
+	ArgInsightsHeader = "header"
+
+	// ArgInsightsHeaderSecret is a secret log-export header in name=value form.
+	ArgInsightsHeaderSecret = "header-secret"
+
+	// ArgInsightsDestinationUUID is a log-export destination UUID.
+	ArgInsightsDestinationUUID = "destination-uuid"
+
+	// ArgInsightsSort selects the field used to sort Insights list results.
+	ArgInsightsSort = "sort"
+
+	// ArgInsightsSortDirection selects the Insights list sort direction.
+	ArgInsightsSortDirection = "sort-direction"
+
 	// Security Args
 
 	// ArgSecurityScanResources are the resources to scan.

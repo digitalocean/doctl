@@ -255,7 +255,8 @@ const (
 
 // InsightsService manages Insights notification channels, alert rules, alert
 // instances, PromQL queries, logs searches, spans searches, traces queries,
-// per-resource telemetry signal enablement, and dashboards.
+// per-resource telemetry signal enablement, dashboards, and log export
+// destinations and policies.
 type InsightsService interface {
 	ListNotificationChannels(context.Context, *ListOptions) ([]NotificationChannel, *Response, error)
 	GetNotificationChannel(context.Context, string) (*NotificationChannel, *Response, error)
@@ -301,6 +302,22 @@ type InsightsService interface {
 	UpdateDashboard(context.Context, string, *DashboardRequest) (*Dashboard, *Response, error)
 	DeleteDashboard(context.Context, string) (*Response, error)
 	GetDashboardSchema(context.Context) (json.RawMessage, *Response, error)
+
+	ListLogExportDestinations(context.Context, *InsightsLogExportDestinationListOptions) (*InsightsLogExportDestinationList, *Response, error)
+	GetLogExportDestination(context.Context, string) (*InsightsLogExportDestination, *Response, error)
+	CreateLogExportDestination(context.Context, *InsightsLogExportDestinationCreateRequest) (*InsightsLogExportDestination, *Response, error)
+	UpdateLogExportDestination(context.Context, string, *InsightsLogExportDestinationUpdateRequest) (*InsightsLogExportDestination, *Response, error)
+	DeleteLogExportDestination(context.Context, string) (*Response, error)
+	// TestLogExportDestination tests a saved destination by UUID.
+	TestLogExportDestination(context.Context, string) (*InsightsLogExportTestResult, *Response, error)
+	// TestLogExportDestinationConfig tests a destination that has not been created yet.
+	TestLogExportDestinationConfig(context.Context, *InsightsLogExportDestinationConfig) (*InsightsLogExportTestResult, *Response, error)
+
+	ListLogExportPolicies(context.Context, *InsightsLogExportPolicyListOptions) (*InsightsLogExportPolicyList, *Response, error)
+	GetLogExportPolicy(context.Context, string) (*InsightsLogExportPolicy, *Response, error)
+	CreateLogExportPolicy(context.Context, *InsightsLogExportPolicyCreateRequest) (*InsightsLogExportPolicy, *Response, error)
+	UpdateLogExportPolicy(context.Context, string, *InsightsLogExportPolicyUpdateRequest) (*InsightsLogExportPolicy, *Response, error)
+	DeleteLogExportPolicy(context.Context, string) (*Response, error)
 }
 
 // InsightsServiceOp handles communication with Insights methods of the DigitalOcean API.
