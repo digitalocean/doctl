@@ -93,7 +93,7 @@ func explainBalanceError(c *CmdConfig, err error) error {
 	// default. A validation server can be set only through
 	// DIGITALOCEAN_TOKEN_VALIDATION_SERVER or the top-level
 	// token-validation-server config key.
-	if server == "" && !isDefaultAPIURL(doctl.ResolvedAPIURL()) {
+	if server == "" && !doctl.IsDefaultAPIURL(doctl.ResolvedAPIURL()) {
 		return unsure
 	}
 
@@ -133,12 +133,6 @@ func serverSaid(er *godo.ErrorResponse, status int) string {
 		return strings.TrimSpace(er.NestedError.Message)
 	}
 	return http.StatusText(status)
-}
-
-// isDefaultAPIURL reports whether u is the default DigitalOcean API.
-func isDefaultAPIURL(u string) bool {
-	norm := func(s string) string { return strings.ToLower(strings.TrimRight(strings.TrimSpace(s), "/")) }
-	return norm(u) == norm(doctl.DefaultAPIURL)
 }
 
 // scopesCoverBillingRead reports whether any scope grants billing read access.

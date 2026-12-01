@@ -74,10 +74,17 @@ func ResolvedAPIURL() string {
 // region set in config.
 func ExplicitAPIURL() string {
 	u := strings.TrimSpace(viper.GetString("api-url"))
-	if strings.EqualFold(strings.TrimRight(u, "/"), strings.TrimRight(DefaultAPIURL, "/")) {
+	if IsDefaultAPIURL(u) {
 		return ""
 	}
 	return u
+}
+
+// IsDefaultAPIURL reports whether u names the default API host. A trailing
+// slash, letter case, and surrounding space do not make a different host.
+func IsDefaultAPIURL(u string) bool {
+	norm := func(s string) string { return strings.ToLower(strings.TrimRight(strings.TrimSpace(s), "/")) }
+	return norm(u) == norm(DefaultAPIURL)
 }
 
 // Version is the version info for doit.

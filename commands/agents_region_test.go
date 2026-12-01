@@ -223,7 +223,7 @@ func TestAgentRegionBaseURL(t *testing.T) {
 		setAgentRegion(t, "")
 		got, err := agentRegionBaseURL()
 		require.NoError(t, err)
-		assert.Equal(t, defaultAPIURL, got)
+		assert.Equal(t, doctl.DefaultAPIURL, got)
 	})
 
 	t.Run("region selects its host", func(t *testing.T) {

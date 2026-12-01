@@ -143,7 +143,7 @@ func agentRegionBaseURL() (string, error) {
 	if base := regionAPIURL(region); base != "" {
 		return base, nil
 	}
-	return defaultAPIURL, nil
+	return doctl.DefaultAPIURL, nil
 }
 
 // agentRegionClientOpts returns the godo options that point the client at the

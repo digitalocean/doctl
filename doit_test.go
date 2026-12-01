@@ -276,3 +276,19 @@ func TestCommandName(t *testing.T) {
 		}
 	})
 }
+
+func TestIsDefaultAPIURL(t *testing.T) {
+	for in, want := range map[string]bool{
+		"https://api.digitalocean.com":      true,
+		"https://api.digitalocean.com/":     true,
+		" HTTPS://API.DigitalOcean.com/ ":   true,
+		"https://api-mem1.digitalocean.com": false,
+		"http://api.digitalocean.com":       false,
+		"https://api.digitalocean.com/v2":   false,
+		"":                                  false,
+	} {
+		if got := IsDefaultAPIURL(in); got != want {
+			t.Errorf("IsDefaultAPIURL(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
