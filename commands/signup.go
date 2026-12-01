@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/digitalocean/doctl"
@@ -37,7 +38,9 @@ const (
 func Signup() *Command {
 	cmd := cmdBuilderWithInit(nil, RunSignup, "signup", "Create a DigitalOcean account and authorize doctl", `This command opens the DigitalOcean signup page, then completes doctl authorization in the same browser flow.
 
-Account creation happens in the browser. After you create the account, the control panel continues to the doctl OAuth consent page. doctl listens locally for the authorization redirect, exchanges the code for a token, and saves it to the `+"`"+`default`+"`"+` authentication context — the same outcome as `+"`"+`doctl auth login`+"`"+`.
+Account creation happens in the browser. After you create the account, the control panel continues to the doctl OAuth consent page. doctl listens locally for the authorization redirect, exchanges the code for a token, and saves it — the same outcome as `+"`"+`doctl auth login`+"`"+`.
+
+Without `+"`"+`--context`+"`"+`, the token is saved to the `+"`"+`default`+"`"+` authentication context and later commands use it. `+"`"+`--context <name>`+"`"+` signs up into that context instead, creating it when needed.
 
 The signup and authorization link stays valid for 10 minutes while doctl waits. Use `+"`"+`--no-browser`+"`"+` to print the signup URL instead of opening it.
 
@@ -45,6 +48,7 @@ If you already have an account, run `+"`"+`doctl auth login`+"`"+` instead. Pref
 	cmd.GroupID = configureDoctlGroup
 	AddBoolFlag(cmd, doctl.ArgOAuthNoBrowser, "", false, "Print the signup URL instead of opening a browser")
 	cmd.Example = `The following example opens the DigitalOcean signup page and waits for authorization: doctl signup
+The following example signs up into a named context: doctl signup --context your-team
 The following example prints the signup URL without opening a browser: doctl signup --no-browser`
 	return cmd
 }
@@ -57,18 +61,28 @@ func RunSignup(c *CmdConfig) error {
 		return err
 	}
 
+	namedContext := strings.TrimSpace(Context) != ""
 	authContext := doctl.ArgDefaultContext
-	// Pin the global context flag so signup replaces default credentials and
-	// later commands use that context, matching doctl auth login without
-	// --context.
-	Context = doctl.ArgDefaultContext
+	if namedContext {
+		authContext = currentAuthContext()
+	} else {
+		// setContextAccessToken follows the global --context flag, then the
+		// selected context. Pin the flag to default so this signup does not
+		// replace the context the user is working in.
+		Context = doctl.ArgDefaultContext
+	}
 
 	timeout := oauth.DefaultSignupTimeout
 	httpClient := &http.Client{Timeout: oauthHTTPTimeout}
 	metadata := oauth.ServerMetadataFor(oauth.DefaultIssuer)
 	clientID := oauth.DefaultClientID
 
-	template.Render(c.Out, `{{nl}}Creating an account and signing in to the {{highlight .}} context. Credentials saved there will be replaced.{{nl}}{{nl}}`, authContext)
+	// --context names the context to update. Without it, signup replaces the
+	// credentials in the default context and switches to it.
+	if !namedContext {
+		template.Render(c.Out, `{{nl}}Creating an account and signing in to the {{highlight .}} context. Credentials saved there will be replaced.{{nl}}`, authContext)
+		template.Render(c.Out, `{{muted "Later commands will use it. To sign up into another context, cancel and run"}} {{highlight "doctl signup --context <name>"}}{{nl}}{{nl}}`, nil)
+	}
 
 	token, err := oauth.Login(context.Background(), oauth.LoginOptions{
 		Metadata:   metadata,
