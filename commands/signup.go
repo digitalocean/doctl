@@ -28,8 +28,8 @@ import (
 
 const (
 	// digitalOceanSignupBaseURL is the control-panel page that creates a new
-	// DigitalOcean account. doctl opens it with onboarding_origin and a live
-	// OAuth authorize URL as redirect_url, then waits for the local callback.
+	// DigitalOcean account. doctl opens it with a live OAuth authorize URL as
+	// redirect_url, then waits for the local callback.
 	digitalOceanSignupBaseURL = "https://cloud.digitalocean.com/registrations/new"
 )
 
@@ -101,9 +101,9 @@ func RunSignup(c *CmdConfig) error {
 	return nil
 }
 
-// digitalOceanSignupURL returns the registration page tagged for doctl, with
-// redirect_url set to the live OAuth authorize URL so signup continues into
-// consent and the local listener receives the authorization code.
+// digitalOceanSignupURL returns the registration page with redirect_url set to
+// the live OAuth authorize URL so signup continues into consent and the local
+// listener receives the authorization code.
 func digitalOceanSignupURL(authURL string) string {
 	u, err := url.Parse(digitalOceanSignupBaseURL)
 	if err != nil {
@@ -111,7 +111,6 @@ func digitalOceanSignupURL(authURL string) string {
 	}
 
 	query := u.Query()
-	query.Set("onboarding_origin", "doctl")
 	query.Set("redirect_url", authURL)
 	u.RawQuery = query.Encode()
 	return u.String()

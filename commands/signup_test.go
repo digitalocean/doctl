@@ -42,7 +42,7 @@ func TestDigitalOceanSignupURLRedirectsToAuthorize(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, "/registrations/new", parsed.Path)
-	assert.Equal(t, "doctl", parsed.Query().Get("onboarding_origin"))
+	assert.Empty(t, parsed.Query().Get("onboarding_origin"))
 	assert.Equal(t, authURL, parsed.Query().Get("redirect_url"))
 }
 
@@ -57,7 +57,7 @@ func TestRunSignupWaitsForOAuthAndSavesToken(t *testing.T) {
 		require.NotNil(t, opts.BrowserURL)
 		wrapped := opts.BrowserURL("https://cloud.digitalocean.com/v1/oauth/authorize?client_id=test")
 		assert.Contains(t, wrapped, digitalOceanSignupBaseURL)
-		assert.Contains(t, wrapped, "onboarding_origin=doctl")
+		assert.NotContains(t, wrapped, "onboarding_origin=")
 		assert.Contains(t, wrapped, url.QueryEscape("https://cloud.digitalocean.com/v1/oauth/authorize?client_id=test"))
 		if opts.OnAuthorizationURL != nil {
 			opts.OnAuthorizationURL(wrapped)
