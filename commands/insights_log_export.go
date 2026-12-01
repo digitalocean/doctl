@@ -116,7 +116,7 @@ func InsightsLogExportDestination() *Command {
 	test.Args = cobra.MaximumNArgs(1)
 	AddStringFlag(test, doctl.ArgInsightsEndpoint, "", "", "HTTPS OTLP/HTTP base URL to test without saving a destination")
 	AddStringMapStringFlag(test, doctl.ArgInsightsHeader, "", nil, "Non-secret header in name=value form; repeat for multiple headers")
-	AddStringMapStringFlag(test, doctl.ArgInsightsHeaderSecret, "", nil, "Secret header in name=value form; repeat for multiple headers. Prefer --request-file - so the secret is not stored in shell history")
+	AddStringMapStringFlag(test, doctl.ArgInsightsHeaderSecret, "", nil, "Secret header in name=value form; repeat for multiple headers. Note: this value may be stored in shell history")
 
 	return cmd
 }
