@@ -5,7 +5,7 @@ go 1.26.10
 require (
 	github.com/blang/semver v3.5.1+incompatible
 	github.com/creack/pty v1.1.21
-	github.com/digitalocean/godo v1.245.0
+	github.com/digitalocean/godo v1.247.0
 	github.com/docker/cli v24.0.5+incompatible
 	github.com/docker/docker v25.0.6+incompatible
 	github.com/docker/docker-credential-helpers v0.7.0 // indirect
@@ -150,4 +150,4 @@ require (
 	sigs.k8s.io/structured-merge-diff/v4 v4.2.3 // indirect
 )
 
-replace github.com/digitalocean/godo => github.com/nveerdixit/godo v1.201.1-0.20261125070009-1085fd2ea82f
+replace github.com/digitalocean/godo => github.com/nveerdixit/godo v1.247.1-0.20261201112554-881f0e51b97b
