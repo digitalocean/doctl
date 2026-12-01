@@ -68,6 +68,10 @@ func ResolvedAPIURL() string {
 // every flag default into config.yaml, so that value is usually left over
 // rather than chosen, and it must not replace a host that --region selects. A
 // trailing slash and letter case do not make a different host.
+//
+// This applies to every command, so an api-url equal to the default host cannot
+// be used to ask for the default host on purpose, for example to override a
+// region set in config.
 func ExplicitAPIURL() string {
 	u := strings.TrimSpace(viper.GetString("api-url"))
 	if strings.EqualFold(strings.TrimRight(u, "/"), strings.TrimRight(DefaultAPIURL, "/")) {
