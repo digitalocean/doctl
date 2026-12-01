@@ -174,6 +174,21 @@ func (mr *MockMicroVMsServiceMockRecorder) Exec(id, req any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Exec", reflect.TypeOf((*MockMicroVMsService)(nil).Exec), id, req)
 }
 
+// Fork mocks base method.
+func (m *MockMicroVMsService) Fork(id string, req *godo.MicroVMForkRequest) (*do.MicroVMFork, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Fork", id, req)
+	ret0, _ := ret[0].(*do.MicroVMFork)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Fork indicates an expected call of Fork.
+func (mr *MockMicroVMsServiceMockRecorder) Fork(id, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Fork", reflect.TypeOf((*MockMicroVMsService)(nil).Fork), id, req)
+}
+
 // Get mocks base method.
 func (m *MockMicroVMsService) Get(id string) (*do.MicroVM, error) {
 	m.ctrl.T.Helper()
@@ -277,6 +292,21 @@ func (m *MockMicroVMsService) Pause(id string) (*do.MicroVM, error) {
 func (mr *MockMicroVMsServiceMockRecorder) Pause(id any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Pause", reflect.TypeOf((*MockMicroVMsService)(nil).Pause), id)
+}
+
+// PortForwardURL mocks base method.
+func (m *MockMicroVMsService) PortForwardURL(id string, port int) (string, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PortForwardURL", id, port)
+	ret0, _ := ret[0].(string)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PortForwardURL indicates an expected call of PortForwardURL.
+func (mr *MockMicroVMsServiceMockRecorder) PortForwardURL(id, port any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PortForwardURL", reflect.TypeOf((*MockMicroVMsService)(nil).PortForwardURL), id, port)
 }
 
 // RemoveURL mocks base method.

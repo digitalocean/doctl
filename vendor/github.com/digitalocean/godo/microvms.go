@@ -90,6 +90,7 @@ type MicroVMsService interface {
 	Get(ctx context.Context, id string) (*MicroVM, *Response, error)
 	Create(ctx context.Context, createRequest *MicroVMCreateRequest) (*MicroVM, *Response, error)
 	Update(ctx context.Context, id string, updateRequest *MicroVMUpdateRequest) (*MicroVM, *Response, error)
+	Fork(ctx context.Context, id string, forkRequest *MicroVMForkRequest) (*MicroVMFork, *Response, error)
 	Pause(ctx context.Context, id string) (*MicroVM, *Response, error)
 	Resume(ctx context.Context, id string) (*MicroVM, *Response, error)
 	Delete(ctx context.Context, id string) (*Response, error)
@@ -110,6 +111,7 @@ type MicroVMsService interface {
 
 	Exec(ctx context.Context, id string, execRequest *MicroVMExecRequest) (*MicroVMExecResult, *Response, error)
 	ConsoleURL(id string, opt *MicroVMConsoleOptions) (string, error)
+	PortForwardURL(id string, port int) (string, error)
 
 	UploadFile(ctx context.Context, id string, uploadRequest *MicroVMFileUploadRequest) (*MicroVMFileInfo, *Response, error)
 	DownloadFile(ctx context.Context, id, path string) (*MicroVMFileDownload, *Response, error)
@@ -218,6 +220,11 @@ type MicroVM struct {
 	// EgressPolicy is the outbound allow list set at create, as supplied.
 	// Nil when the MicroVM has no policy and egress is unrestricted.
 	EgressPolicy *MicroVMEgressPolicy `json:"egress_policy,omitempty"`
+	// ForkID identifies the fork that created this MicroVM, and ForkedFrom
+	// is the MicroVM it was forked from. Both are empty unless a fork
+	// created the MicroVM.
+	ForkID     string `json:"fork_id,omitempty"`
+	ForkedFrom string `json:"forked_from,omitempty"`
 }
 
 // MicroVMEgressAction is what happens to a destination no egress rule matches.
@@ -308,6 +315,30 @@ type MicroVMUpdateRequest struct {
 	Tags *[]string `json:"tags,omitempty"`
 	// AutoPause changes the idle timeout. IdleTimeout must be set.
 	AutoPause *AutoPauseConfig `json:"auto_pause,omitempty"`
+}
+
+// MicroVMForkRequest represents a request to fork a MicroVM into copies.
+// Every field is optional.
+type MicroVMForkRequest struct {
+	// Count is the number of copies. Zero means one; the platform sets the
+	// maximum.
+	Count int `json:"count,omitempty"`
+	// Name is the base name of the copies. A single copy takes it as given;
+	// several take <name>-1 to <name>-N. Generated from the source's name
+	// when empty.
+	Name string `json:"name,omitempty"`
+	// Tags are added to every copy, on top of the source's tags.
+	Tags []string `json:"tags,omitempty"`
+}
+
+// MicroVMFork is an accepted fork: the copies, in creating, the id of the
+// fork, and the checkpoint the copies start from.
+type MicroVMFork struct {
+	MicroVMs []MicroVM `json:"microvms"`
+	// ForkID identifies this fork. Every copy carries it, and
+	// ListMicroVMsOptions.ForkID lists them. Treat it as opaque.
+	ForkID       string `json:"fork_id"`
+	CheckpointID string `json:"checkpoint_id"`
 }
 
 // MicroVMCheckpointCreateRequest represents a request to create a checkpoint.
@@ -419,6 +450,10 @@ type MicroVMConsoleExit struct {
 type MicroVMConsoleStatus struct {
 	State string `json:"state"`
 }
+
+// MicroVMPortForwardConnected is the status.state the server sends on a
+// port-forward WebSocket once the connection to the guest port is open.
+const MicroVMPortForwardConnected = "connected"
 
 // MicroVMFileUploadRequest is the input for UploadFile.
 type MicroVMFileUploadRequest struct {
@@ -551,6 +586,10 @@ type ListMicroVMsOptions struct {
 	Region  string `url:"region,omitempty"`
 	Name    string `url:"name,omitempty"`
 	TagName string `url:"tag_name,omitempty"`
+	// ForkID lists the copies one fork created. ForkedFrom lists the
+	// MicroVMs forked from a MicroVM, across all of its forks.
+	ForkID     string `url:"fork_id,omitempty"`
+	ForkedFrom string `url:"forked_from,omitempty"`
 }
 
 // List lists all MicroVMs, with optional pagination.
@@ -599,7 +638,8 @@ func (s *MicroVMsServiceOp) ListByTag(ctx context.Context, tag string, opt *List
 	return s.ListFiltered(ctx, filtered)
 }
 
-// ListFiltered lists MicroVMs using any combination of region, name, and tag.
+// ListFiltered lists MicroVMs using any combination of region, name, tag,
+// fork, and fork source.
 func (s *MicroVMsServiceOp) ListFiltered(ctx context.Context, opt *ListMicroVMsOptions) ([]MicroVM, *Response, error) {
 	path := microVMBasePath
 	path, err := addOptions(path, opt)
@@ -693,6 +733,38 @@ func (s *MicroVMsServiceOp) Update(ctx context.Context, id string, updateRequest
 	}
 
 	return root.MicroVM, resp, nil
+}
+
+// Fork creates copies of a running or paused MicroVM. It returns at once,
+// with the copies in creating and the checkpoint they start from; poll each
+// copy with Get until it is running or failed. Copies settle independently.
+// A nil forkRequest makes one copy.
+//
+// Fork is not idempotent: calling it again forks again. If a call's outcome
+// is unknown, list with ListMicroVMsOptions.ForkedFrom before retrying.
+func (s *MicroVMsServiceOp) Fork(ctx context.Context, id string, forkRequest *MicroVMForkRequest) (*MicroVMFork, *Response, error) {
+	if id == "" {
+		return nil, nil, NewArgError("id", "cannot be empty")
+	}
+
+	if forkRequest == nil {
+		forkRequest = &MicroVMForkRequest{}
+	}
+
+	path := fmt.Sprintf("%s/%s/fork", microVMBasePath, id)
+
+	req, err := s.client.NewRequest(ctx, http.MethodPost, path, forkRequest)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	root := new(MicroVMFork)
+	resp, err := s.client.Do(ctx, req, root)
+	if err != nil {
+		return nil, resp, err
+	}
+
+	return root, resp, nil
 }
 
 // Pause synchronously transitions a RUNNING MicroVM to PAUSED. It blocks
@@ -1029,6 +1101,36 @@ func (s *MicroVMsServiceOp) Exec(ctx context.Context, id string, execRequest *Mi
 // status control (server→client) — see MarshalMicroVMConsoleResize and
 // ParseMicroVMConsoleControl.
 func (s *MicroVMsServiceOp) ConsoleURL(id string, opt *MicroVMConsoleOptions) (string, error) {
+	q := url.Values{}
+	if opt != nil {
+		if opt.Rows > 0 {
+			q.Set("rows", strconv.FormatUint(uint64(opt.Rows), 10))
+		}
+		if opt.Cols > 0 {
+			q.Set("cols", strconv.FormatUint(uint64(opt.Cols), 10))
+		}
+	}
+	return s.webSocketURL(id, "console", q)
+}
+
+// PortForwardURL builds the WebSocket URL that tunnels one TCP connection to
+// 127.0.0.1:port inside the MicroVM (GET /v2/microvms/{id}/port_forward).
+// As with ConsoleURL, godo does not dial WebSockets: the caller sets
+// Authorization: Bearer <token> on the handshake. Open one WebSocket for each
+// TCP connection. Binary frames in both directions are raw TCP bytes. The
+// server sends a {"status":{"state":"connected"}} text frame when the guest
+// port is open, or an {"error":...} text frame and then closes; decode both
+// with ParseMicroVMConsoleControl. Requires the port_forward feature gate (see
+// GetCreateOptions Features). The server rejects the reserved agent port.
+func (s *MicroVMsServiceOp) PortForwardURL(id string, port int) (string, error) {
+	if port < 1 || port > 65535 {
+		return "", NewArgError("port", "must be in 1..65535")
+	}
+	return s.webSocketURL(id, "port_forward", url.Values{"port": {strconv.Itoa(port)}})
+}
+
+// webSocketURL builds ws(s)://<base>/v2/microvms/{id}/{verb}?<q>.
+func (s *MicroVMsServiceOp) webSocketURL(id, verb string, q url.Values) (string, error) {
 	if id == "" {
 		return "", NewArgError("id", "cannot be empty")
 	}
@@ -1036,7 +1138,7 @@ func (s *MicroVMsServiceOp) ConsoleURL(id string, opt *MicroVMConsoleOptions) (s
 		return "", NewArgError("client.BaseURL", "cannot be nil")
 	}
 
-	u, err := s.client.BaseURL.Parse(fmt.Sprintf("%s/%s/console", microVMBasePath, id))
+	u, err := s.client.BaseURL.Parse(fmt.Sprintf("%s/%s/%s", microVMBasePath, id, verb))
 	if err != nil {
 		return "", err
 	}
@@ -1047,17 +1149,7 @@ func (s *MicroVMsServiceOp) ConsoleURL(id string, opt *MicroVMConsoleOptions) (s
 	case "http":
 		u.Scheme = "ws"
 	}
-
-	if opt != nil {
-		q := url.Values{}
-		if opt.Rows > 0 {
-			q.Set("rows", strconv.FormatUint(uint64(opt.Rows), 10))
-		}
-		if opt.Cols > 0 {
-			q.Set("cols", strconv.FormatUint(uint64(opt.Cols), 10))
-		}
-		u.RawQuery = q.Encode()
-	}
+	u.RawQuery = q.Encode()
 
 	return u.String(), nil
 }
