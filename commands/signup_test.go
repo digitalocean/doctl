@@ -83,6 +83,7 @@ func TestRunSignupWaitsForOAuthAndSavesToken(t *testing.T) {
 	assert.Contains(t, out.String(), doctl.ArgDefaultContext)
 	assert.Contains(t, out.String(), "OAuth token exchange")
 	assert.Contains(t, out.String(), "Waiting for authorization and token exchange")
+	assert.Contains(t, out.String(), "Successful onboarding.")
 	assert.Contains(t, out.String(), "sammy@example.com")
 	assert.Contains(t, out.String(), oauth.AgentSetupPrompt)
 }

@@ -113,6 +113,7 @@ func RunSignup(c *CmdConfig) error {
 		return err
 	}
 
+	template.Render(c.Out, `{{success "Successful onboarding."}}{{nl}}`, nil)
 	displayOAuthLoginSummary(c, authContext, token)
 	displayAgentSetupHint(c)
 	return nil
