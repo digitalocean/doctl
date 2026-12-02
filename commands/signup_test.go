@@ -15,10 +15,13 @@ package commands
 
 import (
 	"bytes"
-	"errors"
+	"context"
+	"net/url"
 	"testing"
 
 	"github.com/digitalocean/doctl"
+	"github.com/digitalocean/doctl/internal/oauth"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -29,70 +32,108 @@ func TestSignupCommand(t *testing.T) {
 	assert.Equal(t, "signup", cmd.Name())
 	assert.Equal(t, configureDoctlGroup, cmd.GroupID)
 	assert.Contains(t, cmd.Long, "doctl auth login")
+	assert.Contains(t, cmd.Long, "10 minutes")
+	assert.Contains(t, cmd.Long, "--context")
 	assert.Contains(t, cmd.Long, "--no-browser")
 	assert.Contains(t, cmd.Example, "doctl signup")
+	assert.Contains(t, cmd.Example, "doctl signup --context your-team")
 }
 
-func TestSignupOpensBrowserAndPrintsLoginHelper(t *testing.T) {
-	var opened string
-	prev := openSignupURL
-	openSignupURL = func(url string) error {
-		opened = url
-		return nil
-	}
-	t.Cleanup(func() { openSignupURL = prev })
+func TestDigitalOceanSignupURLRedirectsToAuthorize(t *testing.T) {
+	authURL := "https://cloud.digitalocean.com/v1/oauth/authorize?client_id=abc&state=xyz"
+	parsed, err := url.Parse(digitalOceanSignupURL(authURL))
+	require.NoError(t, err)
 
-	withTestClient(t, func(config *CmdConfig, _ *tcMocks) {
-		var out bytes.Buffer
-		config.Out = &out
-
-		err := RunSignup(config)
-		require.NoError(t, err)
-
-		assert.Equal(t, digitalOceanSignupURL, opened)
-		assert.Contains(t, out.String(), digitalOceanSignupURL)
-		assert.Contains(t, out.String(), "doctl auth login")
-		assert.Contains(t, out.String(), "doctl auth init")
-	})
+	assert.Equal(t, "/registrations/new", parsed.Path)
+	assert.Empty(t, parsed.Query().Get("onboarding_origin"))
+	assert.Equal(t, authURL, parsed.Query().Get("redirect_url"))
 }
 
-func TestSignupNoBrowserSkipsOpen(t *testing.T) {
-	openCalled := false
-	prev := openSignupURL
-	openSignupURL = func(url string) error {
-		openCalled = true
-		return nil
-	}
-	t.Cleanup(func() { openSignupURL = prev })
+func TestRunSignupWaitsForOAuthAndSavesToken(t *testing.T) {
+	config, token := newOAuthTestCmdConfig(t, oauth.DefaultIssuer)
+	var out bytes.Buffer
+	config.Out = &out
 
-	withTestClient(t, func(config *CmdConfig, _ *tcMocks) {
-		config.Doit.Set(config.NS, doctl.ArgOAuthNoBrowser, true)
-		var out bytes.Buffer
-		config.Out = &out
-
-		err := RunSignup(config)
-		require.NoError(t, err)
-
-		assert.False(t, openCalled)
-		assert.Contains(t, out.String(), digitalOceanSignupURL)
-		assert.Contains(t, out.String(), "doctl auth login")
+	var capturedOpts oauth.LoginOptions
+	stubOAuthLogin(t, func(_ context.Context, opts oauth.LoginOptions) (*oauth.Token, error) {
+		capturedOpts = opts
+		require.NotNil(t, opts.BrowserURL)
+		wrapped := opts.BrowserURL("https://cloud.digitalocean.com/v1/oauth/authorize?client_id=test")
+		assert.Contains(t, wrapped, digitalOceanSignupBaseURL)
+		assert.NotContains(t, wrapped, "onboarding_origin=")
+		assert.Contains(t, wrapped, url.QueryEscape("https://cloud.digitalocean.com/v1/oauth/authorize?client_id=test"))
+		if opts.OnAuthorizationURL != nil {
+			opts.OnAuthorizationURL(wrapped)
+		}
+		return &oauth.Token{
+			AccessToken:  "doo_v1_access",
+			RefreshToken: "dor_v1_refresh",
+			Info:         oauth.TokenInfo{Email: "sammy@example.com", TeamName: "My Team"},
+		}, nil
 	})
+
+	require.NoError(t, RunSignup(config))
+
+	assert.Equal(t, oauth.DefaultSignupTimeout, capturedOpts.Timeout)
+	assert.Equal(t, oauth.DefaultClientID, capturedOpts.ClientID)
+	assert.Equal(t, "doo_v1_access", *token)
+	assert.Equal(t, "dor_v1_refresh", loadOAuthTokenState(doctl.ArgDefaultContext).RefreshToken)
+	assert.Contains(t, out.String(), "Initiating account signup.")
+	assert.Contains(t, out.String(), "Creating an account and signing in to the default context")
+	assert.Contains(t, out.String(), "Credentials saved there will be replaced")
+	assert.Contains(t, out.String(), "No --context was passed")
+	assert.Contains(t, out.String(), "OAuth token exchange")
+	assert.Contains(t, out.String(), "Waiting for authorization and token exchange")
+	assert.Contains(t, out.String(), "Successful onboarding.")
+	assert.Contains(t, out.String(), "sammy@example.com")
+	assert.Contains(t, out.String(), oauth.AgentSetupPrompt)
 }
 
-func TestSignupContinuesWhenBrowserOpenFails(t *testing.T) {
-	prev := openSignupURL
-	openSignupURL = func(url string) error {
-		return errors.New("no display")
-	}
-	t.Cleanup(func() { openSignupURL = prev })
+func TestRunSignupNoBrowserSkipsOpen(t *testing.T) {
+	config, _ := newOAuthTestCmdConfig(t, oauth.DefaultIssuer)
+	config.Doit.Set(config.NS, doctl.ArgOAuthNoBrowser, true)
 
-	withTestClient(t, func(config *CmdConfig, _ *tcMocks) {
-		var out bytes.Buffer
-		config.Out = &out
-
-		err := RunSignup(config)
-		require.NoError(t, err)
-		assert.Contains(t, out.String(), "Could not open a browser automatically")
-		assert.Contains(t, out.String(), "doctl auth login")
+	var capturedOpts oauth.LoginOptions
+	stubOAuthLogin(t, func(_ context.Context, opts oauth.LoginOptions) (*oauth.Token, error) {
+		capturedOpts = opts
+		return &oauth.Token{AccessToken: "doo_v1_access", RefreshToken: "dor_v1_refresh"}, nil
 	})
+
+	require.NoError(t, RunSignup(config))
+	assert.True(t, capturedOpts.NoBrowser)
+}
+
+func TestRunSignupSwitchesToTheNamedContext(t *testing.T) {
+	config, _ := newOAuthTestCmdConfig(t, oauth.DefaultIssuer)
+	var out bytes.Buffer
+	config.Out = &out
+	Context = "deka"
+
+	stubOAuthLogin(t, func(_ context.Context, _ oauth.LoginOptions) (*oauth.Token, error) {
+		return &oauth.Token{AccessToken: "doo_v1_access", RefreshToken: "dor_v1_refresh"}, nil
+	})
+
+	require.NoError(t, RunSignup(config))
+
+	assert.Contains(t, out.String(), "Initiating account signup.")
+	assert.Contains(t, out.String(), "Creating an account and signing in to the deka context")
+	assert.Contains(t, out.String(), "Credentials saved there will be replaced")
+	assert.NotContains(t, out.String(), "No --context was passed")
+	assert.Equal(t, "deka", viper.GetString(doctl.ArgContext))
+	require.NotNil(t, loadOAuthTokenState("deka"))
+	assert.Equal(t, "dor_v1_refresh", loadOAuthTokenState("deka").RefreshToken)
+	assert.Nil(t, loadOAuthTokenState(doctl.ArgDefaultContext))
+}
+
+func TestRunSignupFailureDoesNotStoreToken(t *testing.T) {
+	config, token := newOAuthTestCmdConfig(t, oauth.DefaultIssuer)
+	stubOAuthLogin(t, func(_ context.Context, _ oauth.LoginOptions) (*oauth.Token, error) {
+		return nil, &oauth.AuthorizationError{Code: "access_denied"}
+	})
+
+	err := RunSignup(config)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "access_denied")
+	assert.Empty(t, *token)
+	assert.Nil(t, loadOAuthTokenState(doctl.ArgDefaultContext))
 }
