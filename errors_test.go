@@ -23,3 +23,8 @@ func TestMissingArgsErr(t *testing.T) {
 	err := NewMissingArgsErr("test-cmd")
 	assert.Equal(t, "(test-cmd) command is missing required arguments", err.Error())
 }
+
+func TestMissingArgsErrWithUsage(t *testing.T) {
+	err := &MissingArgsErr{Command: "files.upload", Usage: "doctl sandbox files upload <sandbox-id> <local-path> <remote-path>", Got: 1}
+	assert.Equal(t, "(files.upload) command is missing required arguments (got 1): usage: doctl sandbox files upload <sandbox-id> <local-path> <remote-path>", err.Error())
+}

@@ -116,14 +116,14 @@ func RunSandboxTemplateCreate(c *CmdConfig) error {
 	}
 	name := strings.TrimSpace(c.Args[0])
 	if name == "" {
-		return doctl.NewMissingArgsErr("the template name must not be empty")
+		return errors.New("the template name must not be empty")
 	}
 	image, err := c.Doit.GetString(c.NS, doctl.ArgSandboxImage)
 	if err != nil {
 		return err
 	}
 	if strings.TrimSpace(image) == "" {
-		return doctl.NewMissingArgsErr("--image is required")
+		return errors.New("--image is required")
 	}
 	base, err := c.Doit.GetString(c.NS, doctl.ArgSandboxBaseTemplate)
 	if err != nil {
@@ -188,7 +188,7 @@ func RunSandboxTemplateUpdate(c *CmdConfig) error {
 		return err
 	}
 	if strings.TrimSpace(image) == "" && strings.TrimSpace(base) == "" {
-		return doctl.NewMissingArgsErr("pass --image and/or --base-template")
+		return errors.New("pass --image and/or --base-template")
 	}
 	wait, err := c.Doit.GetBool(c.NS, doctl.ArgCommandWait)
 	if err != nil {

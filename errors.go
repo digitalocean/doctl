@@ -18,6 +18,11 @@ import "fmt"
 // MissingArgsErr is returned when there are too few arguments for a command.
 type MissingArgsErr struct {
 	Command string
+	// Usage is the command's usage line, filled in by the command runner so
+	// the error can show which arguments are expected. Optional.
+	Usage string
+	// Got is how many arguments were given. Used only with Usage.
+	Got int
 }
 
 var _ error = &MissingArgsErr{}
@@ -28,6 +33,9 @@ func NewMissingArgsErr(cmd string) *MissingArgsErr {
 }
 
 func (e *MissingArgsErr) Error() string {
+	if e.Usage != "" {
+		return fmt.Sprintf("(%s) command is missing required arguments (got %d): usage: %s", e.Command, e.Got, e.Usage)
+	}
 	return fmt.Sprintf("(%s) command is missing required arguments", e.Command)
 }
 
@@ -55,6 +63,10 @@ func (e *MissingAccessTokenErr) NextStep() string { return "" }
 // TooManyArgsErr is returned when there are too many arguments for a command.
 type TooManyArgsErr struct {
 	Command string
+	// Usage is the command's usage line, filled in by the command runner. Optional.
+	Usage string
+	// Got is how many arguments were given. Used only with Usage.
+	Got int
 }
 
 var _ error = &TooManyArgsErr{}
@@ -65,5 +77,8 @@ func NewTooManyArgsErr(cmd string) *TooManyArgsErr {
 }
 
 func (e *TooManyArgsErr) Error() string {
+	if e.Usage != "" {
+		return fmt.Sprintf("(%s) command contains unsupported arguments (got %d): usage: %s", e.Command, e.Got, e.Usage)
+	}
 	return fmt.Sprintf("(%s) command contains unsupported arguments", e.Command)
 }
