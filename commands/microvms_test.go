@@ -377,6 +377,43 @@ func TestMicroVMCreate_noIngress(t *testing.T) {
 	})
 }
 
+func TestMicroVMCreate_entrypointCommand(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		expected := &godo.MicroVMCreateRequest{
+			Name:       "sammy-microvm",
+			Region:     "nyc1",
+			Size:       &godo.MicroVMSizeRequest{CPU: 2, Memory: 4096},
+			Source:     &godo.MicroVMSource{OCIRef: "docker.io/library/busybox:1.36"},
+			Entrypoint: []string{"/bin/sh", "-c"},
+			Command:    []string{"echo a,b && sleep 300"},
+		}
+		tm.microVMs.EXPECT().Create(expected).Return(&testMicroVM, nil)
+
+		config.Args = append(config.Args, "sammy-microvm")
+		config.Doit.Set(config.NS, doctl.ArgRegionSlug, "nyc1")
+		config.Doit.Set(config.NS, "cpu", 2)
+		config.Doit.Set(config.NS, "memory", 4096)
+		config.Doit.Set(config.NS, "oci-ref", "docker.io/library/busybox:1.36")
+		config.Doit.Set(config.NS, "entrypoint", []string{"/bin/sh", "-c"})
+		config.Doit.Set(config.NS, "command", []string{"echo a,b && sleep 300"})
+
+		err := RunMicroVMCreate(config)
+		require.NoError(t, err)
+	})
+}
+
+func TestMicroVMCreate_commandWithCheckpoint(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Args = append(config.Args, "sammy-clone")
+		config.Doit.Set(config.NS, "checkpoint-id", testMicroVMCheckpoint.ID)
+		config.Doit.Set(config.NS, "command", []string{"sleep", "300"})
+
+		err := RunMicroVMCreate(config)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "only valid with --oci-ref")
+	})
+}
+
 func TestMicroVMURLList(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		tm.microVMs.EXPECT().Get(testMicroVMID).Return(&testMicroVM, nil)

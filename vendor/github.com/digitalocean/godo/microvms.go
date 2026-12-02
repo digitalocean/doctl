@@ -303,6 +303,13 @@ type MicroVMCreateRequest struct {
 	// egress unrestricted, or inherits the origin's policy on a checkpoint
 	// restore. Only valid with public networking and fixed at create.
 	EgressPolicy *MicroVMEgressPolicy `json:"egress_policy,omitempty"`
+	// Entrypoint replaces the image ENTRYPOINT. Setting it without Command
+	// also drops the image CMD. Only valid with an OCIRef source and fixed at
+	// create; a checkpoint restore inherits the origin's. Not secret-bearing.
+	Entrypoint []string `json:"entrypoint,omitempty"`
+	// Command replaces the image CMD, the arguments passed to the entrypoint.
+	// Same rules as Entrypoint.
+	Command []string `json:"command,omitempty"`
 }
 
 // MicroVMUpdateRequest represents a request to update a MicroVM. Set at

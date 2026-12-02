@@ -113,6 +113,12 @@ func MicroVM() *Command {
 		"What to do with a destination no `--egress-allow` rule matches: `deny` or `allow`. Defaults to `deny` when an egress policy is set")
 	AddBoolFlag(cmdMicroVMCreate, "ingress", "", true,
 		"Whether to create the MicroVM with a default public URL. Pass `--ingress=false` to create it without one; URLs can be added later with `doctl compute microvm url add`.")
+	AddStringArrayFlag(cmdMicroVMCreate, "entrypoint", "", []string{},
+		"Replace the image ENTRYPOINT, one argv element per flag (e.g. `--entrypoint /bin/sh --entrypoint=-c`). Commas are kept. "+
+			"Without `--command`, the image CMD is also dropped. Only valid with `--oci-ref`; fixed at create. Not for secrets: use `--env`.")
+	AddStringArrayFlag(cmdMicroVMCreate, "command", "", []string{},
+		"Replace the image CMD, the arguments passed to the entrypoint, one argv element per flag. Commas are kept. "+
+			"Only valid with `--oci-ref`; fixed at create. Not for secrets: use `--env`.")
 
 	cmdMicroVMUpdate := CmdBuilder(cmd, RunMicroVMUpdate, "update <microvm-id>",
 		"Update a MicroVM's name, tags, or auto-pause idle timeout",
@@ -480,8 +486,25 @@ func RunMicroVMCreate(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
+	entrypoint, err := getInsightsStringArray(c, "entrypoint")
+	if err != nil {
+		return err
+	}
+	command, err := getInsightsStringArray(c, "command")
+	if err != nil {
+		return err
+	}
+	if ociRef == "" && (len(entrypoint) > 0 || len(command) > 0) {
+		return fmt.Errorf("--entrypoint and --command are only valid with --oci-ref; a checkpoint restore keeps the origin's")
+	}
 
 	req := &godo.MicroVMCreateRequest{Name: name}
+	if len(entrypoint) > 0 {
+		req.Entrypoint = entrypoint
+	}
+	if len(command) > 0 {
+		req.Command = command
+	}
 	if ociRef != "" {
 		if region == "" {
 			return fmt.Errorf("--region is required when creating from --oci-ref")
