@@ -14,6 +14,7 @@ limitations under the License.
 package commands
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -115,14 +116,14 @@ func RunSandboxCreate(c *CmdConfig) error {
 		return err
 	}
 	if strings.TrimSpace(template) == "" {
-		return doctl.NewMissingArgsErr("--template must not be empty")
+		return errors.New("--template must not be empty")
 	}
 	size, err := c.Doit.GetString(c.NS, doctl.ArgSizeSlug)
 	if err != nil {
 		return err
 	}
 	if strings.TrimSpace(size) == "" {
-		return doctl.NewMissingArgsErr("--size must not be empty")
+		return errors.New("--size must not be empty")
 	}
 	allowInternet, err := c.Doit.GetBool(c.NS, doctl.ArgSandboxAllowInternetAccess)
 	if err != nil {
