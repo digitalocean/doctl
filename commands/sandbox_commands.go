@@ -30,9 +30,11 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// addSandboxCommandCmds adds `exec` and the `command` group to `doctl sandbox`.
+// addSandboxCommandCmds adds `exec`, `shell` and the `command` group to `doctl sandbox`.
 func addSandboxCommandCmds(parent *Command) {
 	addSandboxExecCmd(parent)
+	addSandboxShellCmd(parent)
+	addSandboxRunCodeCmd(parent)
 
 	cmd := &Command{
 		Command: &cobra.Command{
