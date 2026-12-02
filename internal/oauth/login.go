@@ -42,6 +42,10 @@ const callbackDrainTimeout = 2 * time.Second
 // finish authorizing in their browser.
 const DefaultLoginTimeout = 5 * time.Minute
 
+// DefaultSignupTimeout bounds how long signup waits for account creation and
+// the following OAuth consent before the local callback listener gives up.
+const DefaultSignupTimeout = 10 * time.Minute
+
 // RedirectURIs are the redirect URIs the doctl OAuth application registers
 // with DigitalOcean. Neither carries a port: the authorization server matches
 // loopback redirects on any port (RFC 8252 section 7.3), which lets doctl bind
@@ -93,14 +97,19 @@ type LoginOptions struct {
 	Timeout time.Duration
 	// HTTPClient is used for the token exchange.
 	HTTPClient *http.Client
-	// NoBrowser prints the authorization URL instead of opening a browser.
+	// NoBrowser prints the browser URL instead of opening a browser.
 	NoBrowser bool
-	// OnAuthorizationURL, when set, is called with the authorization URL once
-	// the local redirect server is listening.
-	OnAuthorizationURL func(authURL string)
+	// BrowserURL, when set, transforms the authorization URL into the URL
+	// opened in the browser (and passed to OnAuthorizationURL). Signup uses
+	// this to open the registration page with redirect_url set to the live
+	// authorize URL so the local listener still receives the callback.
+	BrowserURL func(authURL string) string
+	// OnAuthorizationURL, when set, is called with the URL opened in the
+	// browser once the local redirect server is listening.
+	OnAuthorizationURL func(browserURL string)
 
 	// openURL is a test hook for opening the browser.
-	openURL func(authURL string) error
+	openURL func(browserURL string) error
 }
 
 // Login runs the OAuth 2.1 authorization code flow with PKCE against the
@@ -162,11 +171,15 @@ func login(ctx context.Context, opts LoginOptions) (*Token, error) {
 
 	go func() { _ = server.Serve(listener) }()
 
+	browserURL := authURL
+	if opts.BrowserURL != nil {
+		browserURL = opts.BrowserURL(authURL)
+	}
 	if opts.OnAuthorizationURL != nil {
-		opts.OnAuthorizationURL(authURL)
+		opts.OnAuthorizationURL(browserURL)
 	}
 	if !opts.NoBrowser {
-		if err := opts.openURL(authURL); err != nil {
+		if err := opts.openURL(browserURL); err != nil {
 			return nil, fmt.Errorf("opening the authorization URL in a browser: %w", err)
 		}
 	}
