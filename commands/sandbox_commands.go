@@ -33,6 +33,7 @@ import (
 // addSandboxCommandCmds adds `exec` and the `command` group to `doctl sandbox`.
 func addSandboxCommandCmds(parent *Command) {
 	addSandboxExecCmd(parent)
+	addSandboxShellCmd(parent)
 
 	cmd := &Command{
 		Command: &cobra.Command{
