@@ -153,7 +153,7 @@ For streaming, embeddings, messages, responses, async invocations, batch inferen
 
 ## Sandboxes
 
-The `sandbox` package creates and manages DigitalOcean Sandboxes (`/v2/sandboxes`). It reads the token from `DIGITALOCEAN_ACCESS_TOKEN`, or you can set `Config.Token`.
+The `sandbox` package creates and manages DigitalOcean Sandboxes (`/v2/sandboxes`). It reads the token from `DIGITALOCEAN_ACCESS_TOKEN` (then `DIGITALOCEAN_TOKEN`), or you can set `Config.Token`.
 
 ```go
 import (
@@ -316,9 +316,77 @@ err = term.Resize(ctx, 40, 120) // 1 to 1000
 res, err = term.Wait(ctx, &sandbox.AttachOptions{OnStdout: func(text string) { fmt.Print(text) }})
 ```
 
-A failing executable is not an error: it is an `ExecResult` with its exit code (127 for a missing one). A stream that ends before the process exits is an error. The `ctx` passed to `Start` governs the stream for the whole session. Templates built before interactive exec reject `PTY` and kept-open stdin with a 400 (`sandbox.IsInvalidRequest`). The raw calls are `client.Sandboxes.StartExec`, `WriteExecStdin` and `ResizeExec`.
+Set `Check: true` to get a `*sandbox.CommandError` (use `errors.As`) when the process exits non-zero: `Run` and `RunShell` still return the result, and `CommandError.Result` holds it too. `ExecOptions.Timeout` and `ExecStartOptions.Timeout` take a `time.Duration`, rounded up to whole seconds, as an alternative to `TimeoutSeconds` (set only one). `ExecResult.OK` is true when the exit code is 0. Go keeps `sb.Exec.Run` rather than a callable `sb.Exec(...)` because Go cannot call a struct field.
+
+A failing executable is not an error without `Check`: it is an `ExecResult` with its exit code (127 for a missing one). A stream that ends before the process exits is an error. The `ctx` passed to `Start` governs the stream for the whole session. Templates built before interactive exec reject `PTY` and kept-open stdin with a 400 (`sandbox.IsInvalidRequest`). The raw calls are `client.Sandboxes.StartExec`, `WriteExecStdin` and `ResizeExec`.
 
 The raw calls are `client.Sandboxes.StartCommand`, `ListCommands`, `StreamCommand`, `SignalCommand` and `WriteCommandStdin`. Output can only be read while a command runs: a command that exits before the stream attaches fails with a 404 (`sandbox.IsNotFound`).
+
+### Agent sessions (managed harness)
+
+`c.CreateAgent` creates a harness session with an agent in it and returns an `*sandbox.AgentSandbox`. A bare `Sandbox` and an `AgentSandbox` are two kinds behind one idiom: `c.Create` calls the sandbox API (`/v2/sandboxes`), `c.CreateAgent` the harness API (`/v2/harness-runtime/sessions`). The token is read from `DIGITALOCEAN_ACCESS_TOKEN`, then `DIGITALOCEAN_TOKEN`.
+
+```go
+box, err := c.CreateAgent(ctx, &sandbox.AgentParams{
+    Agent: &sandbox.Agent{
+        Harness: "opencode",
+        Model:   "anthropic-claude-sonnet-5.5", // sets HARNESS_INFERENCE_MODEL
+        Permissions: &sandbox.Permissions{
+            Default: sandbox.Ask,
+            Allow:   []sandbox.ToolRule{sandbox.Tool("file.read"), sandbox.Bash("git *")},
+            Deny:    []sandbox.ToolRule{sandbox.Bash("rm -rf *")},
+        },
+    },
+    Egress:  sandbox.EgressHosts("github.com", "api.openai.com"),
+    Secrets: map[string]sandbox.Secret{"GITHUB_TOKEN": {Value: token}},
+})
+defer box.Kill(ctx) // destroys the session, its sandbox, its saved config and its managed key
+
+res, err := box.Agent.Run(ctx, "Fix the failing test", &sandbox.AgentRunOptions{
+    OnText:     func(s string) { fmt.Print(s) },
+    OnApproval: func(ctx context.Context, r *sandbox.ApprovalRequest) error { return r.Approve(ctx, "") },
+})
+fmt.Println(res.Completed, res.Text, res.Usage)
+```
+
+Pass `Manifest` (YAML or JSON bytes that name a `harness`) instead of `Agent` for a whole manifest. `c.GetSession(ctx, id)` and `c.ListSessions(params)` fetch sessions through the harness API only.
+
+On an `AgentSandbox`, `box.Exec.Run` and `box.Exec.RunShell` run through the harness exec of the session and return the same `*ExecResult` as a bare sandbox (`Cwd`, `Timeout` and `Check` work; the duration is measured locally). The harness exec runs as root, but the agent runs as the user `agent` and cannot write files root creates under `/workspace`, so the command runs as `agent` by default, wrapped as `runuser -u agent -- <argv>` (a shell string becomes `runuser -u agent -- bash -lc <string>`; runuser sets `HOME=/home/agent`). Set `ExecOptions.User` to another user, or to `"root"` (or `"0"`) to run as the harness does with no wrapper; a value with whitespace is an error. This assumes the template's agent user is named `agent`: it is the constant `sandbox.DefaultAgentUser`. A bare sandbox returns an `*UnsupportedError` when `User` is set. `box.Agent.Exec` is the raw harness call, always root. `Pause` and `Resume` pause and resume the session. The sandbox API does not serve a session's sandbox, so the rest is refused with an `*UnsupportedError` and no request: `box.Commands()`, `box.Files()`, `box.SandboxInfo`, `box.IsRunning` (use `box.Agent.Refresh` and `box.Status()`), `box.CreateSnapshot`, `box.Exec.Start` and `box.Exec.Stream`. `ExecOptions` with `EnvVars`, `Stdin` or output callbacks are refused too. `Kill` and `Delete` destroy the session through the harness API and report `false` when it is already gone (the saved config is still deleted). `box.Agent` is the harness API: `Run`, `Send`, `Events`, `History`, `Approve`/`Reject`/`Defer`, the `OnApproval` handler field, and the session calls `Checkpoint`, `Fork`, `Rollback`, `Pause`, `Resume`, `Refresh`, `WaitUntilReady`, `Destroy`, `UpdateConfig` and `Exec`. `box.Agent.API()` returns the `godo` service for the rest (workspace transfers). Failed harness calls are the same `*godo.ErrorResponse` as sandbox calls, so `sandbox.IsNotFound` and the other helpers cover both.
+
+A bare sandbox has a `sb.Agent` stand-in: every call on it returns an `*UnsupportedError` and sends no request.
+
+Triggers run an agent on a schedule or from a webhook:
+
+```go
+// A fresh session per run. The agent brings its own model key: trigger sessions get no managed key.
+out, err := c.Trigger(ctx, &sandbox.TriggerParams{
+    Name: "standup", Prompt: "Write a status note", Cron: "0 9 * * 1-5", Timezone: "Asia/Kolkata",
+    Agent:  &sandbox.Agent{Harness: "opencode", Secrets: map[string]string{"OPENAI_API_KEY": key}},
+    Output: sandbox.Slack(webhookURL), // or sandbox.Email(addr)
+})
+// Bound to this session: each run resumes it. Pause: true pauses the session first.
+out, err = box.Trigger(ctx, &sandbox.TriggerParams{Name: "docs-sync", Prompt: "Sync the docs", Cron: "0 * * * *", Pause: true})
+```
+
+`Webhook: godo.HostedAgentWebhookProviderGitHub` (or GitLab, Custom) makes a webhook trigger; `out.WebhookSecret` is shown only once. `c.CronTrigger(ctx, expr, params)` generates a name when none is given.
+
+#### Agent Sandbox spec: what is built
+
+Anything the spec names that no API can honor yet returns an `*UnsupportedError` (`sandbox.NotSupportedError` is the same type, `sandbox.IsUnsupported` tests for it) before any request.
+
+| Spec | Status |
+| --- | --- |
+| `CreateAgent`, `box.Agent.Run/Send/Events/History/Approve/Reject/Defer`, `OnApproval` | Built |
+| `Permissions`, `Bash`, `Tool`, egress (`EgressNone`, `EgressUnrestricted`, `EgressHosts`, `EgressAllow`), plain `Secrets`, `Image` (`Coding`, `Named`) | Built on an agent. A bare sandbox takes egress as none, unrestricted or no hosts only |
+| `ExecStream` (`sb.Exec.Stream`, then `Chunks()` and `Wait()`), `Delete` | Built on both kinds. `PurgeHistory` is refused on both |
+| `Trigger`, `CronTrigger`, `Email`, `Slack` | Built |
+| `FromRegistry(ref).Build(ctx, c, name, nil)`, `ListImages`, `BuildError` | Built |
+| `Ubuntu`, `FromDockerfile`, `AptInstall`, `PipInstall`, `Run`, `WithHarness`, the other environments | Not built: using one returns an `*UnsupportedError` |
+| A `Secret` bound to `Hosts` or a `URL` | Not built: refused |
+| `Agent.Detach` | Refused: the agent is fixed when the session is created |
+| `cpu`, `memory_gb`, `timeout`, `idle_timeout`, `on_idle`, `metadata`, `labels`, `workspace`, `profile`, `signals`, `mounts`, `gpu`, `managed` | No fields: the Go params have no such options, because no API takes them |
+
+Known limits: the sandbox API returns 404 "sandbox not found" for a session's sandbox ID on the test API, which is why an agent sandbox maps `box.Exec` to `box.Agent.Exec` and refuses the sandbox-API members. The harness exec returns no duration and takes no env, stdin or streaming. `Agent.Events` does not reconnect on its own, and there is no `Cancel` or port forward because godo has no such call. A runnable program is in [`examples/agent-sandbox/`](examples/agent-sandbox/).
 
 ## Examples
 
