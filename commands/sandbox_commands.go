@@ -34,6 +34,7 @@ import (
 func addSandboxCommandCmds(parent *Command) {
 	addSandboxExecCmd(parent)
 	addSandboxShellCmd(parent)
+	addSandboxRunCodeCmd(parent)
 
 	cmd := &Command{
 		Command: &cobra.Command{

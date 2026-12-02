@@ -612,6 +612,9 @@ const (
 	// ArgSandboxTTY runs a sandbox command on a pseudo-terminal.
 	ArgSandboxTTY = "tty"
 
+	// ArgSandboxCode is a Python snippet for sandbox run-code (repeatable).
+	ArgSandboxCode = "code"
+
 	// ArgSandboxTimeout kills a sandbox command after this many seconds.
 	ArgSandboxTimeout = "timeout"
 
