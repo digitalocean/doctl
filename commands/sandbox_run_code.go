@@ -113,9 +113,9 @@ func RunSandboxRunCode(c *CmdConfig) error {
 }
 
 type sandboxCodeChunk struct {
-	kind   string // started|stdout|stderr|exit|err
-	text   string
-	err    error
+	kind string // started|stdout|stderr|exit|err
+	text string
+	err  error
 }
 
 func runSandboxCode(ctx context.Context, svc do.SandboxesService, sandboxID string, snippets []string, out, errOut io.Writer) error {
