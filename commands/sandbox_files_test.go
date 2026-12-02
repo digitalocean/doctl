@@ -188,9 +188,9 @@ func TestSandboxFilesUploadDirectoryAsTar(t *testing.T) {
 			// Windows filesystem permissions do not preserve Unix modes.
 			assert.Equal(t, int64(0o644), got["a.txt"].mode)
 			assert.Equal(t, int64(0o755), got["sub/b.sh"].mode)
+			assert.Equal(t, byte(tar.TypeSymlink), got["link"].typ)
+			assert.Equal(t, "a.txt", got["link"].link)
 		}
-		assert.Equal(t, byte(tar.TypeSymlink), got["link"].typ)
-		assert.Equal(t, "a.txt", got["link"].link)
 		assert.Equal(t, byte(tar.TypeDir), got["sub/"].typ)
 	})
 }
