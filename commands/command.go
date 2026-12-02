@@ -103,6 +103,21 @@ func (c *Command) AddValidArgsFunc(fn ValidArgsFunc) error {
 	return errors.New("unable to add ValidArgsFunction when ValidArgs is already set")
 }
 
+// withUsage adds the command's usage line, and how many arguments were given,
+// to a missing or too many arguments error, so it says which arguments the
+// command expects instead of only that something is wrong.
+func withUsage(err error, cmd *cobra.Command, got int) error {
+	var missing *doctl.MissingArgsErr
+	if errors.As(err, &missing) && missing.Usage == "" {
+		missing.Usage, missing.Got = cmd.UseLine(), got
+	}
+	var tooMany *doctl.TooManyArgsErr
+	if errors.As(err, &tooMany) && tooMany.Usage == "" {
+		tooMany.Usage, tooMany.Got = cmd.UseLine(), got
+	}
+	return err
+}
+
 // defaultSuccess closes a command that reports nothing of its own.
 const defaultSuccess = "Command completed successfully"
 
@@ -199,6 +214,7 @@ func cmdBuilderWithInit(parent *Command, cr CmdRunner, cliText, shortdesc string
 		reportedOutcome = false
 
 		err = cr(cfg)
+		err = withUsage(err, cmd, len(args))
 		if prettyAgentErrors {
 			err = beautifyAgentErrorFor(cfg, err)
 		}
