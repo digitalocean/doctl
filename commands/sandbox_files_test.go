@@ -22,6 +22,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -179,8 +180,15 @@ func TestSandboxFilesUploadDirectoryAsTar(t *testing.T) {
 		}
 		sort.Strings(names)
 		assert.Equal(t, []string{"a.txt", "link", "sub/", "sub/b.sh", "sub/empty/"}, names)
-		assert.Equal(t, ent{typ: tar.TypeReg, content: "aaa", mode: 0o644}, got["a.txt"])
-		assert.Equal(t, ent{typ: tar.TypeReg, content: "#!/bin/sh\n", mode: 0o755}, got["sub/b.sh"])
+		assert.Equal(t, tar.TypeReg, got["a.txt"].typ)
+		assert.Equal(t, "aaa", got["a.txt"].content)
+		assert.Equal(t, tar.TypeReg, got["sub/b.sh"].typ)
+		assert.Equal(t, "#!/bin/sh\n", got["sub/b.sh"].content)
+		if runtime.GOOS != "windows" {
+			// Windows filesystem permissions do not preserve Unix modes.
+			assert.Equal(t, int64(0o644), got["a.txt"].mode)
+			assert.Equal(t, int64(0o755), got["sub/b.sh"].mode)
+		}
 		assert.Equal(t, byte(tar.TypeSymlink), got["link"].typ)
 		assert.Equal(t, "a.txt", got["link"].link)
 		assert.Equal(t, byte(tar.TypeDir), got["sub/"].typ)
