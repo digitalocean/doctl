@@ -96,7 +96,7 @@ The dataset's name comes from `+"`--name`"+`, then from `+"`[dataset] name`"+` w
 		RunHarborDatasetList,
 		"list",
 		"List Harbor datasets",
-		"Lists your team's datasets, newest first. Ready datasets show how many tasks they contain; others show no count. `--query` limits the list to names that contain the term.",
+		"Lists your team's datasets, newest first. Ready datasets show how many tasks they contain; others show no count. A failed dataset shows its error. `--query` limits the list to names that contain the term.",
 		Writer, aliasOpt("ls"),
 		displayerType(&displayers.HarborDatasets{}),
 		overrideCmdNS(harborDatasetNS),
@@ -110,7 +110,7 @@ The dataset's name comes from `+"`--name`"+`, then from `+"`[dataset] name`"+` w
 		RunHarborDatasetGet,
 		"get <dataset-name>",
 		"Retrieve a Harbor dataset",
-		"Retrieves a dataset's description and the names of its tasks.",
+		"Retrieves a dataset's description and the names of its tasks. A failed dataset shows its error, and any findings are listed after the dataset.",
 		Writer, aliasOpt("g"),
 		displayerType(&displayers.HarborDatasets{}),
 		overrideCmdNS(harborDatasetNS),
@@ -808,7 +808,14 @@ func RunHarborDatasetGet(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
-	return c.Display(&displayers.HarborDatasets{Datasets: []do.HarborDataset{*ds}, Single: true})
+	if err := c.Display(&displayers.HarborDatasets{Datasets: []do.HarborDataset{*ds}, Single: true}); err != nil {
+		return err
+	}
+	name := ds.Name
+	if name == "" {
+		name = c.Args[0]
+	}
+	return displayHarborDatasetFindings(c, name, ds.Findings)
 }
 
 // RunHarborDatasetDelete deletes a dataset.

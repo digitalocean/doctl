@@ -40,6 +40,16 @@ func harborTaskCount(tasks []do.HarborDatasetTask) any {
 	return len(tasks)
 }
 
+// harborDatasetError is the Error column. Only a failed dataset has one.
+// Newlines are flattened so the message stays on that one row; JSON still
+// carries the error the server sent.
+func harborDatasetError(d do.HarborDataset) string {
+	if d.Status != do.HarborDatasetFailed {
+		return ""
+	}
+	return strings.Join(strings.Fields(d.Error), " ")
+}
+
 // harborJSON writes one object when single is set and there is exactly one
 // item, so commands about one resource print an object rather than an array.
 func harborJSON[T any](items []T, single bool, out io.Writer) error {
@@ -161,9 +171,9 @@ func (v *HarborDatasets) JSON(out io.Writer) error {
 
 func (v *HarborDatasets) Cols() []string {
 	if v.Single {
-		return []string{"Name", "Status", "Digest", "Tasks", "Updated"}
+		return []string{"Name", "Status", "Digest", "Tasks", "Updated", "Error"}
 	}
-	return []string{"Name", "Status", "Digest", "TaskCount", "Updated"}
+	return []string{"Name", "Status", "Digest", "TaskCount", "Updated", "Error"}
 }
 
 func (v *HarborDatasets) ColMap() map[string]string {
@@ -175,6 +185,7 @@ func (v *HarborDatasets) ColMap() map[string]string {
 		"Tasks":       "Tasks",
 		"TaskCount":   "Tasks",
 		"Updated":     "Updated",
+		"Error":       "Error",
 	}
 }
 
@@ -197,6 +208,7 @@ func (v *HarborDatasets) KV() []map[string]any {
 			"Tasks":       strings.Join(names, ","),
 			"TaskCount":   harborTaskCount(d.Tasks),
 			"Updated":     harborTime(updated),
+			"Error":       harborDatasetError(d),
 		})
 	}
 	return out
