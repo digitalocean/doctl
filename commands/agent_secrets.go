@@ -199,6 +199,108 @@ func yamlListOrNil(v any) []any {
 	return list
 }
 
+// rejectSecretRefsOutsideSlots refuses ${NAME} when NAME is a declared secret
+// and the reference is not inside NAME's own slot (VULN-5937).
+func rejectSecretRefsOutsideSlots(manifest []byte) error {
+	var doc map[string]any
+	if err := yaml.Unmarshal(manifest, &doc); err != nil || doc == nil {
+		return nil
+	}
+	container := doc
+	if _, ok := doc["apiVersion"]; ok {
+		spec, ok := yamlMap(doc["spec"])
+		if !ok {
+			return nil
+		}
+		container = spec
+	}
+
+	secrets := container["secrets"]
+	names := map[string]bool{}
+	if m, ok := yamlMap(secrets); ok {
+		for name := range m {
+			if name = strings.TrimSpace(name); name != "" {
+				names[name] = true
+			}
+		}
+	} else {
+		for _, slot := range yamlListOrNil(secrets) {
+			if m, ok := yamlMap(slot); ok {
+				if name, _ := yamlString(m["name"]); strings.TrimSpace(name) != "" {
+					names[strings.TrimSpace(name)] = true
+				}
+			}
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+
+	found := map[string]bool{}
+	var walk func(any, string)
+	walk = func(v any, allowed string) {
+		switch t := v.(type) {
+		case string:
+			for _, m := range manifestEnvRef.FindAllString(t, -1) {
+				if m[0] == '$' && m[1] == '$' { // $${NAME} is an escape
+					continue
+				}
+				if name := m[2 : len(m)-1]; names[name] && name != allowed {
+					found[name] = true
+				}
+			}
+		case map[any]any:
+			for key, value := range t {
+				walk(key, allowed)
+				walk(value, allowed)
+			}
+		case []any:
+			for _, item := range t {
+				walk(item, allowed)
+			}
+		}
+	}
+
+	if _, legacy := doc["apiVersion"]; legacy {
+		for key, value := range doc {
+			if key != "spec" {
+				walk(value, "")
+			}
+		}
+	}
+	for key, value := range container {
+		if key == "secrets" {
+			continue
+		}
+		walk(value, "")
+	}
+	if m, ok := yamlMap(secrets); ok {
+		for name, slot := range m {
+			walk(slot, strings.TrimSpace(name))
+		}
+	} else {
+		for _, slot := range yamlListOrNil(secrets) {
+			if m, ok := yamlMap(slot); ok {
+				name, _ := yamlString(m["name"])
+				walk(slot, strings.TrimSpace(name))
+			}
+		}
+	}
+
+	if len(found) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(found))
+	for name := range found {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return fmt.Errorf(
+		"manifest references secret %s outside its own slot; a secret value is only ever written to secrets.%s. "+
+			"Use the slot itself, or escape a literal with $${%s}",
+		strings.Join(out, ", "), out[0], out[0])
+}
+
 // dropEnvKeysCoveredBySecrets removes env entries that duplicate a secret
 // slot. --harness claude-code writes ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
 // into env so a missing key can be prompted; once --secret fills the slot,

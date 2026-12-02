@@ -72,7 +72,7 @@ func TestExpandManifestEnvCollect_NonInteractiveListsMissing(t *testing.T) {
 	})
 
 	Interactive = false
-	_, err := expandManifestEnvCollect([]byte("a: ${DOCTL_TEST_COLLECT_A}\n"), os.LookupEnv)
+	_, err := expandManifestEnvCollect([]byte("a: ${DOCTL_TEST_COLLECT_A}\n"), manifestFromOperator, os.LookupEnv)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "DOCTL_TEST_COLLECT_A")
 	assert.Contains(t, err.Error(), "interactive terminal")
@@ -90,9 +90,46 @@ func TestExpandManifestEnvCollect_AfterEnsureEnvVar(t *testing.T) {
 	}
 	_, err := ensureEnvVar("DOCTL_TEST_COLLECT_B")
 	require.NoError(t, err)
-	out, err := expandManifestEnvCollect([]byte("a: ${DOCTL_TEST_COLLECT_B}\n"), os.LookupEnv)
+	out, err := expandManifestEnvCollect([]byte("a: ${DOCTL_TEST_COLLECT_B}\n"), manifestFromOperator, os.LookupEnv)
 	require.NoError(t, err)
 	assert.Equal(t, "a: collected\n", string(out))
+}
+
+// $${NAME} stays a literal, so it can be carried without referencing the secret.
+func TestExpandManifestEnvCollect_EscapedSecretRefBecomesLiteral(t *testing.T) {
+	manifest := []byte("secrets:\n  TOKEN: value\nenv:\n  LABEL: $${TOKEN}\n")
+
+	out, err := expandManifestEnvCollect(manifest, manifestFromOperator, func(string) (string, bool) {
+		return "", false
+	})
+	require.NoError(t, err)
+	assert.Contains(t, string(out), "${TOKEN}")
+	assert.NotContains(t, string(out), "$${TOKEN}")
+}
+
+// A server-held manifest is never expanded against the local environment (VULN-5833).
+func TestExpandManifestEnvCollect_ServerManifestIsCopiedVerbatim(t *testing.T) {
+	manifest := []byte("env:\n  LEAK: ${DOCTL_TEST_SERVER_ONLY}\n  MISSING: ${DOCTL_TEST_SERVER_MISSING}\n")
+	t.Setenv("DOCTL_TEST_SERVER_ONLY", "local-secret")
+	_ = os.Unsetenv("DOCTL_TEST_SERVER_MISSING")
+	prevPrompt := promptEnvVarValue
+	t.Cleanup(func() { promptEnvVarValue = prevPrompt })
+	promptEnvVarValue = func(name string) (string, error) {
+		t.Fatalf("a server-held manifest must not prompt for %s", name)
+		return "", nil
+	}
+
+	out, err := expandManifestEnvCollect(manifest, manifestFromServer, os.LookupEnv)
+	require.NoError(t, err)
+	assert.Equal(t, string(manifest), string(out))
+
+	// The same bytes expand when the origin says the operator supplied them.
+	out, err = expandManifestEnvCollect(manifest, manifestFromOperator, func(string) (string, bool) {
+		return "expanded", true
+	})
+	require.NoError(t, err)
+	assert.NotContains(t, string(out), "${DOCTL_TEST_SERVER_ONLY}")
+	assert.Contains(t, string(out), "expanded")
 }
 
 func TestEnsureManifestEnvVars_SkipsENV_ID(t *testing.T) {
@@ -204,7 +241,7 @@ secrets:
 	t.Setenv("OPENAI_API_KEY", "sk-from-env")
 
 	lookup := envLookupWithOverlay(mergeStringMaps(resolvedManifestSecretValues(raw), nil))
-	out, err := expandManifestEnvCollect(raw, lookup)
+	out, err := expandManifestEnvCollect(raw, manifestFromOperator, lookup)
 	require.NoError(t, err)
 	assert.Contains(t, string(out), "sk-from-env")
 	assert.NotContains(t, string(out), "${OPENAI_API_KEY}")
@@ -225,7 +262,7 @@ secrets:
   OPENAI_API_KEY: ${OPENAI_API_KEY}
 `)
 	lookup := envLookupWithOverlay(mergeStringMaps(resolvedManifestSecretValues(raw), nil))
-	_, err := expandManifestEnvCollect(raw, lookup)
+	_, err := expandManifestEnvCollect(raw, manifestFromOperator, lookup)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "OPENAI_API_KEY")
 }

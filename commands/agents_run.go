@@ -880,8 +880,9 @@ func startSessionFromRawManifest(c *CmdConfig, raw []byte, resumeOnTopoff bool, 
 
 	raw = dropEnvKeysCoveredBySecrets(raw)
 
-	lookup := envLookupWithOverlay(withServerProvidedOverlay(resolvedManifestSecretValues(raw), envOverlay))
-	manifest, err := expandManifestEnvCollect(raw, lookup)
+	// Expansion reads the environment only, never secret slot values (VULN-5937).
+	lookup := envLookupWithOverlay(withServerProvidedOverlay(nil, envOverlay))
+	manifest, err := expandManifestEnvCollect(raw, manifestFromOperator, lookup)
 	if err != nil {
 		return nil, err
 	}

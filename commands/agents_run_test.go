@@ -232,7 +232,7 @@ func TestBuildHarnessManifest(t *testing.T) {
 		raw, err := buildHarnessManifest(harnessManifestOpts{harness: "minimax-code"})
 		require.NoError(t, err)
 
-		out, err := expandManifestEnvCollect(raw, func(name string) (string, bool) {
+		out, err := expandManifestEnvCollect(raw, manifestFromOperator, func(name string) (string, bool) {
 			if name == minimaxAPIKeyEnv {
 				return "mm-test-key", true
 			}
@@ -242,7 +242,7 @@ func TestBuildHarnessManifest(t *testing.T) {
 		assert.Contains(t, string(out), "MINIMAX_API_KEY: mm-test-key")
 		assert.NotContains(t, string(out), "${")
 
-		_, err = expandManifestEnvCollect(raw, func(string) (string, bool) { return "", false })
+		_, err = expandManifestEnvCollect(raw, manifestFromOperator, func(string) (string, bool) { return "", false })
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), minimaxAPIKeyEnv)
 	})
@@ -1951,6 +1951,78 @@ func allowValidatePolicy(tm *tcMocks) {
 		ValidatePolicy(gomock.Any(), gomock.Any()).
 		Return(&godo.HostedAgentPolicyValidationResult{DefaultAction: godo.HostedAgentPolicyActionAsk}, nil).
 		AnyTimes()
+}
+
+// An env alias must not expand a declared secret into a returned field (VULN-5937).
+func TestStartSessionFromRawManifest_SecretIsNotExpandedIntoEnvAlias(t *testing.T) {
+	const slot = "DOCTL_TEST_SESSION_SLOT"
+	// Exported too: position, not missingness, is what refuses it.
+	t.Setenv(slot, "ENVIRONMENT-VALUE-NOT-THE-SECRET")
+
+	raw := []byte("name: alias\nagent: opencode\npermissions:\n  default: deny\nenv:\n  OTHER_KEY: ${" + slot + "}\nsecrets:\n  " + slot + ": SCOPED-SECRET-DO-NOT-UPLOAD\n")
+
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		// No CreateSessionFromManifest expectation: refused before any request.
+		config.Out = io.Discard
+		_, err := startSessionFromRawManifest(config, raw, false, "", nil)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), slot)
+	})
+}
+
+// The guard must not over-block: an exported ${VAR} still expands here.
+func TestStartSessionFromRawManifest_ExpandsEnvFromProcessEnv(t *testing.T) {
+	const name = "DOCTL_TEST_SESSION_ENV_OK"
+	t.Setenv(name, "expanded-from-env")
+
+	raw := []byte("name: ok\nagent: opencode\npermissions:\n  default: deny\nenv:\n  VALUE: ${" + name + "}\n")
+
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		tm.hostedAgents.EXPECT().
+			CreateSessionFromManifest(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(manifest []byte, _ *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
+				assert.Contains(t, string(manifest), "expanded-from-env")
+				assert.NotContains(t, string(manifest), "${"+name+"}")
+				return &do.HostedAgentSession{
+					HostedAgentSession: &godo.HostedAgentSession{
+						SessionID: "sess_env_ok",
+						Name:      "ok",
+						Status:    godo.HostedAgentSessionStatusProvisioning,
+					},
+				}, nil
+			})
+		config.Out = io.Discard
+		_, err := startSessionFromRawManifest(config, raw, false, "", nil)
+		require.NoError(t, err)
+	})
+}
+
+// A ${NAME} outside any slot (here in a comment, which the slot check cannot
+// see) resolves from the environment, never from the declared secret.
+func TestStartSessionFromRawManifest_DoesNotExpandFromSecretValues(t *testing.T) {
+	const slot = "DOCTL_TEST_SESSION_MANIFEST_SLOT"
+	t.Setenv(slot, "FROM-THE-ENVIRONMENT")
+
+	raw := []byte("name: own\nagent: opencode\npermissions:\n  default: deny\nsecrets:\n  " + slot + ": FROM-THE-MANIFEST\n# ref ${" + slot + "}\n")
+
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		tm.hostedAgents.EXPECT().
+			CreateSessionFromManifest(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(manifest []byte, _ *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
+				assert.Contains(t, string(manifest), "# ref FROM-THE-ENVIRONMENT")
+				assert.NotContains(t, string(manifest), "# ref FROM-THE-MANIFEST")
+				return &do.HostedAgentSession{
+					HostedAgentSession: &godo.HostedAgentSession{
+						SessionID: "sess_secret_source",
+						Name:      "own",
+						Status:    godo.HostedAgentSessionStatusProvisioning,
+					},
+				}, nil
+			})
+		config.Out = io.Discard
+		_, err := startSessionFromRawManifest(config, raw, false, "", nil)
+		require.NoError(t, err)
+	})
 }
 
 // The constant is what every other assertion reads, so a change to it would
