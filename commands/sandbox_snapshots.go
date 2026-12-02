@@ -49,7 +49,7 @@ func addSandboxSnapshotCmds(parent *Command) {
 		"Take a snapshot of a sandbox",
 		"Starts a snapshot of a running or paused sandbox and returns as soon as the capture starts. "+
 			"Add `--wait` to wait until the snapshot is complete.",
-		Writer, aliasOpt("c"), displayerType(&displayers.SandboxSnapshot{}))
+		Writer, aliasOpt("c"), displayerType(&displayers.SandboxSnapshot{}), overrideCmdNS("sandbox.snapshot"))
 	AddStringFlag(cmdCreate, doctl.ArgSandboxSnapshotName, "", "",
 		"A name for the snapshot: 1 to 63 characters, lowercase letters, digits and hyphens")
 	AddStringFlag(cmdCreate, doctl.ArgSandboxSnapshotTTL, "", "",
@@ -61,7 +61,7 @@ func addSandboxSnapshotCmds(parent *Command) {
 	cmdList := CmdBuilder(cmd, RunSandboxSnapshotList, "list",
 		"List your snapshots",
 		"Lists your team's snapshots, newest first. Add `--sandbox-id` to list the snapshots of one sandbox.",
-		Writer, aliasOpt("ls"), displayerType(&displayers.SandboxSnapshot{}))
+		Writer, aliasOpt("ls"), displayerType(&displayers.SandboxSnapshot{}), overrideCmdNS("sandbox.snapshot"))
 	AddStringFlag(cmdList, doctl.ArgSandboxID, "", "", "List only the snapshots of this sandbox")
 	cmdList.Example = "The following example lists the snapshots of one sandbox: " +
 		"doctl sandbox snapshot list --sandbox-id 01a0ef1a-d873-793d-ae6a-5dd6239be62a"
@@ -69,14 +69,14 @@ func addSandboxSnapshotCmds(parent *Command) {
 	cmdGet := CmdBuilder(cmd, RunSandboxSnapshotGet, "get <snapshot-id>",
 		"Retrieve a snapshot",
 		"Retrieves a snapshot: its state, size, and for a failed snapshot, the error. Add `--format Error` to show the error.",
-		Writer, aliasOpt("g"), displayerType(&displayers.SandboxSnapshot{}))
+		Writer, aliasOpt("g"), displayerType(&displayers.SandboxSnapshot{}), overrideCmdNS("sandbox.snapshot"))
 	cmdGet.Example = "The following example shows only the state and error of a snapshot: " +
 		"doctl sandbox snapshot get 33333333-4444-4555-8666-777777777777 --format State,Error"
 
 	cmdDelete := CmdBuilder(cmd, RunSandboxSnapshotDelete, "delete <snapshot-id>...",
 		"Permanently delete one or more snapshots",
 		"Permanently deletes the snapshots you name. Sandboxes already started from a snapshot are not affected. This is irreversible.",
-		Writer, aliasOpt("d", "rm"))
+		Writer, aliasOpt("d", "rm"), overrideCmdNS("sandbox.snapshot"))
 	AddBoolFlag(cmdDelete, doctl.ArgForce, doctl.ArgShortForce, false, "Delete the snapshot(s) without a confirmation prompt")
 	cmdDelete.Example = "The following example deletes a snapshot without asking: " +
 		"doctl sandbox snapshot delete 33333333-4444-4555-8666-777777777777 --force"
