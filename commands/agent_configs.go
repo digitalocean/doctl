@@ -139,6 +139,11 @@ func RunAgentsConfigCreate(c *CmdConfig) error {
 	if specPath == "" && len(reuse) > 0 {
 		return fmt.Errorf("--reuse-secret needs --spec; without --spec, create asks keep or new for each secret on a terminal")
 	}
+	if specPath == "" {
+		if err := rejectManifestFlags(c, "needs --spec; it checks a manifest file, and the terminal flow without --spec has none"); err != nil {
+			return err
+		}
+	}
 	if specPath == "" && len(secretPairs) == 0 && canPromptForEnv() {
 		return runAgentsConfigCreateFrom(c, from, name)
 	}
