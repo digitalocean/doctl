@@ -61,6 +61,8 @@ func AgentConfigs() *Command {
 	AddStringSliceFlag(cmdCreate, doctl.ArgAgentSecret, "", nil, agentSecretFlagDesc)
 	AddStringFlag(cmdCreate, doctl.ArgAgentFrom, "", "", "Create from this existing config ID, copying its Insights settings. On a terminal without --spec, opens an interactive view of it.")
 	AddStringSliceFlag(cmdCreate, doctl.ArgAgentReuseSecret, "", nil, "Secret slot whose stored value is copied from --from instead of set in --spec (repeatable; needs --from and --spec)")
+	AddBoolFlag(cmdCreate, doctl.ArgAgentStrict, "", false, agentStrictFlagDesc)
+	AddBoolFlag(cmdCreate, doctl.ArgAgentAllowUnknownFields, "", false, agentAllowUnknownFlagDesc)
 	cmdCreate.Example = agentCLI + ` config create --spec agent-spec.yaml --name my-config; ` +
 		agentCLI + ` config create --spec agent-spec.yaml --name my-config --secret ANTHROPIC_API_KEY=@~/.secrets/anthropic.key; ` +
 		agentCLI + ` config create  # on a terminal: pick a config and create a new one from it; ` +
@@ -173,7 +175,11 @@ func RunAgentsConfigCreate(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
-	if err := reportDurableAgentManifestValidation(validateAgentManifest(manifest)); err != nil {
+	v := validateAgentManifest(manifest)
+	if err := applyManifestFlags(c, v); err != nil {
+		return err
+	}
+	if err := reportDurableAgentManifestValidation(v); err != nil {
 		return err
 	}
 	req := &godo.HostedAgentConfigCreateRequest{Name: name, ManifestYAML: string(manifest)}

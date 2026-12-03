@@ -517,6 +517,8 @@ func Agents() *Command {
 		agentsValidateHelpMD,
 		Writer, agentsNS()...)
 	AddStringFlag(cmdValidate, doctl.ArgAgentSpec, "f", "", `Path to an agent manifest in YAML or JSON (flat or legacy envelope), equivalently given as a positional argument or --file. Defaults to ./agents.yaml when present. Set to "-" to read from stdin.`)
+	AddBoolFlag(cmdValidate, doctl.ArgAgentStrict, "", false, agentStrictFlagDesc)
+	AddBoolFlag(cmdValidate, doctl.ArgAgentAllowUnknownFields, "", false, agentAllowUnknownFlagDesc)
 	acceptFileAliasFor(cmdValidate)
 	cmdValidate.Example = agentCLI + ` validate; ` + agentCLI + ` validate agent.yaml`
 
@@ -747,7 +749,7 @@ func addAgentCreationFlags(cmd *Command) {
 	AddStringFlag(cmd, doctl.ArgAgentSpec, "f", "", `Path to an agent manifest in YAML or JSON, equivalently given as a positional argument or --file. Defaults to ./agents.yaml when present. Prefer flat format (top-level name + harness), e.g. "name: my-session\nharness: opencode"; agent is the original name of harness and still works. Legacy apiVersion/kind/metadata/spec envelopes still work. Set to "-" to read from stdin. ${VAR} references are resolved from the local environment. Mutually exclusive with --harness and --from-config.`)
 	acceptFileAliasFor(cmd)
 	AddStringFlag(cmd, doctl.ArgAgentFromConfig, "", "", "Name or ID of an existing Agent Config to create the session from. Requires --name. Mutually exclusive with --harness and --spec.")
-	AddStringFlag(cmd, doctl.ArgAgentRepo, "", "", "GitHub repository to clone into the workspace (https://github.com/org/repo or org/repo). Only with --harness or --spec.")
+	AddStringFlag(cmd, doctl.ArgAgentRepo, "", "", "GitHub repository (https://github.com/org/repo or org/repo). Cloned into /workspace/<repo> once the session is ready, before --prompt is sent. Public repositories need nothing else. A private repository needs GitHub connected (doctl harness-runtime auth github) and "+githubTokenOptIn+", which gives the session, and so the agent, your GitHub token as GITHUB_TOKEN; the agent can also push with it. Only with --harness or --spec.")
 	AddStringFlag(cmd, doctl.ArgAgentTriggerPrompt, "", "", "Initial prompt to send once the session is ready")
 	AddStringFlag(cmd, doctl.ArgAgentName, "", "", "Name for the new session. On flat manifests sets top-level name; on legacy envelopes sets metadata.name. If omitted, the server auto-generates a name. Must be unique among your team's active sessions. Required with --from-config.")
 	AddStringSliceFlag(cmd, doctl.ArgAgentSecret, "", nil, agentSecretFlagDesc)
@@ -757,7 +759,15 @@ func addAgentCreationFlags(cmd *Command) {
 	AddIntFlag(cmd, doctl.ArgAgentWaitTimeout, "", 300, "Maximum seconds to wait for the session to become ready (0 uses the default). Ignored with -o json unless --prompt is also set.")
 	AddBoolFlag(cmd, doctl.ArgAgentResumeOnTopoff, "", false, agentResumeOnTopoffFlagDesc)
 	AddStringFlag(cmd, doctl.ArgAgentWorkspace, "", "", agentWorkspaceFlagDesc)
+	AddBoolFlag(cmd, doctl.ArgAgentStrict, "", false, agentStrictFlagDesc)
+	AddBoolFlag(cmd, doctl.ArgAgentAllowUnknownFields, "", false, agentAllowUnknownFlagDesc)
 }
+
+// agentStrictFlagDesc is the one description of --strict for every command that
+// validates a manifest.
+const agentAllowUnknownFlagDesc = "Report unknown manifest fields that look like a misspelling as warnings instead of errors, for a field newer than this doctl. Not valid with --strict or --from-config."
+
+const agentStrictFlagDesc = "Treat manifest warnings (including unknown fields) as errors. Not valid with --from-config."
 
 // defaultHarnessPermission is the tool-permission default written onto a
 // --harness manifest, and the default of --permission. It is ask, which is
@@ -1083,6 +1093,13 @@ func resolveAgentCreationSource(c *CmdConfig) (*agentCreationSource, error) {
 	if configRef != "" && repo != "" {
 		return nil, fmt.Errorf("--%s cannot be used with --%s; put the repo in the Agent Config instead", doctl.ArgAgentRepo, doctl.ArgAgentFromConfig)
 	}
+	// Validate before anything is created: the name ends up in a clone URL and
+	// a path inside the sandbox.
+	if repo != "" {
+		if repo, err = normalizeHarnessRepoRef(repo); err != nil {
+			return nil, err
+		}
+	}
 	if configRef != "" && len(secrets) > 0 {
 		return nil, fmt.Errorf("--%s cannot be used with --%s; an Agent Config already holds its secret values, captured when the config was created", doctl.ArgAgentSecret, doctl.ArgAgentFromConfig)
 	}
@@ -1158,6 +1175,9 @@ func resolveAgentCreationSource(c *CmdConfig) (*agentCreationSource, error) {
 	}
 
 	if configRef != "" {
+		if err := rejectManifestFlagsWithFromConfig(c); err != nil {
+			return nil, err
+		}
 		if name == "" {
 			return nil, fmt.Errorf("--%s is required when creating from --%s", doctl.ArgAgentName, doctl.ArgAgentFromConfig)
 		}
@@ -1218,7 +1238,43 @@ func resolveAgentCreationSource(c *CmdConfig) (*agentCreationSource, error) {
 				bareSandboxAgent, flag, flag, agentCLI)
 		}
 	}
+
+	// The one place unknown manifest fields are reported for dry-run, create and
+	// launch. It runs on the raw manifest (before ${VAR} expansion) and before
+	// any API call or side effect (GitHub connect, OpenAI environment setup),
+	// and it is the only run: checkExpandedManifest, which runs the rest of the
+	// validator after expansion, skips this pass so nothing is reported twice.
+	strict, allowUnknown, err := agentManifestStrictness(c)
+	if err != nil {
+		return nil, err
+	}
+	earlyWarnings, err := earlyUnknownKeyCheck(raw, strict, allowUnknown)
+	printAgentManifestWarnings(os.Stderr, earlyWarnings)
+	if err != nil {
+		return nil, err
+	}
 	return src, nil
+}
+
+// rejectManifestFlagsWithFromConfig fails when --strict or
+// --allow-unknown-fields is given with --from-config. The config's stored
+// manifest was validated when the config was created, and the user cannot edit
+// it, so neither flag has anything to act on.
+func rejectManifestFlagsWithFromConfig(c *CmdConfig) error {
+	return rejectManifestFlags(c, fmt.Sprintf("cannot be used with --%s; an Agent Config's manifest was validated when the config was created", doctl.ArgAgentFromConfig))
+}
+
+// rejectManifestFlags fails when --strict or --allow-unknown-fields is given
+// where there is no manifest for it to check, so the flag is never silently
+// ignored. An explicit --flag=false asks for nothing and passes. why completes
+// the message after "--<flag> ".
+func rejectManifestFlags(c *CmdConfig, why string) error {
+	for _, flag := range []string{doctl.ArgAgentStrict, doctl.ArgAgentAllowUnknownFields} {
+		if on, _ := c.Doit.GetBool(c.NS, flag); on {
+			return fmt.Errorf("--%s %s", flag, why)
+		}
+	}
+	return nil
 }
 
 // noteIgnoredVendorKey says, once, that a vendor key exported in the shell is
@@ -1276,8 +1332,11 @@ func agentSourcesExclusiveErr() error {
 // `launch` differ only in what they do with the session afterwards.
 func createAgentSession(c *CmdConfig, src *agentCreationSource, prog *creationProgress) (*do.HostedAgentSession, error) {
 	if src.repo != "" {
-		if err := maybeOfferGitHubAuth(c); err != nil {
-			return nil, err
+		warnPromptBeforeClone(src)
+		if manifestSecretValues(src.manifest)[githubTokenSecret] == githubOAuthRef {
+			if err := ensureGitHubConnected(c); err != nil {
+				return nil, err
+			}
 		}
 	}
 	sess, err := createAgentSessionIn(c, src, prog)
@@ -1423,6 +1482,10 @@ func RunAgentsCreate(c *CmdConfig) error {
 	}
 
 	if dryRun {
+		if src.repo != "" {
+			_, dest := repoClonePaths(src.repo)
+			fmt.Fprintf(execStderr, "Would clone %s into %s once the session is ready.\n", src.repo, dest)
+		}
 		return printResolvedManifest(c, src)
 	}
 	if err := refuseUnattendedAsk(c, src, onHITL); err != nil {
@@ -1457,24 +1520,16 @@ func RunAgentsCreate(c *CmdConfig) error {
 	// which silently dropped --prompt (the session was READY, the prompt never
 	// sent). Keep the no-wait shortcut when there is nothing to deliver;
 	// otherwise wait and send, then print the row.
-	if agentStructuredOutput(c) && src.prompt == "" && onHITL == "" {
+	if agentStructuredOutput(c) && src.prompt == "" && onHITL == "" && src.repo == "" {
 		return c.Display(&displayers.HostedAgentSession{Sessions: []do.HostedAgentSession{*sess}, Single: true})
 	}
 
-	readyAt := creationClock()
-	sess, err = waitForAgentSessionReady(c, sess, prog)
+	// Wait, clone --gh-repo, then send --prompt: the order is shared with launch.
+	sess, started, err := finishSessionStart(c, sess, src, prog)
 	if err != nil {
 		return err
 	}
-	timings.Ready = creationClock().Sub(readyAt)
-
-	promptAt := creationClock()
-	if err := sendInitialPrompt(c, sess.SessionID, src); err != nil {
-		return err
-	}
-	if src.prompt != "" {
-		timings.Prompt = creationClock().Sub(promptAt)
-	}
+	timings.Ready, timings.Clone, timings.Prompt = started.Ready, started.Clone, started.Prompt
 
 	if onHITL != "" {
 		return watchSessionHeadless(c, sess.SessionID, onHITL)
@@ -1554,6 +1609,10 @@ func printResolvedManifest(c *CmdConfig, src *agentCreationSource) error {
 	if src.resumeOnTopoff {
 		notice("--%s is sent as a request parameter, not written into the manifest, so it does not appear below and does not survive being piped elsewhere; pass it again on the command that creates the session",
 			doctl.ArgAgentResumeOnTopoff)
+	}
+
+	if err := checkExpandedManifest(c, manifest); err != nil {
+		return err
 	}
 
 	out := redactManifestSecrets(manifest)
