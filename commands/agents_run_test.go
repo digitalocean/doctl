@@ -188,6 +188,28 @@ func TestBuildHarnessManifest(t *testing.T) {
 		require.Len(t, input, 1)
 	})
 
+	t.Run("codex-agentapi fills CODEX_API_KEY when OPENAI_API_KEY is passed", func(t *testing.T) {
+		raw, err := buildHarnessManifest(harnessManifestOpts{
+			harness: "codex-agentapi",
+			prompt:  "hello world",
+			secrets: map[string]string{openAIAPIKeyEnv: "sk-from-flag"},
+		})
+		require.NoError(t, err)
+
+		var doc map[string]any
+		require.NoError(t, yaml.Unmarshal(raw, &doc))
+		secrets, ok := doc["secrets"].(map[any]any)
+		require.True(t, ok)
+		assert.Equal(t, "sk-from-flag", secrets["CODEX_API_KEY"])
+		assert.NotContains(t, string(raw), "${OPENAI_API_KEY}")
+
+		// Injecting the same --secret must not trip the slot rule.
+		out, err := injectManifestSecrets(raw, map[string]string{openAIAPIKeyEnv: "sk-from-flag"})
+		require.NoError(t, err)
+		out = dropEnvKeysCoveredBySecrets(out)
+		require.NoError(t, rejectSecretRefsOutsideSlots(out))
+	})
+
 	t.Run("claude-code references ANTHROPIC_API_KEY", func(t *testing.T) {
 		raw, err := buildHarnessManifest(harnessManifestOpts{harness: "claude-code"})
 		require.NoError(t, err)
@@ -1997,20 +2019,23 @@ func TestStartSessionFromRawManifest_ExpandsEnvFromProcessEnv(t *testing.T) {
 	})
 }
 
-// A ${NAME} outside any slot (here in a comment, which the slot check cannot
-// see) resolves from the environment, never from the declared secret.
+// Expansion reads the process environment, never values from secret slots.
 func TestStartSessionFromRawManifest_DoesNotExpandFromSecretValues(t *testing.T) {
-	const slot = "DOCTL_TEST_SESSION_MANIFEST_SLOT"
-	t.Setenv(slot, "FROM-THE-ENVIRONMENT")
+	const (
+		slot   = "DOCTL_TEST_SESSION_MANIFEST_SLOT"
+		envVar = "DOCTL_TEST_SESSION_MANIFEST_ENV"
+	)
+	t.Setenv(envVar, "FROM-THE-ENVIRONMENT")
 
-	raw := []byte("name: own\nagent: opencode\npermissions:\n  default: deny\nsecrets:\n  " + slot + ": FROM-THE-MANIFEST\n# ref ${" + slot + "}\n")
+	raw := []byte("name: own\nagent: opencode\npermissions:\n  default: deny\nsecrets:\n  " + slot + ": FROM-THE-MANIFEST\nenv:\n  LABEL: ${" + envVar + "}\n")
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		tm.hostedAgents.EXPECT().
 			CreateSessionFromManifest(gomock.Any(), gomock.Any()).
 			DoAndReturn(func(manifest []byte, _ *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
-				assert.Contains(t, string(manifest), "# ref FROM-THE-ENVIRONMENT")
-				assert.NotContains(t, string(manifest), "# ref FROM-THE-MANIFEST")
+				assert.Contains(t, string(manifest), "LABEL: FROM-THE-ENVIRONMENT")
+				assert.NotContains(t, string(manifest), "LABEL: FROM-THE-MANIFEST")
+				assert.Contains(t, string(manifest), slot+": FROM-THE-MANIFEST")
 				return &do.HostedAgentSession{
 					HostedAgentSession: &godo.HostedAgentSession{
 						SessionID: "sess_secret_source",

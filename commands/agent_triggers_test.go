@@ -315,6 +315,22 @@ func TestAgentTriggersCreate_SpecExpandsEnvAndNotFromSecret(t *testing.T) {
 			assert.Contains(t, err.Error(), slot)
 		})
 	})
+
+	// Name supplied only via --secret must still be refused outside its slot.
+	t.Run("rejects a --secret-only name referenced outside its slot", func(t *testing.T) {
+		const slot = "DOCTL_SPEC_SECRET_ONLY"
+		t.Setenv(slot, "ENVIRONMENT-VALUE-MUST-NOT-UPLOAD")
+
+		specPath := writeSpec(t, "name: spec\nagent: opencode\npermissions:\n  default: deny\nenv:\n  ALIAS: x${"+slot+"}\n")
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			newTrigger(config, specPath)
+			config.Doit.Set(config.NS, doctl.ArgAgentSecret, []string{slot + "=from-the-flag"})
+			err := RunAgentTriggersCreate(config)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), slot)
+			assert.Contains(t, err.Error(), "outside its own slot")
+		})
+	})
 }
 
 // expectTriggerConfig stubs the Agent Config fetch --from-config performs.

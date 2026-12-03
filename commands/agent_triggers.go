@@ -775,12 +775,15 @@ func agentTriggerSessionTemplate(c *CmdConfig) ([]byte, error) {
 			return nil, err
 		}
 	}
-	manifest, err = expandManifestEnvCollect(manifest, origin, os.LookupEnv)
-	if err != nil {
+
+	// Same order as config create: inject first so the slot rule sees --secret
+	// names, then expand (server-origin manifests stay as stored).
+	if manifest, err = injectManifestSecrets(manifest, secrets); err != nil {
 		return nil, err
 	}
-
-	if manifest, err = injectManifestSecrets(manifest, secrets); err != nil {
+	manifest = dropEnvKeysCoveredBySecrets(manifest)
+	manifest, err = expandManifestEnvCollect(manifest, origin, os.LookupEnv)
+	if err != nil {
 		return nil, err
 	}
 	if err := rejectRedactedSecrets(manifest); err != nil {

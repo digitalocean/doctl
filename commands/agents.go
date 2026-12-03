@@ -1514,6 +1514,9 @@ func printResolvedManifest(c *CmdConfig, src *agentCreationSource) error {
 	// print a manifest that exists to carry it somewhere else. So an unset
 	// reference stays a ${VAR} placeholder and is reported on stderr, which
 	// keeps a typo visible without corrupting the YAML on stdout.
+	if err := rejectSecretRefsOutsideSlots(src.manifest); err != nil {
+		return err
+	}
 	var unbound []string
 	seen := map[string]bool{}
 	secrets := resolvedManifestSecretValues(src.manifest)

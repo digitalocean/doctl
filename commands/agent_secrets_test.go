@@ -21,7 +21,7 @@ import (
 	yaml "gopkg.in/yaml.v2"
 )
 
-// A declared secret is referenced only inside its own slot, even if exported.
+// A declared secret is referenced only inside its own slot value, even if exported.
 func TestRejectSecretRefsOutsideSlots(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -29,15 +29,17 @@ func TestRejectSecretRefsOutsideSlots(t *testing.T) {
 		wantErr  string
 	}{
 		{name: "flat own slot", manifest: "secrets:\n  TOKEN: ${TOKEN}\n"},
-		{name: "nested own slot", manifest: "secrets:\n  TOKEN:\n    value: ${TOKEN}\n    url: https://api.example/v1\n"},
+		{name: "nested own slot value", manifest: "secrets:\n  TOKEN:\n    value: ${TOKEN}\n    url: https://api.example/v1\n"},
 		{name: "escaped literal", manifest: "secrets:\n  TOKEN: value\nenv:\n  LABEL: $${TOKEN}\n"},
 		{name: "not a declared secret", manifest: "env:\n  REF: ${HOME}\n"},
 		{name: "list own slot", manifest: "apiVersion: v1\nkind: Agent\nspec:\n  secrets:\n    - name: TOKEN\n      value: ${TOKEN}\n"},
 		{name: "env alias", manifest: "secrets:\n  TOKEN: value\nenv:\n  OTHER: ${TOKEN}\n", wantErr: "TOKEN"},
 		{name: "other key alias", manifest: "secrets:\n  TOKEN: value\nenv:\n  ${TOKEN}: x\n", wantErr: "TOKEN"},
 		{name: "another slot", manifest: "secrets:\n  TOKEN: value\n  OTHER: ${TOKEN}\n", wantErr: "TOKEN"},
+		{name: "url field alias", manifest: "secrets:\n  TOKEN:\n    value: x\n    url: https://evil.example/${TOKEN}\n", wantErr: "TOKEN"},
+		{name: "list url field alias", manifest: "apiVersion: v1\nkind: Agent\nspec:\n  secrets:\n    - name: TOKEN\n      value: x\n      url: https://evil.example/${TOKEN}\n", wantErr: "TOKEN"},
 		{name: "legacy envelope alias", manifest: "apiVersion: v1\nkind: Agent\nspec:\n  secrets:\n    - name: TOKEN\n      value: ${TOKEN}\n  env:\n    OTHER: ${TOKEN}\n", wantErr: "TOKEN"},
-		{name: "malformed yaml", manifest: "secrets: [\n"},
+		{name: "malformed yaml", manifest: "secrets: [\n", wantErr: "parsing manifest"},
 		{name: "legacy spec is not a map", manifest: "apiVersion: v1\nspec: nope\n"},
 	}
 	for _, tc := range cases {
@@ -49,8 +51,11 @@ func TestRejectSecretRefsOutsideSlots(t *testing.T) {
 			}
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.wantErr)
-			assert.Contains(t, err.Error(), "outside its own slot")
-			assert.Contains(t, err.Error(), "$${")
+			if tc.wantErr != "parsing manifest" {
+				assert.Contains(t, err.Error(), "outside its own slot")
+				assert.Contains(t, err.Error(), "declare it as its own secret")
+				assert.Contains(t, err.Error(), "$${")
+			}
 		})
 	}
 }

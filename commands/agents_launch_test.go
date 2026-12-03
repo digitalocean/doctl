@@ -413,6 +413,27 @@ func TestRunAgentsCreate_DryRunExpandsEnv(t *testing.T) {
 	})
 }
 
+func TestRunAgentsCreate_DryRunRejectsSecretOutsideSlot(t *testing.T) {
+	const slot = "DOCTL_DRYRUN_SECRET_SLOT"
+	t.Setenv(slot, "ENVIRONMENT-VALUE")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "agents.yaml")
+	require.NoError(t, os.WriteFile(path,
+		[]byte("name: demo\nagent: opencode\npermissions:\n  default: deny\nenv:\n  ALIAS: ${"+slot+"}\n"), 0o644))
+
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Out = io.Discard
+		config.Args = []string{path}
+		config.Doit.Set(config.NS, doctl.ArgAgentSecret, []string{slot + "=from-the-flag"})
+		config.Doit.Set(config.NS, doctl.ArgAgentDryRun, true)
+
+		err := RunAgentsCreate(config)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), slot)
+		assert.Contains(t, err.Error(), "outside its own slot")
+	})
+}
+
 // The reason --dry-run exists: a working --harness invocation can be promoted
 // into a durable Agent Config without anyone hand-writing YAML, and without a
 // manifest ever touching disk. Redaction is what makes the pipe safe, so the

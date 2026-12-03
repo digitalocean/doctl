@@ -667,8 +667,14 @@ func buildHarnessManifest(o harnessManifestOpts) ([]byte, error) {
 			"CODEX_ENVIRONMENT_ID": "${ENV_ID}",
 			"CODEX_REMOTE_URL":     "${REMOTE_URL}",
 		}
-		doc.Secrets = map[string]string{
-			"CODEX_API_KEY": "${OPENAI_API_KEY}",
+		// The adapter reads CODEX_API_KEY. When --secret OPENAI_API_KEY is
+		// passed, fill that slot directly so we never write
+		// CODEX_API_KEY: ${OPENAI_API_KEY} after OPENAI_API_KEY is also a
+		// declared slot (refused by the secret-slot rule).
+		if v := strings.TrimSpace(o.secrets[openAIAPIKeyEnv]); v != "" {
+			doc.Secrets = map[string]string{"CODEX_API_KEY": v}
+		} else {
+			doc.Secrets = map[string]string{"CODEX_API_KEY": "${" + openAIAPIKeyEnv + "}"}
 		}
 		doc.Config = defaultCodexAgentAPIConfig(prompt)
 	case agent == codexAgentName:

@@ -124,7 +124,8 @@ func RunAgentsConfigCreate(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
-	// Inject first: expansion only ever reads the environment (VULN-5937).
+	// Inject first so the slot rule sees --secret names and the flag value
+	// replaces ${NAME} in its own slot.
 	raw, err := readManifestBytes(os.Stdin, specPath)
 	if err != nil {
 		return err
