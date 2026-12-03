@@ -17,7 +17,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"sort"
 	"strings"
 
 	"github.com/digitalocean/doctl"
@@ -137,28 +136,16 @@ func (c *configFile) hasContext(context string) bool {
 	return ok
 }
 
-// contextsWithTokens returns the names of the contexts that hold a saved
-// token, sorted. A context whose token was blanked by `auth remove` is not
-// included.
-func (c *configFile) contextsWithTokens() []string {
-	var names []string
-	if token, _ := c.doc[doctl.ArgAccessToken].(string); token != "" {
-		names = append(names, doctl.ArgDefaultContext)
+// token returns the token saved for a context, or "" when it has none.
+func (c *configFile) token(context string) string {
+	if context == doctl.ArgDefaultContext {
+		token, _ := c.doc[doctl.ArgAccessToken].(string)
+		return token
 	}
 
-	for key, value := range c.contexts() {
-		name, ok := key.(string)
-		if !ok {
-			continue
-		}
-		if token, _ := value.(string); token != "" {
-			names = append(names, name)
-		}
-	}
+	token, _ := c.contexts()[c.contextKey(context)].(string)
 
-	sort.Strings(names)
-
-	return names
+	return token
 }
 
 // removeContext deletes a context's credentials.
