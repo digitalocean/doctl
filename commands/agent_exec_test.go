@@ -217,6 +217,38 @@ func TestAgentsExecDoesNotRetry(t *testing.T) {
 	})
 }
 
+// clientOptsRecorder records the options GetGodoClient receives, which the
+// shared TestConfig ignores.
+type clientOptsRecorder struct {
+	doctl.Config
+	opts []godo.ClientOpt
+}
+
+func (r *clientOptsRecorder) GetGodoClient(trace, allowRetries bool, accessToken string, opts ...godo.ClientOpt) (*godo.Client, error) {
+	r.opts = opts
+	return &godo.Client{}, nil
+}
+
+// The client that replaces the shared one must still call the --region host.
+func TestAgentsExecKeepsRegionHost(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		prev := RetryMax
+		t.Cleanup(func() { RetryMax = prev })
+		RetryMax = 5
+
+		setAgentRegion(t, "mem1")
+		rec := &clientOptsRecorder{Config: config.Doit}
+		config.Doit = rec
+
+		require.NoError(t, disableRetriesForExec(config))
+		require.Len(t, rec.opts, 1)
+
+		client, err := godo.New(nil, rec.opts...)
+		require.NoError(t, err)
+		assert.Equal(t, "https://api-mem1.digitalocean.com/", client.BaseURL.String())
+	})
+}
+
 func TestAgentsExecSurfacesTransportErrors(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		_, _, exitCode := captureExec(t, config)
