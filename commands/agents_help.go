@@ -81,6 +81,7 @@ These four are equivalent:
 ` + agentCLI + ` create --spec agents.yaml
 ` + "```\n\n" + `With a manifest or ` + "`--harness`" + `, optionally pass ` + "`--gh-repo`" + ` and ` + "`--prompt`" + `. Example:
 ` + "```bash\n" + agentCLI + ` create --harness claude-code --gh-repo owner/repo --prompt "Review the README"
+` + "```\n\n" + `With ` + "`--gh-repo`" + `, doctl clones the repository (shallow, over HTTPS) into ` + "`/workspace/<repo>`" + ` once the session is ready and before ` + "`--prompt`" + ` is sent, waiting up to 10 minutes. If the clone fails the command exits non-zero, the prompt is not sent and the session is left running. An existing clone of the same repository at ` + "`/workspace/<repo>`" + ` is reused; another repository there fails the command. A public repository needs nothing else. A private one needs GitHub connected (` + "`" + agentCLI + " auth github`" + `) and ` + "`" + githubTokenOptIn + "`" + `, which gives the session, and so the agent, your GitHub token as ` + "`GITHUB_TOKEN`" + `; the agent can also push with it, and an Agent Config saved from the session keeps the reference.
 ` + "```\n\n" + `With the default ` + "`--permission ask`" + `, the run waits at the first tool call that needs approval; approve it with ` + "`" + agentCLI + ` approve` + "`" + `, or pass ` + "`--on-hitl approve`" + ` or ` + "`--permission allow`" + ` for an unattended run.
 
 Flat manifests use a top-level ` + "`name`" + ` (or pass ` + "`--name`" + `, which writes that field). Minimal example:
@@ -146,6 +147,7 @@ const agentsLaunchHelpMD = `Open an interactive chat on a session, creating it f
 ` + agentCLI + ` launch agents.yaml
 ` + agentCLI + ` launch --harness opencode --gh-repo owner/repo --prompt "Review the README"
 ` + agentCLI + ` launch --from-config reviewer --name my-session
+` + "```\n\n" + `With ` + "`--gh-repo`" + `, the repository is cloned into ` + "`/workspace/<repo>`" + ` once the session is ready and before ` + "`--prompt`" + ` is sent; a private repository also needs GitHub connected (` + "`" + agentCLI + " auth github`" + `) and ` + "`" + githubTokenOptIn + "`" + `, which gives the agent your GitHub token as ` + "`GITHUB_TOKEN`" + `.
 ` + "```\n\n" + `With the default ` + "`--permission ask`" + `, the run waits at the first tool call that needs approval; approve it in the chat. ` + "`launch`" + ` cannot auto-approve, so for an unattended run use ` + "`create --on-hitl approve`" + ` or ` + "`--permission allow`" + `.
 
 **How the positional argument is read.** One rule: *does a readable file exist at that path?* If yes it is a manifest and a new session is created; if no it is treated as a session name or ID. An argument that is neither reports both possibilities. Naming a creation flag settles it without consulting the filesystem.
@@ -252,7 +254,7 @@ const agentsUploadHelpMD = `Copy a local file into the session workspace at ` + 
 
 Use ` + "`--archive`" + ` when uploading an uncompressed tar to extract at the destination. Maximum size 50 GiB.`
 
-const agentsDownloadHelpMD = `Copy a file from the session workspace to a local path (` + "`--save-to`" + `).
+const agentsDownloadHelpMD = `Copy a file from the session workspace to a local path (` + "`--save-to`" + `, or ` + "`--local-file`" + ` as on ` + "`upload`" + `).
 
 Use ` + "`--archive`" + ` to download a directory as a tar archive. Maximum size 50 GiB.`
 
@@ -322,7 +324,11 @@ const agentsConfigCreateHelpMD = `Create an immutable config from an agents.yaml
 
 ` + "`--secret NAME=VALUE`" + ` (also ` + "`NAME=@path`" + ` / ` + "`NAME=-`" + `, repeatable) fills a secret slot the manifest declares. For ` + "`claude-code`" + `, that also satisfies ` + "`${ANTHROPIC_API_KEY}`" + ` in the manifest (` + "`${MINIMAX_API_KEY}`" + ` for ` + "`minimax-code`" + `) — the process environment is not required. ` + "`NAME=-`" + ` cannot be combined with ` + "`--spec -`" + `. The value is captured server-side against this config and never returned, so sessions started from it need no secrets of their own.
 
-When the manifest sets ` + "`HARNESS_INFERENCE_MODEL`" + ` and does not supply ` + "`HARNESS_INFERENCE_API_KEY`" + `, ` + "`OPENAI_API_KEY`" + `, or ` + "`ANTHROPIC_API_KEY`" + `, doctl asks the platform to mint a DigitalOcean Inference key for the config (delivered to sessions as ` + "`HARNESS_INFERENCE_API_KEY`" + `). Pass ` + "`--secret HARNESS_INFERENCE_API_KEY=...`" + ` (or a vendor key) to bring your own instead.`
+When the manifest sets ` + "`HARNESS_INFERENCE_MODEL`" + ` and does not supply ` + "`HARNESS_INFERENCE_API_KEY`" + `, ` + "`OPENAI_API_KEY`" + `, or ` + "`ANTHROPIC_API_KEY`" + `, doctl asks the platform to mint a DigitalOcean Inference key for the config (delivered to sessions as ` + "`HARNESS_INFERENCE_API_KEY`" + `). Pass ` + "`--secret HARNESS_INFERENCE_API_KEY=...`" + ` (or a vendor key) to bring your own instead.
+
+To create a config from an existing one, run ` + "`" + agentCLI + " config create`" + ` on a terminal without ` + "`--spec`" + `. It lists your configs to pick from (or opens the one ` + "`--from <config-id>`" + ` names), shows its manifest and secret slots, asks for a name (prefilled from ` + "`--name`" + `), offers to edit the manifest in ` + "`$VISUAL`" + `/` + "`$EDITOR`" + `, and then asks, for each secret the source config stores, whether to keep its value or enter a new one. Nothing is created until you confirm. Secret values are never shown.
+
+Without a terminal, pass ` + "`--from <config-id>`" + ` with ` + "`--spec`" + ` and ` + "`--name`" + `. The new config copies the source config's Insights settings. ` + "`--reuse-secret NAME`" + ` (repeatable) copies the stored value of that secret slot from the ` + "`--from`" + ` config instead of setting it in ` + "`--spec`" + ` or ` + "`--secret`" + `; it needs both ` + "`--from`" + ` and ` + "`--spec`" + `, and a slot cannot be both reused and given a value. The source config and its sessions are unchanged.`
 
 const agentsConfigListHelpMD = `List configs for your team. Paginate with ` + "`--page-size`" + ` and ` + "`--page-token`" + `.`
 

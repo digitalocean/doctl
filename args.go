@@ -968,6 +968,10 @@ const (
 
 	// ArgAgentSpec is the path to an agent spec file.
 	ArgAgentSpec = "spec"
+	// ArgAgentFrom is the agent config a new config is created from.
+	ArgAgentFrom = "from"
+	// ArgAgentReuseSecret names a secret slot whose value is copied from --from.
+	ArgAgentReuseSecret = "reuse-secret"
 
 	// ArgAgentPageSize is the maximum number of sessions to return per page.
 	ArgAgentPageSize = "page-size"
@@ -1113,6 +1117,14 @@ const (
 
 	// ArgAgentTriggerTimezone is the IANA timezone for kind=cron.
 	ArgAgentTriggerTimezone = "timezone"
+
+	// ArgAgentStrict makes manifest validation treat warnings as errors.
+	ArgAgentStrict = "strict"
+
+	// ArgAgentAllowUnknownFields downgrades the "did you mean" near-miss errors
+	// for unknown manifest fields to warnings, so a field newer than this doctl
+	// does not block the command.
+	ArgAgentAllowUnknownFields = "allow-unknown-fields"
 
 	// ArgAgentFromConfig names an existing Agent Config, by ID or by name, to
 	// create a session from. Spelled to sit beside --from-checkpoint rather
