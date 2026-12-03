@@ -1,5 +1,17 @@
 # Change Log
 
+## [1.250.0] - 2026-12-03
+
+- #1263 - @schakraborty-do - microvms: add entrypoint and command create overrides
+
+## [1.249.0] - 2026-12-01
+
+- #1221 - @anup-deka - Fix path injection
+
+## [1.248.0] - 2026-12-01
+
+- #1256 - @dmamidala-glitch - COBS-2050: add Insights log export client to godo
+
 ## [1.247.0] - 2026-11-26
 
 - #1250 - @sanjaysingh916 - hosted agents: Changes.Skills and live skills updates in UpdateSessionConfig (MARSOHS-3133)
