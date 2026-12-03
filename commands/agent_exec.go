@@ -145,6 +145,8 @@ func disableRetriesForExec(c *CmdConfig) error {
 	}
 	// The rebuilt client must keep the host the command was already using, or a
 	// regional session's exec would go to the default host and 404.
+	// hostedAgentsHostOpts falls back to the --region host when no session
+	// location host was adopted.
 	hostOpts, err := hostedAgentsHostOpts(c)
 	if err != nil {
 		return err
