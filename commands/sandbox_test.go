@@ -42,7 +42,7 @@ func testSandbox(state godo.SandboxState) do.Sandbox {
 func TestSandboxCommands(t *testing.T) {
 	cmd := Sandbox()
 	assert.NotNil(t, cmd)
-	assertCommandNames(t, cmd, "command", "create", "delete", "exec", "files", "get", "list", "pause", "resume", "snapshot", "template")
+	assertCommandNames(t, cmd, "command", "create", "delete", "exec", "files", "fork", "get", "list", "pause", "resume", "rollback", "snapshot", "template")
 	assert.Equal(t, "sandbox", cmd.Use)
 	assert.Equal(t, []string{"sandboxes", "sb"}, cmd.Aliases)
 }
@@ -120,6 +120,10 @@ func TestSandboxCreateRejectsBadRestoreAndNetwork(t *testing.T) {
 		config.Doit.Set(config.NS, doctl.ArgSandboxRestoreFromSnapshot, "snap-1")
 		config.Doit.Set(config.NS, doctl.ArgSandboxEnv, []string{"A=1"})
 		assert.ErrorContains(t, RunSandboxCreate(config), "--env cannot be used")
+		config.Doit.Set(config.NS, doctl.ArgSandboxEnv, []string{})
+		config.Doit.Set(config.NS, doctl.ArgSandboxMount, []string{"path=/workspace/d;bucket=b;endpoint=https://x;access-key=a;secret-key=s"})
+		assert.ErrorContains(t, RunSandboxCreate(config), "--mount cannot be used")
+		config.Doit.Set(config.NS, doctl.ArgSandboxMount, []string{})
 		config.Doit.Set(config.NS, doctl.ArgSandboxRestoreFromSnapshot, "")
 		config.Doit.Set(config.NS, doctl.ArgSandboxEnv, []string{})
 
@@ -222,6 +226,81 @@ func TestSandboxPauseAndResume(t *testing.T) {
 		assert.NoError(t, RunSandboxPause(config))
 		assert.NoError(t, RunSandboxResume(config))
 	})
+}
+
+func TestSandboxRollbackAndFork(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		running := testSandbox(godo.SandboxStateRunning)
+		tm.sandboxes.EXPECT().Rollback(testSandboxID, "snap-1").Return(&running, nil)
+		tm.sandboxes.EXPECT().Fork(testSandboxID, 2).Return(&godo.SandboxForkResponse{Forks: []godo.SandboxForkResult{
+			{Sandbox: &godo.SandboxFork{ID: "sb-2", State: godo.SandboxStateRunning, SnapshotID: "snap-9"}},
+			{Error: &godo.SandboxForkError{ID: "too_many_requests", Message: "The team is at its sandbox limit."}},
+		}}, nil)
+		config.Args = []string{testSandboxID}
+
+		config.Doit.Set(config.NS, doctl.ArgSandboxRollbackSnapshot, "snap-1")
+		assert.NoError(t, RunSandboxRollback(config))
+
+		config.Doit.Set(config.NS, doctl.ArgSandboxForkCount, 2)
+		assert.NoError(t, RunSandboxFork(config))
+	})
+}
+
+func TestSandboxRollbackAndForkValidate(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Args = []string{testSandboxID}
+		config.Doit.Set(config.NS, doctl.ArgSandboxRollbackSnapshot, " ")
+		assert.ErrorContains(t, RunSandboxRollback(config), "--snapshot-id")
+		for _, n := range []int{0, 5} {
+			config.Doit.Set(config.NS, doctl.ArgSandboxForkCount, n)
+			assert.ErrorContains(t, RunSandboxFork(config), "--count")
+		}
+		config.Args = nil
+		assert.Error(t, RunSandboxRollback(config))
+		assert.Error(t, RunSandboxFork(config))
+	})
+}
+
+func TestSandboxCreateWithMounts(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Doit.Set(config.NS, doctl.ArgSandboxTemplate, "coding-base")
+		config.Doit.Set(config.NS, doctl.ArgSizeSlug, "mars-2vcpu-4gb")
+		config.Doit.Set(config.NS, doctl.ArgSandboxAllowInternetAccess, true)
+		config.Doit.Set(config.NS, doctl.ArgSandboxMount, []string{
+			"path=/workspace/data;bucket=my-bucket;prefix=data/2026;endpoint=https://nyc3.digitaloceanspaces.com;access-key=AK;secret-key=SK;read-only",
+		})
+
+		running := testSandbox(godo.SandboxStateRunning)
+		tm.sandboxes.EXPECT().Create(&godo.SandboxCreateRequest{
+			Template: "coding-base",
+			SizeSlug: "mars-2vcpu-4gb",
+			Mounts: []godo.SandboxMount{{
+				Path: "/workspace/data", Bucket: "my-bucket", Prefix: "data/2026",
+				Endpoint: "https://nyc3.digitaloceanspaces.com", ReadOnly: true, AccessKey: "AK", SecretKey: "SK",
+			}},
+		}).Return(&running, nil)
+		assert.NoError(t, RunSandboxCreate(config))
+	})
+}
+
+func TestParseSandboxMountsRejectsBadValues(t *testing.T) {
+	ok := "path=/workspace/d;bucket=b;endpoint=https://x;access-key=a;secret-key=s"
+	for name, v := range map[string]string{
+		"unknown key":       ok + ";color=red",
+		"missing bucket":    "path=/workspace/d;endpoint=https://x;access-key=a;secret-key=s",
+		"outside workspace": "path=/data;bucket=b;endpoint=https://x;access-key=a;secret-key=s",
+		"http endpoint":     "path=/workspace/d;bucket=b;endpoint=http://x;access-key=a;secret-key=s",
+		"bucket with path":  "path=/workspace/d;bucket=b/p;endpoint=https://x;access-key=a;secret-key=s",
+		"bad read-only":     ok + ";read-only=maybe",
+	} {
+		_, err := parseSandboxMounts([]string{v})
+		assert.Error(t, err, name)
+	}
+	got, err := parseSandboxMounts([]string{ok + ";read-only=false"})
+	assert.NoError(t, err)
+	assert.False(t, got[0].ReadOnly)
+	_, err = parseSandboxMounts(make([]string, 9))
+	assert.Error(t, err)
 }
 
 func TestSandboxCommandsNeedExactlyOneID(t *testing.T) {

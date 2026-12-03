@@ -21,6 +21,8 @@ type SandboxesService interface {
 	Delete(context.Context, string) (*Response, error)
 	Pause(context.Context, string) (*Sandbox, *Response, error)
 	Resume(context.Context, string) (*Sandbox, *Response, error)
+	Rollback(context.Context, string, string) (*Sandbox, *Response, error)
+	Fork(context.Context, string, int) (*SandboxForkResponse, *Response, error)
 
 	ListCommands(context.Context, string) ([]SandboxCommand, *Response, error)
 	StartCommand(context.Context, string, *SandboxCommandStartRequest) (int64, *Response, error)
@@ -85,6 +87,10 @@ type Sandbox struct {
 	State     SandboxState `json:"state"`
 	SizeSlug  string       `json:"size_slug,omitempty"`
 	CreatedAt Timestamp    `json:"created_at"`
+	// RestoredFromSnapshotID is the snapshot the sandbox was started from, if any.
+	RestoredFromSnapshotID string `json:"restored_from_snapshot_id,omitempty"`
+	// WorkspaceID is the persistent workspace attached to the sandbox, if any.
+	WorkspaceID string `json:"workspace_id,omitempty"`
 }
 
 // SandboxCreateRequest represents a request to create a sandbox.
@@ -104,9 +110,34 @@ type SandboxCreateRequest struct {
 	// RestoreFromSnapshotID starts the sandbox from a COMPLETE snapshot of your
 	// team. EnvVars must be empty: the snapshot keeps its environment.
 	RestoreFromSnapshotID string `json:"restore_from_snapshot_id,omitempty"`
+	// Mounts are Spaces/S3 FUSE mounts attached after the sandbox boots and
+	// before create returns. At most 8. They cannot be combined with
+	// RestoreFromSnapshotID. The credentials are used only for the mount and
+	// are never returned.
+	Mounts []SandboxMount `json:"mounts,omitempty"`
 	// Network sets create-time egress allow lists and an optional customer VPC.
 	// It cannot be changed afterward and is not returned.
 	Network *SandboxNetwork `json:"network,omitempty"`
+}
+
+// SandboxMount is one Spaces/S3 FUSE mount attached during create.
+type SandboxMount struct {
+	// Path is the absolute guest path the mount appears at, such as
+	// "/workspace/data". It must be below /workspace, not /workspace itself.
+	Path string `json:"path"`
+	// Bucket is the bucket name only, not a path or prefix.
+	Bucket string `json:"bucket"`
+	// Prefix is an optional folder inside the bucket, such as "data/2026".
+	Prefix string `json:"prefix,omitempty"`
+	// Endpoint is the storage endpoint as an https:// URL, such as
+	// "https://nyc3.digitaloceanspaces.com".
+	Endpoint string `json:"endpoint"`
+	// ReadOnly makes the mount read-only.
+	ReadOnly bool `json:"read_only,omitempty"`
+	// AccessKey is the bucket access key. It is never returned.
+	AccessKey string `json:"access_key"`
+	// SecretKey is the bucket secret key. It is never returned.
+	SecretKey string `json:"secret_key"`
 }
 
 // SandboxNetwork is the create-time egress for a sandbox. At least one of
@@ -209,6 +240,76 @@ func (s *SandboxesServiceOp) Resume(ctx context.Context, sandboxID string) (*San
 		return nil, nil, errors.New("sandboxes: sandbox id is required")
 	}
 	return s.do(ctx, http.MethodPost, fmt.Sprintf("%s/%s/resume", sandboxesBasePath, sandboxID), nil)
+}
+
+// Rollback restores a ready or paused sandbox to one of its own COMPLETE
+// snapshots. The sandbox keeps its ID and is running when the call returns.
+// Running commands end and in-flight file transfers are cancelled.
+func (s *SandboxesServiceOp) Rollback(ctx context.Context, sandboxID, snapshotID string) (*Sandbox, *Response, error) {
+	if sandboxID == "" {
+		return nil, nil, errors.New("sandboxes: sandbox id is required")
+	}
+	if snapshotID == "" {
+		return nil, nil, errors.New("sandboxes: snapshot id is required")
+	}
+	body := struct {
+		SnapshotID string `json:"snapshot_id"`
+	}{snapshotID}
+	return s.do(ctx, http.MethodPost, fmt.Sprintf("%s/%s/rollback", sandboxesBasePath, sandboxID), body)
+}
+
+// SandboxFork is a sandbox that a fork started.
+type SandboxFork struct {
+	ID        string       `json:"sandbox_id"`
+	State     SandboxState `json:"state"`
+	SizeSlug  string       `json:"size_slug,omitempty"`
+	CreatedAt Timestamp    `json:"created_at"`
+	// SnapshotID is the snapshot every fork of the request started from. You
+	// own it: it counts against your snapshot quota until you delete it.
+	SnapshotID string `json:"snapshot_id"`
+}
+
+// SandboxForkError says why one fork did not start.
+type SandboxForkError struct {
+	ID      string `json:"id"`
+	Message string `json:"message"`
+}
+
+// SandboxForkResult is the outcome of one fork: exactly one of Sandbox and
+// Error is set.
+type SandboxForkResult struct {
+	Sandbox *SandboxFork      `json:"sandbox,omitempty"`
+	Error   *SandboxForkError `json:"error,omitempty"`
+}
+
+// SandboxForkResponse holds one result per requested fork, in order.
+type SandboxForkResponse struct {
+	Forks []SandboxForkResult `json:"forks"`
+}
+
+// Fork starts count (1 to 4) new sandboxes from the current state of a ready
+// or paused sandbox. A fork that failed to start is an Error entry in its
+// position in Forks. Retries create new forks: there is no idempotency key.
+func (s *SandboxesServiceOp) Fork(ctx context.Context, sandboxID string, count int) (*SandboxForkResponse, *Response, error) {
+	if sandboxID == "" {
+		return nil, nil, errors.New("sandboxes: sandbox id is required")
+	}
+	if count < 1 || count > 4 {
+		return nil, nil, errors.New("sandboxes: fork count must be between 1 and 4")
+	}
+	body := struct {
+		Count int `json:"count"`
+	}{count}
+	req, err := s.client.NewRequest(ctx, http.MethodPost, fmt.Sprintf("%s/%s/fork", sandboxesBasePath, sandboxID), body)
+	if err != nil {
+		return nil, nil, err
+	}
+	root := new(SandboxForkResponse)
+	resp, err := s.client.Do(ctx, req, root)
+	if err != nil {
+		return nil, resp, err
+	}
+	return root, resp, nil
 }
 
 func (s *SandboxesServiceOp) do(ctx context.Context, method, path string, body interface{}) (*Sandbox, *Response, error) {

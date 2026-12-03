@@ -36,6 +36,8 @@ type SandboxesService interface {
 	Delete(sandboxID string) error
 	Pause(sandboxID string) (*Sandbox, error)
 	Resume(sandboxID string) (*Sandbox, error)
+	Rollback(sandboxID, snapshotID string) (*Sandbox, error)
+	Fork(sandboxID string, count int) (*godo.SandboxForkResponse, error)
 
 	ListCommands(sandboxID string) (SandboxCommands, error)
 	StartCommand(sandboxID string, req *godo.SandboxCommandStartRequest) (int64, error)
@@ -200,6 +202,19 @@ func (s *sandboxesService) Resume(sandboxID string) (*Sandbox, error) {
 		return nil, err
 	}
 	return &Sandbox{Sandbox: sb}, nil
+}
+
+func (s *sandboxesService) Rollback(sandboxID, snapshotID string) (*Sandbox, error) {
+	sb, _, err := s.client.Sandboxes.Rollback(context.TODO(), sandboxID, snapshotID)
+	if err != nil {
+		return nil, err
+	}
+	return &Sandbox{Sandbox: sb}, nil
+}
+
+func (s *sandboxesService) Fork(sandboxID string, count int) (*godo.SandboxForkResponse, error) {
+	res, _, err := s.client.Sandboxes.Fork(context.TODO(), sandboxID, count)
+	return res, err
 }
 
 func (s *sandboxesService) ListCommands(sandboxID string) (SandboxCommands, error) {
