@@ -159,6 +159,21 @@ func (mr *MockSandboxesServiceMockRecorder) FileExists(sandboxID, path any) *gom
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FileExists", reflect.TypeOf((*MockSandboxesService)(nil).FileExists), sandboxID, path)
 }
 
+// Fork mocks base method.
+func (m *MockSandboxesService) Fork(sandboxID string, count int) (*godo.SandboxForkResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Fork", sandboxID, count)
+	ret0, _ := ret[0].(*godo.SandboxForkResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Fork indicates an expected call of Fork.
+func (mr *MockSandboxesServiceMockRecorder) Fork(sandboxID, count any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Fork", reflect.TypeOf((*MockSandboxesService)(nil).Fork), sandboxID, count)
+}
+
 // Get mocks base method.
 func (m *MockSandboxesService) Get(sandboxID string) (*do.Sandbox, error) {
 	m.ctrl.T.Helper()
@@ -410,6 +425,21 @@ func (m *MockSandboxesService) Resume(sandboxID string) (*do.Sandbox, error) {
 func (mr *MockSandboxesServiceMockRecorder) Resume(sandboxID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Resume", reflect.TypeOf((*MockSandboxesService)(nil).Resume), sandboxID)
+}
+
+// Rollback mocks base method.
+func (m *MockSandboxesService) Rollback(sandboxID, snapshotID string) (*do.Sandbox, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Rollback", sandboxID, snapshotID)
+	ret0, _ := ret[0].(*do.Sandbox)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Rollback indicates an expected call of Rollback.
+func (mr *MockSandboxesServiceMockRecorder) Rollback(sandboxID, snapshotID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Rollback", reflect.TypeOf((*MockSandboxesService)(nil).Rollback), sandboxID, snapshotID)
 }
 
 // SignalCommand mocks base method.

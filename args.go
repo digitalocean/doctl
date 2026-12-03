@@ -604,6 +604,8 @@ const (
 
 	// ArgSandboxRestoreFromSnapshot starts a sandbox from a snapshot.
 	ArgSandboxRestoreFromSnapshot = "restore-from-snapshot"
+	// ArgSandboxMount attaches a Spaces/S3 FUSE mount to a sandbox.
+	ArgSandboxMount = "mount"
 	// ArgSandboxAllowHost limits sandbox egress to a host.
 	ArgSandboxAllowHost = "allow-host"
 	// ArgSandboxAllowIP limits sandbox egress to an IP address.
@@ -636,6 +638,11 @@ const (
 
 	// ArgSandboxBaseTemplate is the base template a sandbox template is rebased onto.
 	ArgSandboxBaseTemplate = "base-template"
+
+	// ArgSandboxRollbackSnapshot is the snapshot a sandbox is rolled back to.
+	ArgSandboxRollbackSnapshot = "snapshot-id"
+	// ArgSandboxForkCount is how many forks to start.
+	ArgSandboxForkCount = "count"
 
 	// ArgSandboxSnapshotName is the name given to a sandbox snapshot.
 	ArgSandboxSnapshotName = "name"

@@ -16,6 +16,7 @@ package commands
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/digitalocean/doctl"
@@ -58,6 +59,9 @@ func Sandbox() *Command {
 		"Let the sandbox reach the internet. Pass `--allow-internet-access=false` to limit it to the platform file-transfer host")
 	AddStringArrayFlag(cmdSandboxCreate, doctl.ArgSandboxEnv, "", nil,
 		"An environment variable for the sandbox, in `KEY=VALUE` form. Repeatable. The values are secrets and are never shown")
+	AddStringArrayFlag(cmdSandboxCreate, doctl.ArgSandboxMount, "", nil,
+		"Attach a Spaces or S3 bucket with FUSE, as semicolon-separated key=value pairs: path, bucket, endpoint, access-key, secret-key, and optionally prefix and read-only. "+
+			"Repeatable, up to 8. path is below /workspace. The keys are used for the mount only and are never shown. Cannot be used with --restore-from-snapshot")
 	AddStringFlag(cmdSandboxCreate, doctl.ArgSandboxRestoreFromSnapshot, "", "",
 		"Start from a COMPLETE snapshot of your team. --size must match the snapshot's source sandbox and --env cannot be used")
 	AddStringArrayFlag(cmdSandboxCreate, doctl.ArgSandboxAllowHost, "", nil,
@@ -69,6 +73,8 @@ func Sandbox() *Command {
 	AddStringFlag(cmdSandboxCreate, doctl.ArgSandboxSubnetUUID, "", "",
 		"The subnet of --vpc-uuid. The VPC's default subnet is used when empty")
 	cmdSandboxCreate.Example = "The following example creates a sandbox from the default template and size: doctl sandbox create\n\n" +
+		"The following example mounts a Spaces bucket read-only: doctl sandbox create " +
+		"--mount \"path=/workspace/data;bucket=my-bucket;endpoint=https://nyc3.digitaloceanspaces.com;access-key=$KEY;secret-key=$SECRET;read-only=true\"\n\n" +
 		"The following example restores a sandbox from a snapshot: doctl sandbox create --restore-from-snapshot <snapshot-id>\n\n" +
 		"The following example lets a sandbox reach only two hosts: " +
 		"doctl sandbox create --allow-host api.github.com --allow-host '*.example.com'\n\n" +
@@ -89,6 +95,24 @@ func Sandbox() *Command {
 		Writer, aliasOpt("g"), displayerType(&displayers.Sandbox{}))
 	cmdSandboxGet.Example = "The following example retrieves a sandbox, showing only its ID and state: " +
 		"doctl sandbox get 01a0ef1a-d873-793d-ae6a-5dd6239be62a --format ID,State"
+
+	cmdSandboxRollback := CmdBuilder(cmd, RunSandboxRollback, "rollback <sandbox-id>",
+		"Roll a sandbox back to a snapshot",
+		"Restores a running or paused sandbox to one of its own COMPLETE snapshots. The sandbox keeps its ID and is running when the command returns. "+
+			"Running commands end and in-flight file transfers are cancelled. A sandbox with a workspace cannot be rolled back.",
+		Writer, displayerType(&displayers.Sandbox{}))
+	AddStringFlag(cmdSandboxRollback, doctl.ArgSandboxRollbackSnapshot, "", "",
+		"The ID of a COMPLETE snapshot taken from this sandbox", requiredOpt())
+	cmdSandboxRollback.Example = "The following example rolls a sandbox back to a snapshot: " +
+		"doctl sandbox rollback 01a0ef1a-d873-793d-ae6a-5dd6239be62a --snapshot-id 01a0ef1a-0000-793d-ae6a-5dd6239be62a"
+
+	cmdSandboxFork := CmdBuilder(cmd, RunSandboxFork, "fork <sandbox-id>",
+		"Start copies of a sandbox",
+		"Starts 1 to 4 new sandboxes from the current state of a running or paused sandbox. Every fork starts from one snapshot, which you own: "+
+			"it counts against your snapshot quota until you delete it. A fork that fails to start is shown with its error and does not stop the others.",
+		Writer, displayerType(&displayers.SandboxFork{}))
+	AddIntFlag(cmdSandboxFork, doctl.ArgSandboxForkCount, "", 1, "How many forks to start, 1 to 4")
+	cmdSandboxFork.Example = "The following example starts two forks of a sandbox: doctl sandbox fork 01a0ef1a-d873-793d-ae6a-5dd6239be62a --count 2"
 
 	cmdSandboxPause := CmdBuilder(cmd, RunSandboxPause, "pause <sandbox-id>",
 		"Pause a sandbox",
@@ -171,6 +195,17 @@ func RunSandboxCreate(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
+	mountFlags, err := c.Doit.GetStringSlice(c.NS, doctl.ArgSandboxMount)
+	if err != nil {
+		return err
+	}
+	mounts, err := parseSandboxMounts(mountFlags)
+	if err != nil {
+		return err
+	}
+	if restore != "" && len(mounts) > 0 {
+		return errors.New("--mount cannot be used with --restore-from-snapshot")
+	}
 	if restore != "" && len(env) > 0 {
 		return errors.New("--env cannot be used with --restore-from-snapshot: the snapshot keeps its environment")
 	}
@@ -188,7 +223,7 @@ func RunSandboxCreate(c *CmdConfig) error {
 		network = &godo.SandboxNetwork{AllowHosts: hosts, AllowIPs: ips, VPCUUID: vpc, SubnetUUID: subnet}
 	}
 
-	req := &godo.SandboxCreateRequest{Template: template, SizeSlug: size, RestoreFromSnapshotID: restore, Network: network}
+	req := &godo.SandboxCreateRequest{Template: template, SizeSlug: size, RestoreFromSnapshotID: restore, Mounts: mounts, Network: network}
 	if !allowInternet {
 		// Unset means unrestricted, so only the restricted case is sent.
 		req.AllowInternetAccess = &allowInternet
@@ -234,6 +269,101 @@ func RunSandboxGet(c *CmdConfig) error {
 		return err
 	}
 	return c.Display(&displayers.Sandbox{Sandboxes: do.Sandboxes{*sb}})
+}
+
+// RunSandboxRollback rolls a sandbox back to one of its snapshots.
+func RunSandboxRollback(c *CmdConfig) error {
+	if err := ensureOneArg(c); err != nil {
+		return err
+	}
+	snapshotID, err := c.Doit.GetString(c.NS, doctl.ArgSandboxRollbackSnapshot)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(snapshotID) == "" {
+		return errors.New("--snapshot-id must not be empty")
+	}
+	sb, err := c.Sandboxes().Rollback(c.Args[0], snapshotID)
+	if err != nil {
+		return err
+	}
+	return c.Display(&displayers.Sandbox{Sandboxes: do.Sandboxes{*sb}})
+}
+
+// RunSandboxFork starts copies of a sandbox.
+func RunSandboxFork(c *CmdConfig) error {
+	if err := ensureOneArg(c); err != nil {
+		return err
+	}
+	count, err := c.Doit.GetInt(c.NS, doctl.ArgSandboxForkCount)
+	if err != nil {
+		return err
+	}
+	if count < 1 || count > 4 {
+		return errors.New("--count must be between 1 and 4")
+	}
+	res, err := c.Sandboxes().Fork(c.Args[0], count)
+	if err != nil {
+		return err
+	}
+	return c.Display(&displayers.SandboxFork{Forks: res.Forks})
+}
+
+// parseSandboxMounts turns --mount values into mounts. Each value is
+// semicolon-separated key=value pairs: doctl splits flag values on commas.
+func parseSandboxMounts(values []string) ([]godo.SandboxMount, error) {
+	var out []godo.SandboxMount
+	for _, v := range values {
+		var m godo.SandboxMount
+		for _, pair := range strings.Split(v, ";") {
+			key, val, hasVal := strings.Cut(strings.TrimSpace(pair), "=")
+			switch key {
+			case "path":
+				m.Path = val
+			case "bucket":
+				m.Bucket = val
+			case "prefix":
+				m.Prefix = val
+			case "endpoint":
+				m.Endpoint = val
+			case "access-key":
+				m.AccessKey = val
+			case "secret-key":
+				m.SecretKey = val
+			case "read-only":
+				ro := true
+				if hasVal {
+					b, err := strconv.ParseBool(val)
+					if err != nil {
+						return nil, fmt.Errorf("invalid --mount read-only value %q: expected true or false", val)
+					}
+					ro = b
+				}
+				m.ReadOnly = ro
+			default:
+				return nil, fmt.Errorf("invalid --mount key %q: use path, bucket, endpoint, access-key, secret-key, prefix or read-only", key)
+			}
+		}
+		for name, val := range map[string]string{"path": m.Path, "bucket": m.Bucket, "endpoint": m.Endpoint, "access-key": m.AccessKey, "secret-key": m.SecretKey} {
+			if val == "" {
+				return nil, fmt.Errorf("--mount needs %s", name)
+			}
+		}
+		if !strings.HasPrefix(m.Path, "/workspace/") || strings.Contains(m.Path, "..") {
+			return nil, fmt.Errorf("--mount path %q must be a plain absolute path below /workspace", m.Path)
+		}
+		if strings.Contains(m.Bucket, "/") {
+			return nil, fmt.Errorf("--mount bucket %q must be a bucket name only", m.Bucket)
+		}
+		if !strings.HasPrefix(m.Endpoint, "https://") {
+			return nil, fmt.Errorf("--mount endpoint %q must be an https:// URL", m.Endpoint)
+		}
+		out = append(out, m)
+	}
+	if len(out) > 8 {
+		return nil, errors.New("at most 8 --mount flags")
+	}
+	return out, nil
 }
 
 // RunSandboxPause pauses a sandbox.

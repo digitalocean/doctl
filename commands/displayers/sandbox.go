@@ -449,3 +449,46 @@ func (s *SandboxFileExists) ColMap() map[string]string {
 func (s *SandboxFileExists) KV() []map[string]any {
 	return []map[string]any{{"Path": s.Path, "Exists": s.Exists}}
 }
+
+// SandboxFork displays the results of a fork.
+type SandboxFork struct {
+	Forks []godo.SandboxForkResult
+}
+
+var _ Displayable = &SandboxFork{}
+
+func (s *SandboxFork) JSON(out io.Writer) error {
+	return writeJSON(s.Forks, out)
+}
+
+func (s *SandboxFork) Cols() []string {
+	return []string{"ID", "State", "Size", "Snapshot", "Error"}
+}
+
+func (s *SandboxFork) ColMap() map[string]string {
+	return map[string]string{
+		"ID":       "ID",
+		"State":    "State",
+		"Size":     "Size",
+		"Snapshot": "Snapshot ID",
+		"Error":    "Error",
+	}
+}
+
+func (s *SandboxFork) KV() []map[string]any {
+	out := make([]map[string]any, 0, len(s.Forks))
+	for _, f := range s.Forks {
+		row := map[string]any{"ID": "", "State": "", "Size": "", "Snapshot": "", "Error": ""}
+		switch {
+		case f.Sandbox != nil:
+			row["ID"] = f.Sandbox.ID
+			row["State"] = FormatSandboxState(f.Sandbox.State)
+			row["Size"] = f.Sandbox.SizeSlug
+			row["Snapshot"] = f.Sandbox.SnapshotID
+		case f.Error != nil:
+			row["Error"] = f.Error.Message
+		}
+		out = append(out, row)
+	}
+	return out
+}
