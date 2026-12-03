@@ -35,6 +35,7 @@ func TestSignupCommand(t *testing.T) {
 	assert.Contains(t, cmd.Long, "10 minutes")
 	assert.Contains(t, cmd.Long, "--context")
 	assert.Contains(t, cmd.Long, "--no-browser")
+	assert.Contains(t, cmd.Long, "log out there before running this command")
 	assert.Contains(t, cmd.Example, "doctl signup")
 	assert.Contains(t, cmd.Example, "doctl signup --context your-team")
 }
@@ -78,9 +79,9 @@ func TestRunSignupWaitsForOAuthAndSavesToken(t *testing.T) {
 	assert.Equal(t, oauth.DefaultClientID, capturedOpts.ClientID)
 	assert.Equal(t, "doo_v1_access", *token)
 	assert.Equal(t, "dor_v1_refresh", loadOAuthTokenState(doctl.ArgDefaultContext).RefreshToken)
+	assert.Contains(t, out.String(), "Checking the default doctl context...")
 	assert.Contains(t, out.String(), "Initiating account signup.")
 	assert.Contains(t, out.String(), "Creating an account and signing in to the default context")
-	assert.Contains(t, out.String(), "Credentials saved there will be replaced")
 	assert.Contains(t, out.String(), "No --context was passed")
 	assert.Contains(t, out.String(), "OAuth token exchange")
 	assert.Contains(t, out.String(), "Waiting for authorization and token exchange")
@@ -117,12 +118,108 @@ func TestRunSignupSwitchesToTheNamedContext(t *testing.T) {
 
 	assert.Contains(t, out.String(), "Initiating account signup.")
 	assert.Contains(t, out.String(), "Creating an account and signing in to the deka context")
-	assert.Contains(t, out.String(), "Credentials saved there will be replaced")
 	assert.NotContains(t, out.String(), "No --context was passed")
 	assert.Equal(t, "deka", viper.GetString(doctl.ArgContext))
 	require.NotNil(t, loadOAuthTokenState("deka"))
 	assert.Equal(t, "dor_v1_refresh", loadOAuthTokenState("deka").RefreshToken)
 	assert.Nil(t, loadOAuthTokenState(doctl.ArgDefaultContext))
+}
+
+func TestRunSignupRefusesWhenCurrentContextIsSignedIn(t *testing.T) {
+	tests := []struct {
+		name         string
+		config       string
+		viperContext string
+		flagContext  string
+		current      string
+	}{
+		{name: "default context", config: "access-token: doo_v1_default\n", current: "default"},
+		{
+			name:         "context selected in the config",
+			config:       "context: work\nauth-contexts:\n  work: doo_v1_work\n",
+			viperContext: "work",
+			current:      "work",
+		},
+		{
+			name:        "context passed with --context",
+			config:      "auth-contexts:\n  work: doo_v1_work\n",
+			flagContext: "work",
+			current:     "work",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			config, token := newOAuthTestCmdConfig(t, oauth.DefaultIssuer)
+			var out bytes.Buffer
+			config.Out = &out
+			stub := withStubConfigFile(t, test.config)
+			if test.viperContext != "" {
+				viper.Set(doctl.ArgContext, test.viperContext)
+			}
+			Context = test.flagContext
+
+			stubOAuthLogin(t, func(_ context.Context, _ oauth.LoginOptions) (*oauth.Token, error) {
+				t.Fatal("signup must not start the OAuth flow when the current context is signed in")
+				return nil, nil
+			})
+
+			err := RunSignup(config)
+			require.Error(t, err)
+			assert.Contains(t, out.String(), "Checking the "+test.current+" doctl context...")
+			assert.NotContains(t, out.String(), "Initiating account signup.")
+			assert.Contains(t, err.Error(), "already signed in to doctl in the "+test.current+" context")
+			assert.Contains(t, err.Error(), "doctl auth login")
+			assert.Contains(t, err.Error(), "log out of the DigitalOcean control panel")
+			assert.Contains(t, err.Error(), "doctl signup --context <new-name>")
+			assert.Empty(t, *token)
+			assert.Equal(t, test.config, stub.String(), "the config file must be left as it was")
+		})
+	}
+}
+
+func TestRunSignupIntoANewContextWhileSignedInElsewhere(t *testing.T) {
+	config, token := newOAuthTestCmdConfig(t, oauth.DefaultIssuer)
+	var out bytes.Buffer
+	config.Out = &out
+	withStubConfigFile(t, "access-token: doo_v1_default\n")
+	Context = "new-team"
+
+	stubOAuthLogin(t, func(_ context.Context, _ oauth.LoginOptions) (*oauth.Token, error) {
+		return &oauth.Token{AccessToken: "doo_v1_access", RefreshToken: "dor_v1_refresh"}, nil
+	})
+
+	require.NoError(t, RunSignup(config))
+	assert.Equal(t, "doo_v1_access", *token)
+	assert.NotContains(t, out.String(), "Credentials saved there will be replaced")
+	require.NotNil(t, loadOAuthTokenState("new-team"))
+}
+
+func TestRunSignupWarnsWhenTheDefaultContextWillBeReplaced(t *testing.T) {
+	config, _ := newOAuthTestCmdConfig(t, oauth.DefaultIssuer)
+	var out bytes.Buffer
+	config.Out = &out
+	withStubConfigFile(t, "context: work\naccess-token: doo_v1_default\n")
+	viper.Set(doctl.ArgContext, "work")
+
+	stubOAuthLogin(t, func(_ context.Context, _ oauth.LoginOptions) (*oauth.Token, error) {
+		return &oauth.Token{AccessToken: "doo_v1_access", RefreshToken: "dor_v1_refresh"}, nil
+	})
+
+	require.NoError(t, RunSignup(config))
+	assert.Contains(t, out.String(), "Creating an account and signing in to the default context. Credentials saved there will be replaced.")
+}
+
+func TestRunSignupAllowedAfterDefaultTokenRemoved(t *testing.T) {
+	config, token := newOAuthTestCmdConfig(t, oauth.DefaultIssuer)
+	withStubConfigFile(t, "access-token: \"\"\n")
+
+	stubOAuthLogin(t, func(_ context.Context, _ oauth.LoginOptions) (*oauth.Token, error) {
+		return &oauth.Token{AccessToken: "doo_v1_access", RefreshToken: "dor_v1_refresh"}, nil
+	})
+
+	require.NoError(t, RunSignup(config))
+	assert.Equal(t, "doo_v1_access", *token)
 }
 
 func TestRunSignupFailureDoesNotStoreToken(t *testing.T) {

@@ -136,6 +136,18 @@ func (c *configFile) hasContext(context string) bool {
 	return ok
 }
 
+// token returns the token saved for a context, or "" when it has none.
+func (c *configFile) token(context string) string {
+	if context == doctl.ArgDefaultContext {
+		token, _ := c.doc[doctl.ArgAccessToken].(string)
+		return token
+	}
+
+	token, _ := c.contexts()[c.contextKey(context)].(string)
+
+	return token
+}
+
 // removeContext deletes a context's credentials.
 func (c *configFile) removeContext(context string) error {
 	if context == doctl.ArgDefaultContext {
