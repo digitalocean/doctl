@@ -25,6 +25,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -95,7 +96,7 @@ The dataset's name comes from `+"`--name`"+`, then from `+"`[dataset] name`"+` w
 		RunHarborDatasetList,
 		"list",
 		"List Harbor datasets",
-		"Lists your team's ready datasets with the number of tasks in each. `--query` limits the list to names that contain the term.",
+		"Lists your team's datasets, newest first. Ready datasets show how many tasks they contain; others show no count. A failed dataset shows its error. `--query` limits the list to names that contain the term.",
 		Writer, aliasOpt("ls"),
 		displayerType(&displayers.HarborDatasets{}),
 		overrideCmdNS(harborDatasetNS),
@@ -109,7 +110,7 @@ The dataset's name comes from `+"`--name`"+`, then from `+"`[dataset] name`"+` w
 		RunHarborDatasetGet,
 		"get <dataset-name>",
 		"Retrieve a Harbor dataset",
-		"Retrieves a dataset's description and the names of its tasks.",
+		"Retrieves a dataset's description and the names of its tasks. A failed dataset shows its error, and any findings are listed after the dataset.",
 		Writer, aliasOpt("g"),
 		displayerType(&displayers.HarborDatasets{}),
 		overrideCmdNS(harborDatasetNS),
@@ -624,7 +625,89 @@ func RunHarborDatasetList(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
+	// The list payload omits tasks, so the count is filled in from each ready
+	// dataset. A failed lookup leaves that row unknown and the list continues.
+	fillHarborDatasetTasks(c, datasets)
+	sortHarborDatasetsNewestFirst(datasets)
 	return c.Display(&displayers.HarborDatasets{Datasets: datasets})
+}
+
+// harborDatasetRecency is the time the list sorts on: created, then updated,
+// then published. A dataset with none of those is the oldest.
+func harborDatasetRecency(d do.HarborDataset) time.Time {
+	for _, t := range []*time.Time{d.CreatedAt, d.UpdatedAt, d.PublishedAt} {
+		if t != nil {
+			return *t
+		}
+	}
+	return time.Time{}
+}
+
+// sortHarborDatasetsNewestFirst orders datasets by harborDatasetRecency,
+// newest first. Equal times keep the name order, and a fully equal pair keeps
+// the order the server sent.
+func sortHarborDatasetsNewestFirst(datasets []do.HarborDataset) {
+	sort.SliceStable(datasets, func(i, j int) bool {
+		left, right := harborDatasetRecency(datasets[i]), harborDatasetRecency(datasets[j])
+		if !left.Equal(right) {
+			return left.After(right)
+		}
+		return datasets[i].Name < datasets[j].Name
+	})
+}
+
+// datasetLookup is one GetDataset result, shared by every row of that name.
+type datasetLookup struct {
+	dataset *do.HarborDataset
+	err     error
+}
+
+// fillHarborDatasetTasks copies tasks onto ready rows whose list entry did not
+// include them. One GetDataset call is made per name. Rows that are not ready,
+// and ready rows whose lookup fails or returns a different version, stay
+// without tasks so the table can show that the count is unknown.
+func fillHarborDatasetTasks(c *CmdConfig, datasets []do.HarborDataset) {
+	cache := make(map[string]datasetLookup)
+	warned := make(map[string]bool)
+	for i := range datasets {
+		d := &datasets[i]
+		if d.Tasks != nil || d.Status != do.HarborDatasetReady {
+			continue
+		}
+		lookup, ok := cache[d.Name]
+		if !ok {
+			full, err := c.Harbor().GetDataset(d.Name)
+			lookup = datasetLookup{dataset: full, err: err}
+			cache[d.Name] = lookup
+		}
+		if lookup.err != nil || lookup.dataset == nil {
+			if !warned[d.Name] {
+				warned[d.Name] = true
+				msg := "empty response"
+				if lookup.err != nil {
+					msg = lookup.err.Error()
+				}
+				fmt.Fprintf(os.Stderr, "warning: could not count tasks for dataset %s: %s\n", d.Name, msg)
+			}
+			continue
+		}
+		full := lookup.dataset
+		// get is by name and returns one version. A row for a different
+		// version of that name must not inherit the other version's tasks.
+		if d.UUID != "" && full.UUID != "" && d.UUID != full.UUID {
+			key := d.Name + "\x00" + d.UUID
+			if !warned[key] {
+				warned[key] = true
+				fmt.Fprintf(os.Stderr, "warning: could not count tasks for dataset %s version %s: get returned version %s\n", d.Name, d.UUID, full.UUID)
+			}
+			continue
+		}
+		tasks := full.Tasks
+		if tasks == nil {
+			tasks = []do.HarborDatasetTask{}
+		}
+		d.Tasks = tasks
+	}
 }
 
 // RunHarborDatasetPull downloads a dataset archive and unpacks it. The digest
@@ -725,7 +808,14 @@ func RunHarborDatasetGet(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
-	return c.Display(&displayers.HarborDatasets{Datasets: []do.HarborDataset{*ds}, Single: true})
+	if err := c.Display(&displayers.HarborDatasets{Datasets: []do.HarborDataset{*ds}, Single: true}); err != nil {
+		return err
+	}
+	name := ds.Name
+	if name == "" {
+		name = c.Args[0]
+	}
+	return displayHarborDatasetFindings(c, name, ds.Findings)
 }
 
 // RunHarborDatasetDelete deletes a dataset.
