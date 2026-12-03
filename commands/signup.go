@@ -44,7 +44,7 @@ Without `+"`"+`--context`+"`"+`, the token is saved to the `+"`"+`default`+"`"+`
 
 The signup and authorization link stays valid for 10 minutes while doctl waits. Use `+"`"+`--no-browser`+"`"+` to print the signup URL instead of opening it.
 
-If you already have an account, run `+"`"+`doctl auth login`+"`"+` instead. Prefer an API token? Run `+"`"+`doctl auth init`+"`"+`.`, Writer, false)
+Signup is only available while doctl has no saved credentials. If you already have an account, run `+"`"+`doctl auth login`+"`"+` instead; it is also how you change the scopes of an existing token. To add a different account, log out of the control panel in your browser, create the account there, then run `+"`"+`doctl auth login --context <name>`+"`"+`. Prefer an API token? Run `+"`"+`doctl auth init`+"`"+`.`, Writer, false)
 	cmd.GroupID = configureDoctlGroup
 	AddBoolFlag(cmd, doctl.ArgOAuthNoBrowser, "", false, "Print the signup URL instead of opening a browser")
 	cmd.Example = `The following example opens the DigitalOcean signup page and waits for authorization: doctl signup
@@ -56,6 +56,10 @@ The following example prints the signup URL without opening a browser: doctl sig
 // RunSignup starts the OAuth listener, opens the signup page with redirect_url
 // set to the live authorize URL, waits for the callback, and saves the token.
 func RunSignup(c *CmdConfig) error {
+	if err := ensureNotSignedIn(); err != nil {
+		return err
+	}
+
 	noBrowser, err := c.Doit.GetBool(c.NS, doctl.ArgOAuthNoBrowser)
 	if err != nil {
 		return err
@@ -78,9 +82,9 @@ func RunSignup(c *CmdConfig) error {
 	clientID := oauth.DefaultClientID
 
 	template.Render(c.Out, `{{nl}}Initiating account signup.{{nl}}`, nil)
-	// --context names the context to update. Without it, signup replaces the
-	// credentials in the default context and switches to it.
-	template.Render(c.Out, `Creating an account and signing in to the {{highlight .}} context. Credentials saved there will be replaced.{{nl}}`, authContext)
+	// --context names the context to create. Without it, signup saves the
+	// credentials to the default context and switches to it.
+	template.Render(c.Out, `Creating an account and signing in to the {{highlight .}} context.{{nl}}`, authContext)
 	if !namedContext {
 		template.Render(c.Out, `{{muted "No"}} {{highlight "--context"}} {{muted "was passed, so the OAuth token exchange uses the default context. Later commands will use it. To save the token to another context instead, cancel and run"}} {{highlight "doctl signup --context <name>"}}{{nl}}{{nl}}`, nil)
 	} else {
@@ -117,6 +121,30 @@ func RunSignup(c *CmdConfig) error {
 	displayOAuthLoginSummary(c, authContext, token)
 	displayAgentSetupHint(c)
 	return nil
+}
+
+// ensureNotSignedIn refuses signup once doctl holds a saved token. Signing up
+// again would only replace working credentials, and a browser still signed in
+// to the control panel would authorize the existing account rather than a new
+// one.
+func ensureNotSignedIn() error {
+	cfg, err := loadConfigFile()
+	if err != nil {
+		return err
+	}
+
+	contexts := cfg.contextsWithTokens()
+	if len(contexts) == 0 {
+		return nil
+	}
+
+	return fmt.Errorf(`You are already signed in to doctl (contexts: %s), so there is no account to sign up for.
+
+To change the scopes or permissions of a token, run `+"`doctl auth login`"+`, or `+"`doctl auth login --context <name>`"+` for a named context.
+
+To use a different DigitalOcean account, first log out of the DigitalOcean control panel in your browser, create the new account at %s, then run `+"`doctl auth login --context <name>`"+` to save it in its own context.
+
+Run `+"`doctl auth list`"+` to see your contexts.`, strings.Join(contexts, ", "), digitalOceanSignupBaseURL)
 }
 
 // digitalOceanSignupURL returns the registration page with redirect_url set to

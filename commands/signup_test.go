@@ -80,7 +80,6 @@ func TestRunSignupWaitsForOAuthAndSavesToken(t *testing.T) {
 	assert.Equal(t, "dor_v1_refresh", loadOAuthTokenState(doctl.ArgDefaultContext).RefreshToken)
 	assert.Contains(t, out.String(), "Initiating account signup.")
 	assert.Contains(t, out.String(), "Creating an account and signing in to the default context")
-	assert.Contains(t, out.String(), "Credentials saved there will be replaced")
 	assert.Contains(t, out.String(), "No --context was passed")
 	assert.Contains(t, out.String(), "OAuth token exchange")
 	assert.Contains(t, out.String(), "Waiting for authorization and token exchange")
@@ -117,12 +116,59 @@ func TestRunSignupSwitchesToTheNamedContext(t *testing.T) {
 
 	assert.Contains(t, out.String(), "Initiating account signup.")
 	assert.Contains(t, out.String(), "Creating an account and signing in to the deka context")
-	assert.Contains(t, out.String(), "Credentials saved there will be replaced")
 	assert.NotContains(t, out.String(), "No --context was passed")
 	assert.Equal(t, "deka", viper.GetString(doctl.ArgContext))
 	require.NotNil(t, loadOAuthTokenState("deka"))
 	assert.Equal(t, "dor_v1_refresh", loadOAuthTokenState("deka").RefreshToken)
 	assert.Nil(t, loadOAuthTokenState(doctl.ArgDefaultContext))
+}
+
+func TestRunSignupRefusesWhenAlreadySignedIn(t *testing.T) {
+	tests := []struct {
+		name     string
+		config   string
+		contexts string
+	}{
+		{name: "default context", config: "access-token: doo_v1_default\n", contexts: "default"},
+		{name: "named context", config: "auth-contexts:\n  work: doo_v1_work\n", contexts: "work"},
+		{
+			name:     "several contexts",
+			config:   "access-token: doo_v1_default\nauth-contexts:\n  work: doo_v1_work\n  blank: \"\"\n",
+			contexts: "default, work",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			config, token := newOAuthTestCmdConfig(t, oauth.DefaultIssuer)
+			stub := withStubConfigFile(t, test.config)
+
+			stubOAuthLogin(t, func(_ context.Context, _ oauth.LoginOptions) (*oauth.Token, error) {
+				t.Fatal("signup must not start the OAuth flow when already signed in")
+				return nil, nil
+			})
+
+			err := RunSignup(config)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "already signed in to doctl (contexts: "+test.contexts+")")
+			assert.Contains(t, err.Error(), "doctl auth login")
+			assert.Contains(t, err.Error(), "log out of the DigitalOcean control panel")
+			assert.Empty(t, *token)
+			assert.Equal(t, test.config, stub.String(), "the config file must be left as it was")
+		})
+	}
+}
+
+func TestRunSignupAllowedAfterDefaultTokenRemoved(t *testing.T) {
+	config, token := newOAuthTestCmdConfig(t, oauth.DefaultIssuer)
+	withStubConfigFile(t, "access-token: \"\"\n")
+
+	stubOAuthLogin(t, func(_ context.Context, _ oauth.LoginOptions) (*oauth.Token, error) {
+		return &oauth.Token{AccessToken: "doo_v1_access", RefreshToken: "dor_v1_refresh"}, nil
+	})
+
+	require.NoError(t, RunSignup(config))
+	assert.Equal(t, "doo_v1_access", *token)
 }
 
 func TestRunSignupFailureDoesNotStoreToken(t *testing.T) {
