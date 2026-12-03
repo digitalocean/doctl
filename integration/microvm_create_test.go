@@ -17,9 +17,11 @@ import (
 
 var _ = suite("compute/microvm/create", func(t *testing.T, when spec.G, it spec.S) {
 	var (
-		expect       *require.Assertions
-		server       *httptest.Server
-		gotEgressRaw any
+		expect        *require.Assertions
+		server        *httptest.Server
+		gotEgressRaw  any
+		gotEntrypoint any
+		gotCommand    any
 	)
 
 	it.Before(func() {
@@ -49,6 +51,8 @@ var _ = suite("compute/microvm/create", func(t *testing.T, when spec.G, it spec.
 				expect.Equal(map[string]any{"cpu": float64(2), "memory": float64(4096)}, got["size"])
 				expect.Equal(map[string]any{"oci_ref": "docker.io/library/nginx:1.27"}, got["source"])
 				gotEgressRaw = got["egress_policy"]
+				gotEntrypoint = got["entrypoint"]
+				gotCommand = got["command"]
 
 				w.WriteHeader(http.StatusCreated)
 				w.Write([]byte(microVMCreateResponse))
@@ -105,6 +109,28 @@ var _ = suite("compute/microvm/create", func(t *testing.T, when spec.G, it spec.
 					map[string]any{"ip": "203.0.113.5"},
 				},
 			}, gotEgressRaw)
+		})
+	})
+
+	when("entrypoint and command flags are passed", func() {
+		it("sends each flag value as one argv element", func() {
+			cmd := exec.Command(builtBinaryPath,
+				"-t", "some-magic-token",
+				"-u", server.URL,
+				"compute", "microvm", "create", "sammy-microvm",
+				"--region", "nyc1",
+				"--cpu", "2",
+				"--memory", "4096",
+				"--oci-ref", "docker.io/library/nginx:1.27",
+				"--entrypoint", "/bin/sh",
+				"--entrypoint=-c",
+				"--command", "echo a,b && exec nginx -g 'daemon off;'",
+			)
+
+			output, err := cmd.CombinedOutput()
+			expect.NoError(err, fmt.Sprintf("received error output: %s", output))
+			expect.Equal([]any{"/bin/sh", "-c"}, gotEntrypoint)
+			expect.Equal([]any{"echo a,b && exec nginx -g 'daemon off;'"}, gotCommand)
 		})
 	})
 
