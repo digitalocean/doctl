@@ -83,6 +83,56 @@ func TestSandboxCreateWithOptions(t *testing.T) {
 	})
 }
 
+func TestSandboxCreateRestoreAndNetwork(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Doit.Set(config.NS, doctl.ArgSandboxTemplate, "coding-base")
+		config.Doit.Set(config.NS, doctl.ArgSizeSlug, "mars-2vcpu-4gb")
+		config.Doit.Set(config.NS, doctl.ArgSandboxAllowInternetAccess, true)
+		config.Doit.Set(config.NS, doctl.ArgSandboxRestoreFromSnapshot, "snap-1")
+		config.Doit.Set(config.NS, doctl.ArgSandboxAllowHost, []string{"api.github.com", "*.example.com"})
+		config.Doit.Set(config.NS, doctl.ArgSandboxAllowIP, []string{"203.0.113.10"})
+		config.Doit.Set(config.NS, doctl.ArgSandboxVPCUUID, "vpc-1")
+		config.Doit.Set(config.NS, doctl.ArgSandboxSubnetUUID, "subnet-1")
+
+		running := testSandbox(godo.SandboxStateRunning)
+		tm.sandboxes.EXPECT().Create(&godo.SandboxCreateRequest{
+			Template:              "coding-base",
+			SizeSlug:              "mars-2vcpu-4gb",
+			RestoreFromSnapshotID: "snap-1",
+			Network: &godo.SandboxNetwork{
+				AllowHosts: []string{"api.github.com", "*.example.com"},
+				AllowIPs:   []string{"203.0.113.10"},
+				VPCUUID:    "vpc-1",
+				SubnetUUID: "subnet-1",
+			},
+		}).Return(&running, nil)
+
+		assert.NoError(t, RunSandboxCreate(config))
+	})
+}
+
+func TestSandboxCreateRejectsBadRestoreAndNetwork(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Doit.Set(config.NS, doctl.ArgSandboxTemplate, "coding-base")
+		config.Doit.Set(config.NS, doctl.ArgSizeSlug, "mars-2vcpu-4gb")
+		config.Doit.Set(config.NS, doctl.ArgSandboxAllowInternetAccess, true)
+
+		config.Doit.Set(config.NS, doctl.ArgSandboxRestoreFromSnapshot, "snap-1")
+		config.Doit.Set(config.NS, doctl.ArgSandboxEnv, []string{"A=1"})
+		assert.ErrorContains(t, RunSandboxCreate(config), "--env cannot be used")
+		config.Doit.Set(config.NS, doctl.ArgSandboxRestoreFromSnapshot, "")
+		config.Doit.Set(config.NS, doctl.ArgSandboxEnv, []string{})
+
+		config.Doit.Set(config.NS, doctl.ArgSandboxSubnetUUID, "subnet-1")
+		assert.ErrorContains(t, RunSandboxCreate(config), "--subnet-uuid")
+		config.Doit.Set(config.NS, doctl.ArgSandboxSubnetUUID, "")
+
+		config.Doit.Set(config.NS, doctl.ArgSandboxAllowHost, []string{"a.example.com"})
+		config.Doit.Set(config.NS, doctl.ArgSandboxAllowInternetAccess, false)
+		assert.ErrorContains(t, RunSandboxCreate(config), "cannot be combined")
+	})
+}
+
 func TestSandboxCreateValidatesBeforeCalling(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		config.Doit.Set(config.NS, doctl.ArgSandboxTemplate, " ")

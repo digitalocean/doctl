@@ -58,7 +58,20 @@ func Sandbox() *Command {
 		"Let the sandbox reach the internet. Pass `--allow-internet-access=false` to limit it to the platform file-transfer host")
 	AddStringArrayFlag(cmdSandboxCreate, doctl.ArgSandboxEnv, "", nil,
 		"An environment variable for the sandbox, in `KEY=VALUE` form. Repeatable. The values are secrets and are never shown")
+	AddStringFlag(cmdSandboxCreate, doctl.ArgSandboxRestoreFromSnapshot, "", "",
+		"Start from a COMPLETE snapshot of your team. --size must match the snapshot's source sandbox and --env cannot be used")
+	AddStringArrayFlag(cmdSandboxCreate, doctl.ArgSandboxAllowHost, "", nil,
+		"A host the sandbox may reach, such as api.github.com or *.example.com. Repeatable. Turns on a default-deny proxy. Set at create time only")
+	AddStringArrayFlag(cmdSandboxCreate, doctl.ArgSandboxAllowIP, "", nil,
+		"An exact IPv4 or IPv6 address the sandbox may reach. Repeatable. Set at create time only")
+	AddStringFlag(cmdSandboxCreate, doctl.ArgSandboxVPCUUID, "", "",
+		"Route the sandbox's egress through this VPC, which must be in the sandbox's region")
+	AddStringFlag(cmdSandboxCreate, doctl.ArgSandboxSubnetUUID, "", "",
+		"The subnet of --vpc-uuid. The VPC's default subnet is used when empty")
 	cmdSandboxCreate.Example = "The following example creates a sandbox from the default template and size: doctl sandbox create\n\n" +
+		"The following example restores a sandbox from a snapshot: doctl sandbox create --restore-from-snapshot <snapshot-id>\n\n" +
+		"The following example lets a sandbox reach only two hosts: " +
+		"doctl sandbox create --allow-host api.github.com --allow-host '*.example.com'\n\n" +
 		"The following example creates a sandbox with no internet access and one environment variable: " +
 		"doctl sandbox create --template coding-base --size mars-2vcpu-4gb --allow-internet-access=false --env API_KEY=secret"
 
@@ -138,7 +151,44 @@ func RunSandboxCreate(c *CmdConfig) error {
 		return err
 	}
 
-	req := &godo.SandboxCreateRequest{Template: template, SizeSlug: size}
+	restore, err := c.Doit.GetString(c.NS, doctl.ArgSandboxRestoreFromSnapshot)
+	if err != nil {
+		return err
+	}
+	hosts, err := c.Doit.GetStringSlice(c.NS, doctl.ArgSandboxAllowHost)
+	if err != nil {
+		return err
+	}
+	ips, err := c.Doit.GetStringSlice(c.NS, doctl.ArgSandboxAllowIP)
+	if err != nil {
+		return err
+	}
+	vpc, err := c.Doit.GetString(c.NS, doctl.ArgSandboxVPCUUID)
+	if err != nil {
+		return err
+	}
+	subnet, err := c.Doit.GetString(c.NS, doctl.ArgSandboxSubnetUUID)
+	if err != nil {
+		return err
+	}
+	if restore != "" && len(env) > 0 {
+		return errors.New("--env cannot be used with --restore-from-snapshot: the snapshot keeps its environment")
+	}
+	var network *godo.SandboxNetwork
+	if len(hosts) > 0 || len(ips) > 0 || vpc != "" || subnet != "" {
+		if len(hosts) == 0 && len(ips) == 0 && vpc == "" {
+			return errors.New("--subnet-uuid needs --vpc-uuid, or give at least one of --allow-host, --allow-ip or --vpc-uuid")
+		}
+		if subnet != "" && vpc == "" {
+			return errors.New("--subnet-uuid needs --vpc-uuid")
+		}
+		if !allowInternet {
+			return errors.New("--allow-internet-access=false cannot be combined with --allow-host, --allow-ip or --vpc-uuid")
+		}
+		network = &godo.SandboxNetwork{AllowHosts: hosts, AllowIPs: ips, VPCUUID: vpc, SubnetUUID: subnet}
+	}
+
+	req := &godo.SandboxCreateRequest{Template: template, SizeSlug: size, RestoreFromSnapshotID: restore, Network: network}
 	if !allowInternet {
 		// Unset means unrestricted, so only the restricted case is sent.
 		req.AllowInternetAccess = &allowInternet
