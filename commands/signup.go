@@ -14,59 +14,137 @@ limitations under the License.
 package commands
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
 	"github.com/digitalocean/doctl"
 	"github.com/digitalocean/doctl/commands/charm/template"
-	"github.com/pkg/browser"
+	"github.com/digitalocean/doctl/internal/oauth"
 )
 
 const (
-	// digitalOceanSignupURL is the control-panel page that creates a new
-	// DigitalOcean account. Account creation is web-only; doctl only opens
-	// or prints this URL.
-	digitalOceanSignupURL = "https://cloud.digitalocean.com/registrations/new"
+	// digitalOceanSignupBaseURL is the control-panel page that creates a new
+	// DigitalOcean account. doctl opens it with a live OAuth authorize URL as
+	// redirect_url, then waits for the local callback.
+	digitalOceanSignupBaseURL = "https://cloud.digitalocean.com/registrations/new"
 )
-
-// openSignupURL opens a URL in the user's browser. Tests replace it.
-var openSignupURL = browser.OpenURL
 
 // Signup creates the top-level signup command under Configure doctl.
 func Signup() *Command {
-	cmd := cmdBuilderWithInit(nil, RunSignup, "signup", "Create a DigitalOcean account in your browser", `This command opens the DigitalOcean signup page so you can create an account.
+	cmd := cmdBuilderWithInit(nil, RunSignup, "signup", "Create a DigitalOcean account and authorize doctl", `This command opens the DigitalOcean signup page, then completes doctl authorization in the same browser flow.
 
-Account creation happens in the browser; doctl does not collect signup details itself. After your account is ready, run `+"`"+`doctl auth login`+"`"+` to authorize doctl with OAuth, or `+"`"+`doctl auth init`+"`"+` if you prefer a personal access token.
+Account creation happens in the browser. After you create the account, the control panel continues to the doctl OAuth consent page. doctl listens locally for the authorization redirect, exchanges the code for a token, and saves it — the same outcome as `+"`"+`doctl auth login`+"`"+`.
 
-Use `+"`"+`--no-browser`+"`"+` to print the signup URL instead of opening it.`, Writer, false)
+Without `+"`"+`--context`+"`"+`, the token is saved to the `+"`"+`default`+"`"+` authentication context and later commands use it. `+"`"+`--context <name>`+"`"+` signs up into that context instead, creating it when needed.
+
+The signup and authorization link stays valid for 10 minutes while doctl waits. Use `+"`"+`--no-browser`+"`"+` to print the signup URL instead of opening it.
+
+If you already have an account, run `+"`"+`doctl auth login`+"`"+` instead. Prefer an API token? Run `+"`"+`doctl auth init`+"`"+`.`, Writer, false)
 	cmd.GroupID = configureDoctlGroup
 	AddBoolFlag(cmd, doctl.ArgOAuthNoBrowser, "", false, "Print the signup URL instead of opening a browser")
-	cmd.Example = `The following example opens the DigitalOcean signup page: doctl signup
+	cmd.Example = `The following example opens the DigitalOcean signup page and waits for authorization: doctl signup
+The following example signs up into a named context: doctl signup --context your-team
 The following example prints the signup URL without opening a browser: doctl signup --no-browser`
 	return cmd
 }
 
-// RunSignup opens (or prints) the DigitalOcean signup page, then tells the
-// customer to run doctl auth login once the account exists.
+// RunSignup starts the OAuth listener, opens the signup page with redirect_url
+// set to the live authorize URL, waits for the callback, and saves the token.
 func RunSignup(c *CmdConfig) error {
 	noBrowser, err := c.Doit.GetBool(c.NS, doctl.ArgOAuthNoBrowser)
 	if err != nil {
 		return err
 	}
 
-	if noBrowser {
-		template.Render(c.Out, `{{nl}}Visit the link below to create a DigitalOcean account.{{nl}}{{nl}}  {{underline .}}{{nl}}{{nl}}`, digitalOceanSignupURL)
+	namedContext := strings.TrimSpace(Context) != ""
+	authContext := doctl.ArgDefaultContext
+	if namedContext {
+		authContext = currentAuthContext()
 	} else {
-		template.Render(c.Out, `{{nl}}Opening your browser to create a DigitalOcean account. If it does not open, visit the link below.{{nl}}{{nl}}  {{underline .}}{{nl}}{{nl}}`, digitalOceanSignupURL)
-		if err := openSignupURL(digitalOceanSignupURL); err != nil {
-			template.Render(c.Out, `{{muted "Could not open a browser automatically; open the URL above manually."}}{{nl}}{{nl}}`, nil)
-		}
+		// setContextAccessToken follows the global --context flag, then the
+		// selected context. Pin the flag to default so this signup does not
+		// replace the context the user is working in.
+		Context = doctl.ArgDefaultContext
 	}
 
-	displaySignupNextSteps(c)
+	timeout := oauth.DefaultSignupTimeout
+	httpClient := &http.Client{Timeout: oauthHTTPTimeout}
+	metadata := oauth.ServerMetadataFor(oauth.DefaultIssuer)
+	clientID := oauth.DefaultClientID
+
+	template.Render(c.Out, `{{nl}}Initiating account signup.{{nl}}`, nil)
+	// --context names the context to update. Without it, signup replaces the
+	// credentials in the default context and switches to it.
+	template.Render(c.Out, `Creating an account and signing in to the {{highlight .}} context. Credentials saved there will be replaced.{{nl}}`, authContext)
+	if !namedContext {
+		template.Render(c.Out, `{{muted "No"}} {{highlight "--context"}} {{muted "was passed, so the OAuth token exchange uses the default context. Later commands will use it. To save the token to another context instead, cancel and run"}} {{highlight "doctl signup --context <name>"}}{{nl}}{{nl}}`, nil)
+	} else {
+		template.Render(c.Out, `{{nl}}`, nil)
+	}
+
+	token, err := oauth.Login(context.Background(), oauth.LoginOptions{
+		Metadata:   metadata,
+		ClientID:   clientID,
+		Timeout:    timeout,
+		HTTPClient: httpClient,
+		NoBrowser:  noBrowser,
+		BrowserURL: func(authURL string) string {
+			return digitalOceanSignupURL(authURL)
+		},
+		OnAuthorizationURL: signupURLPrinter(c, noBrowser, timeout),
+	})
+	if errors.Is(err, oauth.ErrInvalidClient) {
+		template.Render(c.Out, `{{error crossmark}}{{nl}}{{nl}}`, nil)
+		return fmt.Errorf("%s rejected the doctl application (client ID %s): %s", metadata.Issuer, clientID, err)
+	}
+	if err != nil {
+		template.Render(c.Out, `{{error crossmark}}{{nl}}{{nl}}`, nil)
+		return fmt.Errorf("Unable to create an account and authenticate with DigitalOcean: %s", err)
+	}
+
+	template.Render(c.Out, `{{success checkmark}}{{nl}}{{nl}}`, nil)
+
+	if err := persistOAuthLoginResult(c, authContext, metadata, clientID, token, false, ""); err != nil {
+		return err
+	}
+
+	template.Render(c.Out, `{{success "Successful onboarding."}}{{nl}}`, nil)
+	displayOAuthLoginSummary(c, authContext, token)
+	displayAgentSetupHint(c)
 	return nil
 }
 
-// displaySignupNextSteps is the post-signup helper: once the account exists,
-// customers authenticate doctl with the OAuth browser login.
-func displaySignupNextSteps(c *CmdConfig) {
-	template.Render(c.Out, `{{muted "After your account is ready, complete doctl setup with:"}}{{nl}}  {{highlight "doctl auth login"}}{{nl}}{{nl}}`, nil)
-	template.Render(c.Out, `{{muted "That opens your browser so you can authorize doctl. Prefer an API token instead? Run"}} {{highlight "doctl auth init"}}{{muted "."}}{{nl}}`, nil)
+// digitalOceanSignupURL returns the registration page with redirect_url set to
+// the live OAuth authorize URL so signup continues into consent and the local
+// listener receives the authorization code.
+func digitalOceanSignupURL(authURL string) string {
+	u, err := url.Parse(digitalOceanSignupBaseURL)
+	if err != nil {
+		return digitalOceanSignupBaseURL
+	}
+
+	query := u.Query()
+	query.Set("redirect_url", authURL)
+	u.RawQuery = query.Encode()
+	return u.String()
+}
+
+func signupURLPrinter(c *CmdConfig, noBrowser bool, timeout time.Duration) func(string) {
+	return func(signupURL string) {
+		prompt := authorizationPrompt{URL: signupURL, Timeout: formatLoginTimeout(timeout)}
+		if noBrowser {
+			template.Render(c.Out, `{{nl}}Visit the link below to create a DigitalOcean account. After signup you will authorize doctl, then doctl exchanges the code for a token.{{nl}}{{nl}}The link below expires after {{highlight .Timeout}}.{{nl}}{{nl}}  {{underline .URL}}{{nl}}{{nl}}Waiting for authorization and token exchange... `, prompt)
+			return
+		}
+
+		template.Render(c.Out,
+			`{{nl}}Opening your browser to create a DigitalOcean account. After signup you will authorize doctl, then doctl exchanges the code for a token. If the browser does not open, visit the link below.{{nl}}{{nl}}The link below expires after {{highlight .Timeout}}.{{nl}}{{nl}}  {{underline .URL}}{{nl}}{{nl}}Waiting for authorization and token exchange... `,
+			prompt,
+		)
+	}
 }
