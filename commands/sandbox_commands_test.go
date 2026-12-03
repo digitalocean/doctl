@@ -57,7 +57,7 @@ func exitEv(code int32) *godo.SandboxCommandEvent {
 
 func TestSandboxCommandGroupNames(t *testing.T) {
 	cmd := Sandbox()
-	assertCommandNames(t, cmd, "command", "create", "delete", "exec", "files", "fork", "get", "list", "pause", "resume", "rollback", "snapshot", "template", "workspace")
+	assertCommandNames(t, cmd, "command", "create", "delete", "exec", "files", "fork", "get", "list", "metrics", "pause", "resume", "rollback", "snapshot", "template", "workspace")
 	for _, sub := range cmd.Commands() {
 		if sub.Name() == "command" {
 			assert.Equal(t, []string{"commands", "cmd"}, sub.Aliases)

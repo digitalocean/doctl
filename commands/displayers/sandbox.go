@@ -541,3 +541,61 @@ func (w *SandboxWorkspace) KV() []map[string]any {
 func FormatSandboxWorkspaceState(state godo.SandboxWorkspaceState) string {
 	return formatSandboxStatus(string(state), "WORKSPACE_STATE_")
 }
+
+// SandboxMetricRow is one E2B-shaped sandbox metrics sample.
+type SandboxMetricRow struct {
+	TimestampUnix int64     `json:"timestampUnix"`
+	Timestamp     time.Time `json:"timestamp"`
+	CPUCount      int32     `json:"cpuCount"`
+	CPUUsedPct    float64   `json:"cpuUsedPct"`
+	MemUsed       int64     `json:"memUsed"`
+	MemTotal      int64     `json:"memTotal"`
+	MemCache      int64     `json:"memCache"`
+	DiskUsed      int64     `json:"diskUsed"`
+	DiskTotal     int64     `json:"diskTotal"`
+}
+
+// SandboxMetric displays sandbox host metrics.
+type SandboxMetric struct {
+	Metrics []SandboxMetricRow
+}
+
+var _ Displayable = &SandboxMetric{}
+
+func (s *SandboxMetric) JSON(out io.Writer) error {
+	return writeJSON(s.Metrics, out)
+}
+
+func (s *SandboxMetric) Cols() []string {
+	return []string{"Timestamp", "CPUCount", "CPUUsedPct", "MemUsed", "MemTotal", "MemCache", "DiskUsed", "DiskTotal"}
+}
+
+func (s *SandboxMetric) ColMap() map[string]string {
+	return map[string]string{
+		"Timestamp":  "Timestamp",
+		"CPUCount":   "CPU",
+		"CPUUsedPct": "CPU %",
+		"MemUsed":    "Mem Used",
+		"MemTotal":   "Mem Total",
+		"MemCache":   "Mem Cache",
+		"DiskUsed":   "Disk Used",
+		"DiskTotal":  "Disk Total",
+	}
+}
+
+func (s *SandboxMetric) KV() []map[string]any {
+	out := make([]map[string]any, 0, len(s.Metrics))
+	for _, m := range s.Metrics {
+		out = append(out, map[string]any{
+			"Timestamp":  m.Timestamp.UTC().Format(time.RFC3339),
+			"CPUCount":   m.CPUCount,
+			"CPUUsedPct": fmt.Sprintf("%.1f", m.CPUUsedPct),
+			"MemUsed":    m.MemUsed,
+			"MemTotal":   m.MemTotal,
+			"MemCache":   m.MemCache,
+			"DiskUsed":   m.DiskUsed,
+			"DiskTotal":  m.DiskTotal,
+		})
+	}
+	return out
+}
