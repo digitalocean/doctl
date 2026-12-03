@@ -135,6 +135,23 @@ func TestAgentConfigCreate_ReuseSecretNeedsSpec(t *testing.T) {
 	})
 }
 
+// Without --spec there is no manifest for --strict or --allow-unknown-fields to
+// check, so create must refuse them instead of opening the picker and quietly
+// ignoring them.
+func TestAgentConfigCreate_ManifestFlagsNeedSpec(t *testing.T) {
+	for _, flag := range []string{doctl.ArgAgentStrict, doctl.ArgAgentAllowUnknownFields} {
+		t.Run(flag, func(t *testing.T) {
+			withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+				config.Doit.Set(config.NS, flag, true)
+
+				err := RunAgentsConfigCreate(config)
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "--"+flag+" needs --spec")
+			})
+		})
+	}
+}
+
 // The point of --secret on config create is that a checked-in manifest can
 // declare which credentials it needs while the value arrives from a secret
 // store at create time. The value is captured server-side once, which is why
