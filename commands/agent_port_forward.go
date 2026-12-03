@@ -55,12 +55,6 @@ const (
 	closeCodeInternal     = 4011 // unexpected server error — retryable
 )
 
-// defaultAPIURL mirrors godo's default base URL, which godo does not export.
-// The tunnel has to resolve to the same host the rest of the agents commands
-// talk to: a session is region-scoped to the host that created it, so dialing
-// a tunnel at a different host 404s on every session.
-const defaultAPIURL = "https://api.digitalocean.com/"
-
 // forwardPair is one [<local>:]<remote> mapping. Local 0 lets the OS pick.
 type forwardPair struct {
 	local  int

@@ -308,6 +308,45 @@ func TestLoginPrintsAuthorizationURL(t *testing.T) {
 	assert.Contains(t, printed, "https://cloud.example.com/v1/oauth/authorize?foo=bar&client_id=client-id")
 }
 
+func TestLoginBrowserURLWrapsAuthorizeURL(t *testing.T) {
+	var opened string
+	var authorizeRedirect string
+
+	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(t, w, http.StatusOK, map[string]any{
+			"access_token":  "doo_v1_access",
+			"refresh_token": "dor_v1_refresh",
+			"expires_in":    3600,
+		})
+	}))
+	defer tokenServer.Close()
+
+	_, err := Login(context.Background(), LoginOptions{
+		Metadata:   &ServerMetadata{AuthorizationEndpoint: "https://cloud.example.com/v1/oauth/authorize", TokenEndpoint: tokenServer.URL},
+		ClientID:   "client-id",
+		HTTPClient: tokenServer.Client(),
+		BrowserURL: func(authURL string) string {
+			authorizeRedirect = authURL
+			return "https://cloud.example.com/registrations/new?redirect_url=" + url.QueryEscape(authURL)
+		},
+		openURL: func(browserURL string) error {
+			opened = browserURL
+			parsed, err := url.Parse(authorizeRedirect)
+			require.NoError(t, err)
+			query := parsed.Query()
+			return followRedirect(t, query.Get("redirect_uri"), url.Values{
+				"code":  {"auth-code"},
+				"state": {query.Get("state")},
+			})
+		},
+	})
+	require.NoError(t, err)
+
+	assert.Contains(t, opened, "https://cloud.example.com/registrations/new?redirect_url=")
+	assert.Contains(t, opened, url.QueryEscape(authorizeRedirect))
+	assert.Contains(t, authorizeRedirect, "client_id=client-id")
+}
+
 func TestLoginOmitsAnEmptyScope(t *testing.T) {
 	var printed string
 

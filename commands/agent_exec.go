@@ -143,7 +143,13 @@ func disableRetriesForExec(c *CmdConfig) error {
 	if RetryMax <= 0 {
 		return nil
 	}
-	godoClient, err := c.Doit.GetGodoClient(Trace, false, c.getContextAccessToken())
+	// The rebuilt client must keep the --region host. Without it the session is
+	// found on the regional host and the exec call then goes to the default one.
+	regionOpts, err := agentRegionClientOpts()
+	if err != nil {
+		return err
+	}
+	godoClient, err := c.Doit.GetGodoClient(Trace, false, c.getContextAccessToken(), regionOpts...)
 	if err != nil {
 		return fmt.Errorf("unable to initialize DigitalOcean API client: %s", err)
 	}
