@@ -600,6 +600,17 @@ const (
 	// ArgSandboxEnv sets environment variables on a sandbox, as KEY=VALUE.
 	ArgSandboxEnv = "env"
 
+	// ArgSandboxRestoreFromSnapshot starts a sandbox from a snapshot.
+	ArgSandboxRestoreFromSnapshot = "restore-from-snapshot"
+	// ArgSandboxAllowHost limits sandbox egress to a host.
+	ArgSandboxAllowHost = "allow-host"
+	// ArgSandboxAllowIP limits sandbox egress to an IP address.
+	ArgSandboxAllowIP = "allow-ip"
+	// ArgSandboxVPCUUID routes sandbox egress through a VPC.
+	ArgSandboxVPCUUID = "vpc-uuid"
+	// ArgSandboxSubnetUUID picks the subnet of the VPC for sandbox egress.
+	ArgSandboxSubnetUUID = "subnet-uuid"
+
 	// ArgSandboxState filters `sandbox list` to one state.
 	ArgSandboxState = "state"
 
