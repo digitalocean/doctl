@@ -89,9 +89,11 @@ type Sandbox struct {
 
 // SandboxCreateRequest represents a request to create a sandbox.
 type SandboxCreateRequest struct {
-	// Template is the name of the template to create the sandbox from.
+	// Template is the name of the template to create the sandbox from. The API
+	// wants one even when RestoreFromSnapshotID is set.
 	Template string `json:"template"`
-	// SizeSlug is the size of the sandbox. It must be an enabled size.
+	// SizeSlug is the size of the sandbox. It must be an enabled size. When
+	// restoring from a snapshot it must match the snapshot's source sandbox.
 	SizeSlug string `json:"size_slug"`
 	// AllowInternetAccess lets the sandbox reach the internet. When nil, egress
 	// is unrestricted. When false, the sandbox can reach only the platform
@@ -99,6 +101,28 @@ type SandboxCreateRequest struct {
 	AllowInternetAccess *bool `json:"allow_internet_access,omitempty"`
 	// EnvVars are environment variables for the sandbox. The values are secrets.
 	EnvVars map[string]string `json:"env_vars,omitempty"`
+	// RestoreFromSnapshotID starts the sandbox from a COMPLETE snapshot of your
+	// team. EnvVars must be empty: the snapshot keeps its environment.
+	RestoreFromSnapshotID string `json:"restore_from_snapshot_id,omitempty"`
+	// Network sets create-time egress allow lists and an optional customer VPC.
+	// It cannot be changed afterward and is not returned.
+	Network *SandboxNetwork `json:"network,omitempty"`
+}
+
+// SandboxNetwork is the create-time egress for a sandbox. At least one of
+// AllowHosts, AllowIPs or VPCUUID is required, and AllowInternetAccess must
+// not be false.
+type SandboxNetwork struct {
+	// AllowHosts are domains allowed through the forward proxy, such as
+	// "api.github.com" or "*.example.com". No IP literals, URLs or ports.
+	AllowHosts []string `json:"allow_hosts,omitempty"`
+	// AllowIPs are exact IPv4 or IPv6 addresses. No CIDRs or hostnames.
+	AllowIPs []string `json:"allow_ips,omitempty"`
+	// VPCUUID is a customer VPC in the sandbox's region to route egress through.
+	VPCUUID string `json:"vpc_uuid,omitempty"`
+	// SubnetUUID is a subnet of VPCUUID. The VPC's default subnet is used when
+	// empty.
+	SubnetUUID string `json:"subnet_uuid,omitempty"`
 }
 
 // SandboxListOptions specifies the optional parameters to List.
