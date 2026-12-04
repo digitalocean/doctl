@@ -144,7 +144,8 @@ func (w *watchdog) err(caller context.Context, err error) error {
 	if caller.Err() != nil {
 		return caller.Err()
 	}
-	if w != nil && w.fired.Load() {
+	var te *godo.SandboxExecTimeoutError
+	if (w != nil && w.fired.Load()) || errors.As(err, &te) {
 		return &TimeoutError{}
 	}
 	return err

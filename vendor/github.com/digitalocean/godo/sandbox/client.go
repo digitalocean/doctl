@@ -30,12 +30,18 @@ type Config struct {
 	// APIURL is the API origin. Defaults to DIGITALOCEAN_API_URL, then
 	// https://api.digitalocean.com.
 	APIURL string
+	// Region is the Insights cell for GetMetrics. Defaults to
+	// DefaultInsightsRegion (mem1).
+	Region string
 }
 
 // Client creates and finds sandboxes.
 type Client struct {
 	// API is the underlying godo client, for anything this package does not cover.
 	API *godo.Client
+	// Region is the Insights cell for GetMetrics. Defaults to
+	// DefaultInsightsRegion when empty.
+	Region string
 }
 
 // NewClient returns a Client. A nil cfg reads the environment.
@@ -63,7 +69,11 @@ func NewClient(cfg *Config) (*Client, error) {
 		api.BaseURL = u
 	}
 	api.UserAgent = "godo-sandbox " + api.UserAgent
-	return &Client{API: api}, nil
+	region := strings.TrimSpace(cfg.Region)
+	if region == "" {
+		region = strings.TrimSpace(os.Getenv("DIGITALOCEAN_INSIGHTS_REGION"))
+	}
+	return &Client{API: api, Region: region}, nil
 }
 
 // CreateParams are the options for Create. Every field is optional.
