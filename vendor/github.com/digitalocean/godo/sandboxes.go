@@ -46,6 +46,11 @@ type SandboxesService interface {
 	ListSnapshots(context.Context, *SandboxSnapshotListOptions) (*SandboxSnapshotList, *Response, error)
 	DeleteSnapshot(context.Context, string) (*Response, error)
 
+	CreateWorkspace(context.Context, *SandboxWorkspaceCreateRequest) (*SandboxWorkspace, *Response, error)
+	GetWorkspace(context.Context, string) (*SandboxWorkspace, *Response, error)
+	ListWorkspaces(context.Context, *SandboxWorkspaceListOptions) (*SandboxWorkspaceList, *Response, error)
+	DeleteWorkspace(context.Context, string) (*Response, error)
+
 	UploadFile(context.Context, string, *SandboxFileUploadRequest) (*SandboxFileUpload, *Response, error)
 	DownloadFile(context.Context, string, *SandboxFileDownloadRequest) ([]byte, *Response, error)
 	ListFiles(context.Context, string, string, int) ([]SandboxFileEntry, *Response, error)
@@ -118,6 +123,10 @@ type SandboxCreateRequest struct {
 	// Network sets create-time egress allow lists and an optional customer VPC.
 	// It cannot be changed afterward and is not returned.
 	Network *SandboxNetwork `json:"network,omitempty"`
+	// WorkspaceID attaches a persistent workspace that is available. Its files
+	// appear under /workspace. It cannot be combined with
+	// RestoreFromSnapshotID or Mounts.
+	WorkspaceID string `json:"workspace_id,omitempty"`
 }
 
 // SandboxMount is one Spaces/S3 FUSE mount attached during create.

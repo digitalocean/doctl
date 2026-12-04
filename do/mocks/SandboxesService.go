@@ -665,3 +665,62 @@ func (mr *MockSandboxExecStreamMockRecorder) Next() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Next", reflect.TypeOf((*MockSandboxExecStream)(nil).Next))
 }
+
+// ListWorkspaces mocks base method.
+func (m *MockSandboxesService) ListWorkspaces(state godo.SandboxWorkspaceState, pageSize int) (do.SandboxWorkspaces, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListWorkspaces", state, pageSize)
+	ret0, _ := ret[0].(do.SandboxWorkspaces)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListWorkspaces indicates an expected call of ListWorkspaces.
+func (mr *MockSandboxesServiceMockRecorder) ListWorkspaces(state, pageSize any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListWorkspaces", reflect.TypeOf((*MockSandboxesService)(nil).ListWorkspaces), state, pageSize)
+}
+
+// GetWorkspace mocks base method.
+func (m *MockSandboxesService) GetWorkspace(workspaceID string) (*do.SandboxWorkspace, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetWorkspace", workspaceID)
+	ret0, _ := ret[0].(*do.SandboxWorkspace)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetWorkspace indicates an expected call of GetWorkspace.
+func (mr *MockSandboxesServiceMockRecorder) GetWorkspace(workspaceID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetWorkspace", reflect.TypeOf((*MockSandboxesService)(nil).GetWorkspace), workspaceID)
+}
+
+// CreateWorkspace mocks base method.
+func (m *MockSandboxesService) CreateWorkspace(req *godo.SandboxWorkspaceCreateRequest) (*do.SandboxWorkspace, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CreateWorkspace", req)
+	ret0, _ := ret[0].(*do.SandboxWorkspace)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CreateWorkspace indicates an expected call of CreateWorkspace.
+func (mr *MockSandboxesServiceMockRecorder) CreateWorkspace(req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateWorkspace", reflect.TypeOf((*MockSandboxesService)(nil).CreateWorkspace), req)
+}
+
+// DeleteWorkspace mocks base method.
+func (m *MockSandboxesService) DeleteWorkspace(workspaceID string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteWorkspace", workspaceID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteWorkspace indicates an expected call of DeleteWorkspace.
+func (mr *MockSandboxesServiceMockRecorder) DeleteWorkspace(workspaceID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteWorkspace", reflect.TypeOf((*MockSandboxesService)(nil).DeleteWorkspace), workspaceID)
+}

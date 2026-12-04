@@ -64,6 +64,9 @@ func Sandbox() *Command {
 			"Repeatable, up to 8. path is below /workspace. The keys are used for the mount only and are never shown. Cannot be used with --restore-from-snapshot")
 	AddStringFlag(cmdSandboxCreate, doctl.ArgSandboxRestoreFromSnapshot, "", "",
 		"Start from a COMPLETE snapshot of your team. --size must match the snapshot's source sandbox and --env cannot be used")
+	AddStringFlag(cmdSandboxCreate, doctl.ArgSandboxWorkspaceID, "", "",
+		"Attach this persistent workspace, which must be available. Its files appear under /workspace and outlive the sandbox. "+
+			"Create one with `doctl sandbox workspace create`. Cannot be used with --restore-from-snapshot or --mount")
 	AddStringArrayFlag(cmdSandboxCreate, doctl.ArgSandboxAllowHost, "", nil,
 		"A host the sandbox may reach, such as api.github.com or *.example.com. Repeatable. Turns on a default-deny proxy. Set at create time only")
 	AddStringArrayFlag(cmdSandboxCreate, doctl.ArgSandboxAllowIP, "", nil,
@@ -75,6 +78,7 @@ func Sandbox() *Command {
 	cmdSandboxCreate.Example = "The following example creates a sandbox from the default template and size: doctl sandbox create\n\n" +
 		"The following example mounts a Spaces bucket read-only: doctl sandbox create " +
 		"--mount \"path=/workspace/data;bucket=my-bucket;endpoint=https://nyc3.digitaloceanspaces.com;access-key=$KEY;secret-key=$SECRET;read-only=true\"\n\n" +
+		"The following example attaches a persistent workspace: doctl sandbox create --workspace-id <workspace-id>\n\n" +
 		"The following example restores a sandbox from a snapshot: doctl sandbox create --restore-from-snapshot <snapshot-id>\n\n" +
 		"The following example lets a sandbox reach only two hosts: " +
 		"doctl sandbox create --allow-host api.github.com --allow-host '*.example.com'\n\n" +
@@ -138,6 +142,7 @@ func Sandbox() *Command {
 	addSandboxCommandCmds(cmd)
 	addSandboxTemplateCmds(cmd)
 	addSandboxSnapshotCmds(cmd)
+	addSandboxWorkspaceCmds(cmd)
 	addSandboxFilesCmds(cmd)
 
 	return cmd
@@ -179,6 +184,10 @@ func RunSandboxCreate(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
+	workspaceID, err := c.Doit.GetString(c.NS, doctl.ArgSandboxWorkspaceID)
+	if err != nil {
+		return err
+	}
 	hosts, err := c.Doit.GetStringSlice(c.NS, doctl.ArgSandboxAllowHost)
 	if err != nil {
 		return err
@@ -203,6 +212,12 @@ func RunSandboxCreate(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
+	if workspaceID != "" && restore != "" {
+		return errors.New("--workspace-id cannot be used with --restore-from-snapshot")
+	}
+	if workspaceID != "" && len(mounts) > 0 {
+		return errors.New("--workspace-id cannot be used with --mount")
+	}
 	if restore != "" && len(mounts) > 0 {
 		return errors.New("--mount cannot be used with --restore-from-snapshot")
 	}
@@ -223,7 +238,7 @@ func RunSandboxCreate(c *CmdConfig) error {
 		network = &godo.SandboxNetwork{AllowHosts: hosts, AllowIPs: ips, VPCUUID: vpc, SubnetUUID: subnet}
 	}
 
-	req := &godo.SandboxCreateRequest{Template: template, SizeSlug: size, RestoreFromSnapshotID: restore, Mounts: mounts, Network: network}
+	req := &godo.SandboxCreateRequest{Template: template, SizeSlug: size, RestoreFromSnapshotID: restore, WorkspaceID: workspaceID, Mounts: mounts, Network: network}
 	if !allowInternet {
 		// Unset means unrestricted, so only the restricted case is sent.
 		req.AllowInternetAccess = &allowInternet
