@@ -41,6 +41,7 @@ type SandboxesService interface {
 
 	ListCommands(sandboxID string) (SandboxCommands, error)
 	StartCommand(sandboxID string, req *godo.SandboxCommandStartRequest) (int64, error)
+	StartCommandWait(ctx context.Context, sandboxID string, req *godo.SandboxCommandStartRequest) (*godo.SandboxCommandResult, error)
 	StreamCommand(ctx context.Context, sandboxID string, pid int64) (SandboxCommandStream, error)
 	SignalCommand(sandboxID string, pid int64, signal godo.SandboxCommandSignal) error
 	WriteCommandStdin(sandboxID string, pid int64, data []byte, eof bool) error
@@ -245,6 +246,11 @@ func (s *sandboxesService) ListCommands(sandboxID string) (SandboxCommands, erro
 func (s *sandboxesService) StartCommand(sandboxID string, req *godo.SandboxCommandStartRequest) (int64, error) {
 	pid, _, err := s.client.Sandboxes.StartCommand(context.TODO(), sandboxID, req)
 	return pid, err
+}
+
+func (s *sandboxesService) StartCommandWait(ctx context.Context, sandboxID string, req *godo.SandboxCommandStartRequest) (*godo.SandboxCommandResult, error) {
+	res, _, err := s.client.Sandboxes.StartCommandWait(ctx, sandboxID, req)
+	return res, err
 }
 
 func (s *sandboxesService) StreamCommand(ctx context.Context, sandboxID string, pid int64) (SandboxCommandStream, error) {

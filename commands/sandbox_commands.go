@@ -39,11 +39,26 @@ func addSandboxCommandCmds(parent *Command) {
 			Use:     "command",
 			Aliases: []string{"commands", "cmd"},
 			Short:   "Manage the commands running in a sandbox",
-			Long: "The subcommands of `doctl sandbox command` list, attach to and stop the commands running in a sandbox. " +
-				"Start one with `doctl sandbox exec`.",
+			Long: "The subcommands of `doctl sandbox command` run, list, attach to and stop the commands in a sandbox. " +
+				"`run` starts a command, waits for it to exit in a single request and returns its output and exit code. " +
+				"For interactive or long-running commands, use `doctl sandbox exec`.",
 		},
 	}
 	parent.AddCommand(cmd)
+
+	cmdRun := CmdBuilder(cmd, RunSandboxCommandRun, "run <sandbox-id> -- <cmd> [args...]",
+		"Run a command and wait for its output",
+		"Runs a command in a sandbox, waits for it to exit in a single request, then prints its standard output to standard output and its standard error to standard error. "+
+			"Exits with a non-zero status when the command does. The output is buffered, so it appears when the command exits; the API may truncate very large output. "+
+			"The command is an executable, not a shell string: use `-- bash -lc \"...\"` for a shell. "+
+			"This needs a sandbox image that supports waiting; otherwise use `doctl sandbox exec`.",
+		Writer, aliasOpt("r"))
+	AddStringFlag(cmdRun, doctl.ArgSandboxCwd, "", "", "The working directory of the command")
+	AddStringArrayFlag(cmdRun, doctl.ArgSandboxEnv, "", nil,
+		"An environment variable for the command, as KEY=VALUE. Repeat the flag for more than one")
+	AddIntFlag(cmdRun, doctl.ArgSandboxTimeout, "", 0,
+		"Kill the command after this many seconds, from 1 to 900. Zero uses the API default of 60 seconds")
+	cmdRun.Example = "The following example runs ls in /workspace: doctl sandbox command run 01a0ef1a-d873-793d-ae6a-5dd6239be62a --cwd /workspace -- ls -la"
 
 	cmdList := CmdBuilder(cmd, RunSandboxCommandList, "list <sandbox-id>",
 		"List the commands running in a sandbox",
@@ -181,4 +196,79 @@ func streamSandboxCommand(ctx context.Context, svc do.SandboxesService, id strin
 			return ev.Exit.ExitCode, nil
 		}
 	}
+}
+
+// sandboxWaitUnsupportedText is part of the 400 the API returns when a sandbox
+// cannot serve wait=true.
+const sandboxWaitUnsupportedText = "wait=true is unavailable for this sandbox"
+
+// RunSandboxCommandRun starts a command with wait=true, prints its output and
+// returns an error carrying its exit code when it is non-zero.
+func RunSandboxCommandRun(c *CmdConfig) error {
+	if len(c.Args) < 2 {
+		return doctl.NewMissingArgsErr(c.NS)
+	}
+	cwd, err := c.Doit.GetString(c.NS, doctl.ArgSandboxCwd)
+	if err != nil {
+		return err
+	}
+	pairs, err := c.Doit.GetStringSlice(c.NS, doctl.ArgSandboxEnv)
+	if err != nil {
+		return err
+	}
+	env, err := parseEnvPairs(pairs)
+	if err != nil {
+		return err
+	}
+	timeout, err := c.Doit.GetInt(c.NS, doctl.ArgSandboxTimeout)
+	if err != nil {
+		return err
+	}
+	if timeout < 0 || timeout > godo.SandboxCommandWaitMaxTimeoutSeconds {
+		return fmt.Errorf("invalid --timeout %d: expected 0 to %d seconds (0 uses the API default of %d)",
+			timeout, godo.SandboxCommandWaitMaxTimeoutSeconds, godo.SandboxCommandWaitDefaultTimeoutSeconds)
+	}
+
+	req := &godo.SandboxCommandStartRequest{
+		Cmd:            c.Args[1],
+		Args:           c.Args[2:],
+		Cwd:            cwd,
+		TimeoutSeconds: int64(timeout),
+	}
+	if len(env) > 0 {
+		req.EnvVars = env
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	res, err := c.Sandboxes().StartCommandWait(ctx, c.Args[0], req)
+	if err != nil {
+		if strings.Contains(err.Error(), sandboxWaitUnsupportedText) {
+			return errors.New("this sandbox does not support wait=true yet; use `doctl sandbox exec` instead")
+		}
+		return err
+	}
+	return writeSandboxCommandResult(res, c.Out, os.Stderr)
+}
+
+func writeSandboxCommandResult(res *godo.SandboxCommandResult, stdout, stderr io.Writer) error {
+	if _, err := stdout.Write(res.Stdout); err != nil {
+		return err
+	}
+	if _, err := stderr.Write(res.Stderr); err != nil {
+		return err
+	}
+	if res.TimedOut {
+		fmt.Fprintln(stderr, "note: the command timed out and was killed")
+	}
+	if res.StdoutTruncated {
+		fmt.Fprintln(stderr, "note: standard output was truncated")
+	}
+	if res.StderrTruncated {
+		fmt.Fprintln(stderr, "note: standard error was truncated")
+	}
+	if res.ExitCode != 0 {
+		return fmt.Errorf("command exited with code %d", res.ExitCode)
+	}
+	return nil
 }
