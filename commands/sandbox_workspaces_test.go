@@ -48,7 +48,7 @@ func TestSandboxWorkspaceCommandNames(t *testing.T) {
 		}
 	}
 	require.NotNil(t, ws, "doctl sandbox workspace")
-	assert.Equal(t, []string{"workspaces"}, ws.Aliases)
+	assert.Equal(t, []string{"workspaces", "ws"}, ws.Aliases)
 	assertCommandNames(t, ws, "create", "delete", "get", "list")
 }
 

@@ -36,7 +36,7 @@ func addSandboxSnapshotCmds(parent *Command) {
 	cmd := &Command{
 		Command: &cobra.Command{
 			Use:     "snapshot",
-			Aliases: []string{"snapshots"},
+			Aliases: []string{"snapshots", "snap"},
 			Short:   "Manage sandbox snapshots",
 			Long: "The subcommands of `doctl sandbox snapshot` take and manage snapshots of your sandboxes. " +
 				"A snapshot captures the boot disk and memory of a running or paused sandbox, not its workspace data disk. " +
