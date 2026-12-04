@@ -492,3 +492,52 @@ func (s *SandboxFork) KV() []map[string]any {
 	}
 	return out
 }
+
+// SandboxWorkspace displays sandbox workspaces.
+type SandboxWorkspace struct {
+	Workspaces do.SandboxWorkspaces
+}
+
+var _ Displayable = &SandboxWorkspace{}
+
+func (w *SandboxWorkspace) JSON(out io.Writer) error {
+	return writeJSON(w.Workspaces, out)
+}
+
+func (w *SandboxWorkspace) Cols() []string {
+	return []string{"ID", "Name", "SizeGiB", "State", "AttachedSandbox", "LastSaved", "Created"}
+}
+
+func (w *SandboxWorkspace) ColMap() map[string]string {
+	return map[string]string{
+		"ID":              "ID",
+		"Name":            "Name",
+		"SizeGiB":         "Size (GiB)",
+		"State":           "State",
+		"AttachedSandbox": "Attached Sandbox",
+		"LastSaved":       "Last Saved At",
+		"Created":         "Created At",
+	}
+}
+
+func (w *SandboxWorkspace) KV() []map[string]any {
+	out := make([]map[string]any, 0, len(w.Workspaces))
+	for _, ws := range w.Workspaces {
+		out = append(out, map[string]any{
+			"ID":              ws.ID,
+			"Name":            ws.Name,
+			"SizeGiB":         ws.SizeLimitGiB,
+			"State":           FormatSandboxWorkspaceState(ws.State),
+			"AttachedSandbox": ws.AttachedSandboxID,
+			"LastSaved":       formatSandboxFileTime(ws.LastSavedAt),
+			"Created":         formatSandboxFileTime(ws.CreatedAt),
+		})
+	}
+	return out
+}
+
+// FormatSandboxWorkspaceState shortens an API state such as
+// WORKSPACE_STATE_AVAILABLE to available.
+func FormatSandboxWorkspaceState(state godo.SandboxWorkspaceState) string {
+	return formatSandboxStatus(string(state), "WORKSPACE_STATE_")
+}
