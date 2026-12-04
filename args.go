@@ -651,6 +651,15 @@ const (
 	// ArgSandboxID filters `sandbox snapshot list` to the snapshots of one sandbox.
 	ArgSandboxID = "sandbox-id"
 
+	// ArgSandboxWorkspaceID attaches a persistent workspace to a new sandbox.
+	ArgSandboxWorkspaceID = "workspace-id"
+
+	// ArgSandboxWorkspaceSizeGiB is the size limit of a sandbox workspace in GiB.
+	ArgSandboxWorkspaceSizeGiB = "size-gib"
+
+	// ArgSandboxWorkspacePageSize is how many workspaces `sandbox workspace list` asks for per request.
+	ArgSandboxWorkspacePageSize = "page-size"
+
 	// ArgSandboxFilesDepth is how many directory levels `sandbox files list` lists.
 	ArgSandboxFilesDepth = "depth"
 

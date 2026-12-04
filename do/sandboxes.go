@@ -62,6 +62,11 @@ type SandboxesService interface {
 	CreateSnapshot(sandboxID string, req *godo.SandboxSnapshotCreateRequest) (*SandboxSnapshot, error)
 	DeleteSnapshot(snapshotID string) error
 
+	ListWorkspaces(state godo.SandboxWorkspaceState, pageSize int) (SandboxWorkspaces, error)
+	GetWorkspace(workspaceID string) (*SandboxWorkspace, error)
+	CreateWorkspace(req *godo.SandboxWorkspaceCreateRequest) (*SandboxWorkspace, error)
+	DeleteWorkspace(workspaceID string) error
+
 	UploadFile(sandboxID string, req *godo.SandboxFileUploadRequest) (*SandboxFileUpload, error)
 	DownloadFile(sandboxID string, req *godo.SandboxFileDownloadRequest) ([]byte, error)
 	ListFiles(sandboxID, path string, depth int) (SandboxFileEntries, error)
@@ -89,6 +94,14 @@ type SandboxFileUpload struct {
 type SandboxDirectoryCreated struct {
 	*godo.SandboxDirectoryCreated
 }
+
+// SandboxWorkspace wraps a godo SandboxWorkspace.
+type SandboxWorkspace struct {
+	*godo.SandboxWorkspace
+}
+
+// SandboxWorkspaces is a slice of SandboxWorkspace.
+type SandboxWorkspaces []SandboxWorkspace
 
 // SandboxSnapshot wraps a godo SandboxSnapshot.
 type SandboxSnapshot struct {
@@ -387,6 +400,48 @@ func (s *sandboxesService) CreateSnapshot(sandboxID string, req *godo.SandboxSna
 
 func (s *sandboxesService) DeleteSnapshot(snapshotID string) error {
 	_, err := s.client.Sandboxes.DeleteSnapshot(context.TODO(), snapshotID)
+	return err
+}
+
+// ListWorkspaces returns every workspace of the team, or only those in state
+// when it is not empty. pageSize is the size of each request when positive.
+// It follows the next-page token.
+func (s *sandboxesService) ListWorkspaces(state godo.SandboxWorkspaceState, pageSize int) (SandboxWorkspaces, error) {
+	var out SandboxWorkspaces
+	opt := &godo.SandboxWorkspaceListOptions{State: state, PageSize: pageSize}
+	for {
+		page, _, err := s.client.Sandboxes.ListWorkspaces(context.TODO(), opt)
+		if err != nil {
+			return nil, err
+		}
+		for i := range page.Workspaces {
+			out = append(out, SandboxWorkspace{SandboxWorkspace: &page.Workspaces[i]})
+		}
+		if page.NextPageToken == "" {
+			return out, nil
+		}
+		opt.PageToken = page.NextPageToken
+	}
+}
+
+func (s *sandboxesService) GetWorkspace(workspaceID string) (*SandboxWorkspace, error) {
+	ws, _, err := s.client.Sandboxes.GetWorkspace(context.TODO(), workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	return &SandboxWorkspace{SandboxWorkspace: ws}, nil
+}
+
+func (s *sandboxesService) CreateWorkspace(req *godo.SandboxWorkspaceCreateRequest) (*SandboxWorkspace, error) {
+	ws, _, err := s.client.Sandboxes.CreateWorkspace(context.TODO(), req)
+	if err != nil {
+		return nil, err
+	}
+	return &SandboxWorkspace{SandboxWorkspace: ws}, nil
+}
+
+func (s *sandboxesService) DeleteWorkspace(workspaceID string) error {
+	_, err := s.client.Sandboxes.DeleteWorkspace(context.TODO(), workspaceID)
 	return err
 }
 

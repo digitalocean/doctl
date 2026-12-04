@@ -42,7 +42,7 @@ func testSandbox(state godo.SandboxState) do.Sandbox {
 func TestSandboxCommands(t *testing.T) {
 	cmd := Sandbox()
 	assert.NotNil(t, cmd)
-	assertCommandNames(t, cmd, "command", "create", "delete", "exec", "files", "fork", "get", "list", "pause", "resume", "rollback", "snapshot", "template")
+	assertCommandNames(t, cmd, "command", "create", "delete", "exec", "files", "fork", "get", "list", "pause", "resume", "rollback", "snapshot", "template", "workspace")
 	assert.Equal(t, "sandbox", cmd.Use)
 	assert.Equal(t, []string{"sandboxes", "sb"}, cmd.Aliases)
 }
@@ -108,6 +108,29 @@ func TestSandboxCreateRestoreAndNetwork(t *testing.T) {
 		}).Return(&running, nil)
 
 		assert.NoError(t, RunSandboxCreate(config))
+	})
+}
+
+func TestSandboxCreateWithWorkspace(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Doit.Set(config.NS, doctl.ArgSandboxTemplate, "coding-base")
+		config.Doit.Set(config.NS, doctl.ArgSizeSlug, "mars-2vcpu-4gb")
+		config.Doit.Set(config.NS, doctl.ArgSandboxAllowInternetAccess, true)
+		config.Doit.Set(config.NS, doctl.ArgSandboxWorkspaceID, "ws-1")
+
+		running := testSandbox(godo.SandboxStateRunning)
+		tm.sandboxes.EXPECT().Create(&godo.SandboxCreateRequest{
+			Template:    "coding-base",
+			SizeSlug:    "mars-2vcpu-4gb",
+			WorkspaceID: "ws-1",
+		}).Return(&running, nil)
+		assert.NoError(t, RunSandboxCreate(config))
+
+		config.Doit.Set(config.NS, doctl.ArgSandboxRestoreFromSnapshot, "snap-1")
+		assert.ErrorContains(t, RunSandboxCreate(config), "--workspace-id cannot be used with --restore-from-snapshot")
+		config.Doit.Set(config.NS, doctl.ArgSandboxRestoreFromSnapshot, "")
+		config.Doit.Set(config.NS, doctl.ArgSandboxMount, []string{"path=/workspace/d;bucket=b;endpoint=https://x;access-key=a;secret-key=s"})
+		assert.ErrorContains(t, RunSandboxCreate(config), "--workspace-id cannot be used with --mount")
 	})
 }
 
