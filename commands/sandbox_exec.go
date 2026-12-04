@@ -232,7 +232,7 @@ func runSandboxExec(ctx context.Context, svc do.SandboxesService, id string, opt
 				fmt.Fprintf(env.stderr, "error: %s\n", ev.Exit.Error)
 			}
 			if ev.Exit.ExitCode != 0 {
-				return fmt.Errorf("command exited with code %d", ev.Exit.ExitCode)
+				return &ExitCodeError{Code: int(ev.Exit.ExitCode)}
 			}
 			return nil
 		}
