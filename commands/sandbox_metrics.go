@@ -29,8 +29,7 @@ import (
 )
 
 // sandboxInsightsRegion matches godo/sandbox.DefaultInsightsRegion. Guest
-// hostmetrics for this fleet are stored in mem1; doctl does not take a
-// per-call Insights region flag.
+// hostmetrics for this fleet are stored in mem1; not overridable.
 const sandboxInsightsRegion = "mem1"
 
 func addSandboxMetricsCmd(parent *Command) {
