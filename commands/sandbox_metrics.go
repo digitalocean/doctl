@@ -29,14 +29,14 @@ import (
 	"github.com/digitalocean/godo"
 )
 
-const defaultSandboxInsightsRegion = "ric1"
+const defaultSandboxInsightsRegion = "mem1"
 
 func addSandboxMetricsCmd(parent *Command) {
 	cmd := CmdBuilder(parent, RunSandboxMetrics, "metrics <sandbox-id>",
 		"Get sandbox host metrics",
 		"Returns E2B-shaped host metrics (CPU, memory, disk) for a sandbox from Insights PromQL. "+
 			"Requires a token with insights:read or monitoring:read. Metrics are stored in an Insights cell "+
-			"(default ric1); override with --insights-region.",
+			"(default mem1); override with --insights-region.",
 		Writer, displayerType(&displayers.SandboxMetric{}))
 	AddStringFlag(cmd, doctl.ArgSandboxMetricsStart, "", "",
 		"Unix timestamp (seconds) for the start of the window", requiredOpt())
@@ -45,7 +45,7 @@ func addSandboxMetricsCmd(parent *Command) {
 	AddStringFlag(cmd, doctl.ArgSandboxMetricsStep, "", "30s",
 		"PromQL step (for example 30s)")
 	AddStringFlag(cmd, doctl.ArgSandboxMetricsRegion, "", "",
-		"Insights cell (defaults to DIGITALOCEAN_INSIGHTS_REGION, then ric1)")
+		"Insights cell (defaults to DIGITALOCEAN_INSIGHTS_REGION, then mem1)")
 	cmd.Example = "The following example fetches the last hour of metrics: " +
 		`doctl sandbox metrics 01a0ef1a-d873-793d-ae6a-5dd6239be62a --start $(date -u -v-1H +%s) --end $(date -u +%s)`
 }
