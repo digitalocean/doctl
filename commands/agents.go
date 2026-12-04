@@ -735,7 +735,7 @@ Where sessions have no public URL yet (the command says so), `+"`"+agentCLI+` po
 
 // agentSecretFlagDesc is shared by every command that injects tenant secrets
 // into a manifest, so the grammar is documented identically everywhere.
-const agentSecretFlagDesc = "Tenant secret as NAME=VALUE, injected into the manifest's secret slots (overriding a value declared in the file). " +
+const agentSecretFlagDesc = "Tenant secret as NAME=VALUE, injected into the manifest's secret slots only; a ${NAME} reference outside its own slot is refused. " +
 	"Repeatable. NAME=@path reads the value from a file and NAME=- reads it from stdin, so a credential need not appear in shell history or in checked-in YAML."
 
 // addAgentCreationFlags registers the flags that describe *what session to
@@ -1571,6 +1571,9 @@ func printResolvedManifest(c *CmdConfig, src *agentCreationSource) error {
 	// print a manifest that exists to carry it somewhere else. So an unset
 	// reference stays a ${VAR} placeholder and is reported on stderr, which
 	// keeps a typo visible without corrupting the YAML on stdout.
+	if err := rejectSecretRefsOutsideSlots(src.manifest); err != nil {
+		return err
+	}
 	var unbound []string
 	seen := map[string]bool{}
 	secrets := resolvedManifestSecretValues(src.manifest)
@@ -2007,7 +2010,7 @@ var manifestEnvRef = regexp.MustCompile(`\$?\$\{[A-Za-z_][A-Za-z0-9_]*\}`)
 // escapes to a literal ${VAR}. Missing variables are collected interactively
 // when stdin/stdout are a TTY; otherwise they error with a clear instruction.
 func expandManifestEnv(manifest []byte) ([]byte, error) {
-	return expandManifestEnvCollect(manifest, os.LookupEnv)
+	return expandManifestEnvCollect(manifest, manifestFromOperator, os.LookupEnv)
 }
 
 func envLookupWithOverlay(overlay map[string]string) func(string) (string, bool) {

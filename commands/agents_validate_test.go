@@ -518,6 +518,25 @@ func TestRunAgentsValidate_Invalid(t *testing.T) {
 	})
 }
 
+// Malformed YAML must reach the validator (structured "Manifest is invalid" /
+// invalid YAML output), not stop earlier in the secret-ref check.
+func TestRunAgentsValidate_MalformedYAML(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "agent.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("secrets: [\n"), 0o600))
+
+	withTestClient(t, func(config *CmdConfig, _ *tcMocks) {
+		config.Doit.Set(config.NS, doctl.ArgAgentSpec, path)
+		var buf bytes.Buffer
+		config.Out = &buf
+		err := RunAgentsValidate(config)
+		require.ErrorIs(t, err, ErrExitSilently)
+		out := buf.String()
+		assert.Contains(t, out, "Manifest is invalid")
+		assert.Contains(t, out, "invalid YAML")
+		assert.NotContains(t, out, "parsing manifest to check secret references")
+	})
+}
+
 func TestRunAgentsValidate_WarningsStyled(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "agent.yaml")
 	require.NoError(t, os.WriteFile(path, []byte("agent: opencode\nenv:\n  OPENAI_API_KEY: sk-proj-literal\n"), 0o600))

@@ -86,6 +86,85 @@ func rejectStdinSecretWithStdinManifest(manifestPath string, pairs []string) err
 	return nil
 }
 
+// manifestDocView is a parsed agents manifest with the legacy envelope peeled
+// so secrets/env live on container whether the file is flat or apiVersion/spec.
+type manifestDocView struct {
+	doc       map[string]any
+	container map[string]any
+	legacy    bool
+	ok        bool
+}
+
+// openManifestDoc unmarshals a manifest and peels a legacy envelope. ok is
+// false when the document is empty or a legacy envelope has no usable spec.
+func openManifestDoc(manifest []byte) (manifestDocView, error) {
+	var doc map[string]any
+	if err := yaml.Unmarshal(manifest, &doc); err != nil {
+		return manifestDocView{}, err
+	}
+	if doc == nil {
+		return manifestDocView{}, nil
+	}
+	v := manifestDocView{doc: doc, container: doc, ok: true}
+	if _, ok := doc["apiVersion"]; ok {
+		v.legacy = true
+		spec, ok := yamlMap(doc["spec"])
+		if !ok {
+			return manifestDocView{doc: doc, legacy: true}, nil
+		}
+		v.container = spec
+	}
+	return v, nil
+}
+
+func (v manifestDocView) secrets() any {
+	if !v.ok || v.container == nil {
+		return nil
+	}
+	raw, present := v.container["secrets"]
+	if !present || raw == nil {
+		return nil
+	}
+	return raw
+}
+
+func (v *manifestDocView) setSecrets(secrets any) {
+	v.container["secrets"] = secrets
+	if v.legacy {
+		v.doc["spec"] = v.container
+	}
+}
+
+func (v *manifestDocView) syncContainer() {
+	if v.legacy {
+		v.doc["spec"] = v.container
+	}
+}
+
+func (v manifestDocView) marshal() ([]byte, error) {
+	return yaml.Marshal(v.doc)
+}
+
+// openManifestDocForWrite is openManifestDoc for mutation: an empty or
+// missing legacy spec becomes an empty map so callers can write secrets.
+func openManifestDocForWrite(manifest []byte) (manifestDocView, error) {
+	v, err := openManifestDoc(manifest)
+	if err != nil {
+		return v, err
+	}
+	if v.doc == nil {
+		doc := map[string]any{}
+		return manifestDocView{doc: doc, container: doc, ok: true}, nil
+	}
+	if v.legacy && !v.ok {
+		spec := map[string]any{}
+		v.doc["spec"] = spec
+		v.container = spec
+		v.ok = true
+	}
+	return v, nil
+}
+
 // manifestSecretValues returns name -> value for every secret slot that
 // already has a value. Used so --secret ANTHROPIC_API_KEY=… satisfies the
 // claude-code key check and ${ANTHROPIC_API_KEY} expansion, instead of still
@@ -93,30 +172,20 @@ func rejectStdinSecretWithStdinManifest(manifestPath string, pairs []string) err
 // written in the YAML; callers that need a concrete credential must use
 // resolvedManifestSecretValues instead.
 func manifestSecretValues(manifest []byte) map[string]string {
-	var doc map[string]any
-	if err := yaml.Unmarshal(manifest, &doc); err != nil || doc == nil {
+	v, err := openManifestDoc(manifest)
+	if err != nil || !v.ok {
 		return nil
 	}
-
-	container := doc
-	if _, legacy := doc["apiVersion"]; legacy {
-		spec, ok := yamlMap(doc["spec"])
-		if !ok {
-			return nil
-		}
-		container = spec
-	}
-
-	raw, present := container["secrets"]
-	if !present || raw == nil {
+	raw := v.secrets()
+	if raw == nil {
 		return nil
 	}
 
 	out := map[string]string{}
 	if isYAMLMapping(raw) {
 		for name, value := range secretMappingSlotValues(raw) {
-			if v := strings.TrimSpace(value); v != "" && v != redactedSecretValue {
-				out[name] = v
+			if val := strings.TrimSpace(value); val != "" && val != redactedSecretValue {
+				out[name] = val
 			}
 		}
 		return out
@@ -202,6 +271,137 @@ func yamlListOrNil(v any) []any {
 	return list
 }
 
+// rejectSecretRefsOutsideSlots refuses ${NAME} when NAME is a declared secret
+// and the reference is not NAME's own slot value (flat string or nested
+// `value` field). Other slot fields such as `url` are not allowed (VULN-5937).
+func rejectSecretRefsOutsideSlots(manifest []byte) error {
+	v, err := openManifestDoc(manifest)
+	if err != nil {
+		// Leave malformed YAML to the validator so `validate` keeps its
+		// structured output (and -o json). Create/start paths still refuse it.
+		return nil
+	}
+	if !v.ok {
+		return nil
+	}
+
+	secrets := v.secrets()
+	names := declaredSecretSlotNames(secrets)
+	if len(names) == 0 {
+		return nil
+	}
+
+	found := map[string]bool{}
+	var walk func(any, string)
+	walk = func(node any, allowed string) {
+		switch t := node.(type) {
+		case string:
+			for _, m := range manifestEnvRef.FindAllString(t, -1) {
+				if m[0] == '$' && m[1] == '$' { // $${NAME} is an escape
+					continue
+				}
+				if name := m[2 : len(m)-1]; names[name] && name != allowed {
+					found[name] = true
+				}
+			}
+		case map[any]any:
+			for key, value := range t {
+				walk(key, allowed)
+				walk(value, allowed)
+			}
+		case []any:
+			for _, item := range t {
+				walk(item, allowed)
+			}
+		}
+	}
+
+	if v.legacy {
+		for key, value := range v.doc {
+			if key != "spec" {
+				walk(value, "")
+			}
+		}
+	}
+	for key, value := range v.container {
+		if key == "secrets" {
+			continue
+		}
+		walk(value, "")
+	}
+	walkSecretSlotValues(secrets, walk)
+
+	if len(found) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(found))
+	for name := range found {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return fmt.Errorf(
+		"manifest references secret %s outside its own slot; to use the value under another name, declare that name as its own secret and pass --secret <NAME>=…, or escape a literal with $${%s}",
+		strings.Join(out, ", "), out[0])
+}
+
+func declaredSecretSlotNames(secrets any) map[string]bool {
+	names := map[string]bool{}
+	if m, ok := yamlMap(secrets); ok {
+		for name := range m {
+			if name = strings.TrimSpace(name); name != "" {
+				names[name] = true
+			}
+		}
+		return names
+	}
+	for _, slot := range yamlListOrNil(secrets) {
+		if m, ok := yamlMap(slot); ok {
+			if name, _ := yamlString(m["name"]); strings.TrimSpace(name) != "" {
+				names[strings.TrimSpace(name)] = true
+			}
+		}
+	}
+	return names
+}
+
+// walkSecretSlotValues walks only each slot's credential value (flat string or
+// nested `value`), with that slot name allowed. Other fields (e.g. url) are
+// walked with no allowance.
+func walkSecretSlotValues(secrets any, walk func(any, string)) {
+	if m, ok := yamlMap(secrets); ok {
+		for name, slot := range m {
+			walkSecretSlotValue(strings.TrimSpace(name), slot, walk)
+		}
+		return
+	}
+	for _, slot := range yamlListOrNil(secrets) {
+		if m, ok := yamlMap(slot); ok {
+			name, _ := yamlString(m["name"])
+			walkSecretSlotValue(strings.TrimSpace(name), m, walk)
+		}
+	}
+}
+
+func walkSecretSlotValue(name string, slot any, walk func(any, string)) {
+	if s, ok := yamlString(slot); ok {
+		walk(s, name)
+		return
+	}
+	obj, ok := yamlMap(slot)
+	if !ok {
+		walk(slot, "")
+		return
+	}
+	for key, value := range obj {
+		if key == "value" {
+			walk(value, name)
+			continue
+		}
+		walk(key, "")
+		walk(value, "")
+	}
+}
+
 // dropEnvKeysCoveredBySecrets removes env entries that duplicate a secret
 // slot. --harness claude-code writes ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
 // into env so a missing key can be prompted; once --secret fills the slot,
@@ -213,23 +413,12 @@ func dropEnvKeysCoveredBySecrets(manifest []byte) []byte {
 		return manifest
 	}
 
-	var doc map[string]any
-	if err := yaml.Unmarshal(manifest, &doc); err != nil || doc == nil {
+	v, err := openManifestDoc(manifest)
+	if err != nil || !v.ok {
 		return manifest
 	}
 
-	container := doc
-	legacy := false
-	if _, ok := doc["apiVersion"]; ok {
-		spec, ok := yamlMap(doc["spec"])
-		if !ok {
-			return manifest
-		}
-		container = spec
-		legacy = true
-	}
-
-	env, ok := yamlStringMap(container["env"])
+	env, ok := yamlStringMap(v.container["env"])
 	if !ok || len(env) == 0 {
 		return manifest
 	}
@@ -246,19 +435,17 @@ func dropEnvKeysCoveredBySecrets(manifest []byte) []byte {
 	}
 
 	if len(env) == 0 {
-		delete(container, "env")
+		delete(v.container, "env")
 	} else {
 		out := make(map[string]any, len(env))
-		for k, v := range env {
-			out[k] = v
+		for k, val := range env {
+			out[k] = val
 		}
-		container["env"] = out
+		v.container["env"] = out
 	}
-	if legacy {
-		doc["spec"] = container
-	}
+	v.syncContainer()
 
-	raw, err := yaml.Marshal(doc)
+	raw, err := v.marshal()
 	if err != nil {
 		return manifest
 	}
@@ -280,37 +467,18 @@ func injectManifestSecrets(manifest []byte, secrets map[string]string) ([]byte, 
 		return manifest, nil
 	}
 
-	var doc map[string]any
-	if err := yaml.Unmarshal(manifest, &doc); err != nil {
+	v, err := openManifestDocForWrite(manifest)
+	if err != nil {
 		return nil, fmt.Errorf("parsing manifest to apply --%s: %w", doctl.ArgAgentSecret, err)
 	}
-	if doc == nil {
-		doc = map[string]any{}
-	}
 
-	// Legacy envelopes nest everything under spec; flat manifests are the doc
-	// itself. Either way we mutate one map and write it back where it came from.
-	container := doc
-	_, legacy := doc["apiVersion"]
-	if legacy {
-		spec, ok := yamlMap(doc["spec"])
-		if !ok {
-			spec = map[string]any{}
-		}
-		container = spec
-	}
-
-	merged, err := mergeSecretSlots(container["secrets"], secrets, legacy)
+	merged, err := mergeSecretSlots(v.secrets(), secrets, v.legacy)
 	if err != nil {
 		return nil, err
 	}
-	container["secrets"] = merged
+	v.setSecrets(merged)
 
-	if legacy {
-		doc["spec"] = container
-	}
-
-	out, err := yaml.Marshal(doc)
+	out, err := v.marshal()
 	if err != nil {
 		return nil, fmt.Errorf("applying --%s to manifest: %w", doctl.ArgAgentSecret, err)
 	}
@@ -430,23 +598,13 @@ func mergeSecretSlots(existing any, secrets map[string]string, legacy bool) (any
 // server is the authority on manifest validity, and a parse failure here must
 // not swallow the output the user asked to see.
 func redactManifestSecrets(manifest []byte) []byte {
-	var doc map[string]any
-	if err := yaml.Unmarshal(manifest, &doc); err != nil || doc == nil {
+	v, err := openManifestDoc(manifest)
+	if err != nil || !v.ok {
 		return manifest
 	}
 
-	container := doc
-	_, legacy := doc["apiVersion"]
-	if legacy {
-		spec, ok := yamlMap(doc["spec"])
-		if !ok {
-			return manifest
-		}
-		container = spec
-	}
-
-	raw, present := container["secrets"]
-	if !present || raw == nil {
+	raw := v.secrets()
+	if raw == nil {
 		return manifest
 	}
 
@@ -460,8 +618,8 @@ func redactManifestSecrets(manifest []byte) []byte {
 		for name, slot := range m {
 			if obj, ok := yamlMap(slot); ok {
 				cp := make(map[string]any, len(obj))
-				for k, v := range obj {
-					cp[k] = v
+				for k, val := range obj {
+					cp[k] = val
 				}
 				if _, hasValue := cp["value"]; hasValue {
 					cp["value"] = redactedSecretValue
@@ -471,7 +629,7 @@ func redactManifestSecrets(manifest []byte) []byte {
 			}
 			out[name] = redactedSecretValue
 		}
-		container["secrets"] = out
+		v.setSecrets(out)
 	default:
 		slots, ok := yamlList(raw)
 		if !ok {
@@ -489,13 +647,10 @@ func redactManifestSecrets(manifest []byte) []byte {
 			}
 			out = append(out, m)
 		}
-		container["secrets"] = out
+		v.setSecrets(out)
 	}
 
-	if legacy {
-		doc["spec"] = container
-	}
-	out, err := yaml.Marshal(doc)
+	out, err := v.marshal()
 	if err != nil {
 		return manifest
 	}
@@ -513,22 +668,13 @@ func redactManifestSecrets(manifest []byte) []byte {
 // "REDACTED", failing much later inside a sandbox with an auth error that points
 // nowhere near this command. Callers check this before sending a manifest.
 func errRedactedSecretNames(manifest []byte) []string {
-	var doc map[string]any
-	if err := yaml.Unmarshal(manifest, &doc); err != nil || doc == nil {
+	v, err := openManifestDoc(manifest)
+	if err != nil || !v.ok {
 		return nil
 	}
 
-	container := doc
-	if _, legacy := doc["apiVersion"]; legacy {
-		spec, ok := yamlMap(doc["spec"])
-		if !ok {
-			return nil
-		}
-		container = spec
-	}
-
-	raw, present := container["secrets"]
-	if !present || raw == nil {
+	raw := v.secrets()
+	if raw == nil {
 		return nil
 	}
 
