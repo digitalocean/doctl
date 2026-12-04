@@ -140,6 +140,17 @@ func RunSandboxExec(c *CmdConfig) error {
 	return runSandboxExec(ctx, c.Sandboxes(), id, opts, defaultExecEnv(c.Out))
 }
 
+// execTimeoutExit turns the client-side exec deadline into the exit status of
+// timeout(1), 124, after saying what happened. Any other error is returned as is.
+func execTimeoutExit(env *execEnv, err error) error {
+	var te *godo.SandboxExecTimeoutError
+	if !errors.As(err, &te) {
+		return err
+	}
+	fmt.Fprintf(env.stderr, "error: the command did not finish within --timeout %d, and the sandbox did not answer. It may still be running in the sandbox.\n", te.TimeoutSeconds)
+	return &ExitCodeError{Code: 124}
+}
+
 func runSandboxExec(ctx context.Context, svc do.SandboxesService, id string, opts sandboxExecOptions, env *execEnv) error {
 	if opts.timeout < 0 {
 		return errors.New("--timeout must not be negative")
@@ -173,7 +184,7 @@ func runSandboxExec(ctx context.Context, svc do.SandboxesService, id string, opt
 		if ctx.Err() != nil {
 			return errInterrupted
 		}
-		return err
+		return execTimeoutExit(env, err)
 	}
 	defer stream.Close()
 
@@ -196,7 +207,7 @@ func runSandboxExec(ctx context.Context, svc do.SandboxesService, id string, opt
 			if ctx.Err() != nil {
 				return errInterrupted
 			}
-			return err
+			return execTimeoutExit(env, err)
 		}
 		switch {
 		case ev.Started != nil:
