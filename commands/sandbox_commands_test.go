@@ -164,7 +164,9 @@ func TestSandboxCommandRunExitCodeAndNotes(t *testing.T) {
 	err := writeSandboxCommandResult(&godo.SandboxCommandResult{
 		Stdout: []byte("o"), Stderr: []byte("e"), ExitCode: 3, TimedOut: true, StdoutTruncated: true, StderrTruncated: true,
 	}, &so, &se)
-	assert.EqualError(t, err, "command exited with code 3")
+	var ec *ExitCodeError
+	assert.ErrorAs(t, err, &ec)
+	assert.Equal(t, 3, ec.Code)
 	assert.Equal(t, "o", so.String())
 	assert.Contains(t, se.String(), "e")
 	assert.Contains(t, se.String(), "timed out")
