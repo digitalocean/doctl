@@ -641,6 +641,12 @@ const (
 	ArgSandboxRollbackSnapshot = "snapshot-id"
 	// ArgSandboxForkCount is how many forks to start.
 	ArgSandboxForkCount = "count"
+	// ArgSandboxMetricsStart is the unix start time for sandbox metrics.
+	ArgSandboxMetricsStart = "start"
+	// ArgSandboxMetricsEnd is the unix end time for sandbox metrics.
+	ArgSandboxMetricsEnd = "end"
+	// ArgSandboxMetricsStep is the PromQL step for sandbox metrics.
+	ArgSandboxMetricsStep = "step"
 
 	// ArgSandboxSnapshotName is the name given to a sandbox snapshot.
 	ArgSandboxSnapshotName = "name"
