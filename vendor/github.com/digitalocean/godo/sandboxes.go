@@ -26,6 +26,7 @@ type SandboxesService interface {
 
 	ListCommands(context.Context, string) ([]SandboxCommand, *Response, error)
 	StartCommand(context.Context, string, *SandboxCommandStartRequest) (int64, *Response, error)
+	StartCommandWait(context.Context, string, *SandboxCommandStartRequest) (*SandboxCommandResult, *Response, error)
 	StreamCommand(context.Context, string, int64) (*SandboxCommandStream, *Response, error)
 	SignalCommand(context.Context, string, int64, SandboxCommandSignal) (*Response, error)
 	WriteCommandStdin(context.Context, string, int64, *SandboxCommandStdinRequest) (*Response, error)
