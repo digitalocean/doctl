@@ -15,8 +15,12 @@ package do
 
 import (
 	"context"
+	"io"
+	"os"
+	"os/signal"
 
 	"github.com/digitalocean/godo"
+	"github.com/digitalocean/godo/sandbox"
 )
 
 // Sandbox wraps a godo Sandbox.
@@ -68,8 +72,10 @@ type SandboxesService interface {
 	CreateWorkspace(req *godo.SandboxWorkspaceCreateRequest) (*SandboxWorkspace, error)
 	DeleteWorkspace(workspaceID string) error
 
-	UploadFile(sandboxID string, req *godo.SandboxFileUploadRequest) (*SandboxFileUpload, error)
-	DownloadFile(sandboxID string, req *godo.SandboxFileDownloadRequest) ([]byte, error)
+	// UploadFile and DownloadFile move a file of up to 50 GiB through Spaces.
+	// Ctrl-C cancels the transfer, and the sandbox side is canceled with it.
+	UploadFile(sandboxID, path string, src sandbox.ReaderAtSeeker, isArchive bool) (*SandboxFileUpload, error)
+	DownloadFile(sandboxID, path string, dst io.Writer, asArchive bool) (*sandbox.TransferResult, error)
 	ListFiles(sandboxID, path string, depth int) (SandboxFileEntries, error)
 	GetFileInfo(sandboxID, path string) (*SandboxFileEntry, error)
 	FileExists(sandboxID, path string) (bool, error)
@@ -86,9 +92,14 @@ type SandboxFileEntry struct {
 // SandboxFileEntries is a slice of SandboxFileEntry.
 type SandboxFileEntries []SandboxFileEntry
 
-// SandboxFileUpload wraps a godo SandboxFileUpload.
+// SandboxFileUpload is the result of an upload.
 type SandboxFileUpload struct {
-	*godo.SandboxFileUpload
+	// Path is the path the file was uploaded to.
+	Path string `json:"path"`
+	// BytesWritten is the size of the file. The API encodes int64 as a string.
+	BytesWritten int64 `json:"bytes_written,omitempty,string"`
+	// TransferID identifies the transfer, for support.
+	TransferID string `json:"transfer_id,omitempty"`
 }
 
 // SandboxDirectoryCreated wraps a godo SandboxDirectoryCreated.
@@ -451,19 +462,32 @@ func (s *sandboxesService) DeleteWorkspace(workspaceID string) error {
 	return err
 }
 
-func (s *sandboxesService) UploadFile(sandboxID string, req *godo.SandboxFileUploadRequest) (*SandboxFileUpload, error) {
-	up, _, err := s.client.Sandboxes.UploadFile(context.TODO(), sandboxID, req)
+// transferContext ends when the user presses Ctrl-C, so a transfer in
+// progress is canceled, and its sandbox-side transfer with it, instead of
+// the process dying with the transfer still running.
+func transferContext() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), os.Interrupt)
+}
+
+func (s *sandboxesService) files(sandboxID string) *sandbox.Files {
+	return (&sandbox.Client{API: s.client}).Files(sandboxID)
+}
+
+func (s *sandboxesService) UploadFile(sandboxID, path string, src sandbox.ReaderAtSeeker, isArchive bool) (*SandboxFileUpload, error) {
+	ctx, stop := transferContext()
+	defer stop()
+	res, err := s.files(sandboxID).Upload(ctx, path, src, &sandbox.UploadOptions{IsArchive: isArchive})
 	if err != nil {
 		return nil, err
 	}
-	return &SandboxFileUpload{SandboxFileUpload: up}, nil
+	return &SandboxFileUpload{Path: path, BytesWritten: res.BytesWritten, TransferID: res.TransferID}, nil
 }
 
-// DownloadFile returns the payload of a download. godo has already checked it
-// against the integrity footer and stripped the footer.
-func (s *sandboxesService) DownloadFile(sandboxID string, req *godo.SandboxFileDownloadRequest) ([]byte, error) {
-	data, _, err := s.client.Sandboxes.DownloadFile(context.TODO(), sandboxID, req)
-	return data, err
+// DownloadFile streams a download into dst. godo checks its SHA-256 and size.
+func (s *sandboxesService) DownloadFile(sandboxID, path string, dst io.Writer, asArchive bool) (*sandbox.TransferResult, error) {
+	ctx, stop := transferContext()
+	defer stop()
+	return s.files(sandboxID).Download(ctx, path, dst, &sandbox.DownloadOptions{AsArchive: asArchive})
 }
 
 func (s *sandboxesService) ListFiles(sandboxID, path string, depth int) (SandboxFileEntries, error) {

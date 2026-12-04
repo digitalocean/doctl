@@ -11,10 +11,12 @@ package mocks
 
 import (
 	context "context"
+	io "io"
 	reflect "reflect"
 
 	do "github.com/digitalocean/doctl/do"
 	godo "github.com/digitalocean/godo"
+	sandbox "github.com/digitalocean/godo/sandbox"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -87,6 +89,21 @@ func (mr *MockSandboxesServiceMockRecorder) CreateTemplate(req any) *gomock.Call
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateTemplate", reflect.TypeOf((*MockSandboxesService)(nil).CreateTemplate), req)
 }
 
+// CreateWorkspace mocks base method.
+func (m *MockSandboxesService) CreateWorkspace(req *godo.SandboxWorkspaceCreateRequest) (*do.SandboxWorkspace, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CreateWorkspace", req)
+	ret0, _ := ret[0].(*do.SandboxWorkspace)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CreateWorkspace indicates an expected call of CreateWorkspace.
+func (mr *MockSandboxesServiceMockRecorder) CreateWorkspace(req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateWorkspace", reflect.TypeOf((*MockSandboxesService)(nil).CreateWorkspace), req)
+}
+
 // Delete mocks base method.
 func (m *MockSandboxesService) Delete(sandboxID string) error {
 	m.ctrl.T.Helper()
@@ -129,19 +146,33 @@ func (mr *MockSandboxesServiceMockRecorder) DeleteTemplate(templateID any) *gomo
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteTemplate", reflect.TypeOf((*MockSandboxesService)(nil).DeleteTemplate), templateID)
 }
 
-// DownloadFile mocks base method.
-func (m *MockSandboxesService) DownloadFile(sandboxID string, req *godo.SandboxFileDownloadRequest) ([]byte, error) {
+// DeleteWorkspace mocks base method.
+func (m *MockSandboxesService) DeleteWorkspace(workspaceID string) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DownloadFile", sandboxID, req)
-	ret0, _ := ret[0].([]byte)
+	ret := m.ctrl.Call(m, "DeleteWorkspace", workspaceID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteWorkspace indicates an expected call of DeleteWorkspace.
+func (mr *MockSandboxesServiceMockRecorder) DeleteWorkspace(workspaceID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteWorkspace", reflect.TypeOf((*MockSandboxesService)(nil).DeleteWorkspace), workspaceID)
+}
+
+// DownloadFile mocks base method.
+func (m *MockSandboxesService) DownloadFile(sandboxID, path string, dst io.Writer, asArchive bool) (*sandbox.TransferResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DownloadFile", sandboxID, path, dst, asArchive)
+	ret0, _ := ret[0].(*sandbox.TransferResult)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // DownloadFile indicates an expected call of DownloadFile.
-func (mr *MockSandboxesServiceMockRecorder) DownloadFile(sandboxID, req any) *gomock.Call {
+func (mr *MockSandboxesServiceMockRecorder) DownloadFile(sandboxID, path, dst, asArchive any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DownloadFile", reflect.TypeOf((*MockSandboxesService)(nil).DownloadFile), sandboxID, req)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DownloadFile", reflect.TypeOf((*MockSandboxesService)(nil).DownloadFile), sandboxID, path, dst, asArchive)
 }
 
 // FileExists mocks base method.
@@ -249,6 +280,21 @@ func (mr *MockSandboxesServiceMockRecorder) GetTemplateBuild(templateID, buildID
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetTemplateBuild", reflect.TypeOf((*MockSandboxesService)(nil).GetTemplateBuild), templateID, buildID)
 }
 
+// GetWorkspace mocks base method.
+func (m *MockSandboxesService) GetWorkspace(workspaceID string) (*do.SandboxWorkspace, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetWorkspace", workspaceID)
+	ret0, _ := ret[0].(*do.SandboxWorkspace)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetWorkspace indicates an expected call of GetWorkspace.
+func (mr *MockSandboxesServiceMockRecorder) GetWorkspace(workspaceID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetWorkspace", reflect.TypeOf((*MockSandboxesService)(nil).GetWorkspace), workspaceID)
+}
+
 // List mocks base method.
 func (m *MockSandboxesService) List(state godo.SandboxState) (do.Sandboxes, error) {
 	m.ctrl.T.Helper()
@@ -337,6 +383,21 @@ func (m *MockSandboxesService) ListTemplates() (do.SandboxTemplates, error) {
 func (mr *MockSandboxesServiceMockRecorder) ListTemplates() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListTemplates", reflect.TypeOf((*MockSandboxesService)(nil).ListTemplates))
+}
+
+// ListWorkspaces mocks base method.
+func (m *MockSandboxesService) ListWorkspaces(state godo.SandboxWorkspaceState, pageSize int) (do.SandboxWorkspaces, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListWorkspaces", state, pageSize)
+	ret0, _ := ret[0].(do.SandboxWorkspaces)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListWorkspaces indicates an expected call of ListWorkspaces.
+func (mr *MockSandboxesServiceMockRecorder) ListWorkspaces(state, pageSize any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListWorkspaces", reflect.TypeOf((*MockSandboxesService)(nil).ListWorkspaces), state, pageSize)
 }
 
 // MakeDirectory mocks base method.
@@ -532,18 +593,18 @@ func (mr *MockSandboxesServiceMockRecorder) UpdateTemplate(templateID, req any) 
 }
 
 // UploadFile mocks base method.
-func (m *MockSandboxesService) UploadFile(sandboxID string, req *godo.SandboxFileUploadRequest) (*do.SandboxFileUpload, error) {
+func (m *MockSandboxesService) UploadFile(sandboxID, path string, src sandbox.ReaderAtSeeker, isArchive bool) (*do.SandboxFileUpload, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "UploadFile", sandboxID, req)
+	ret := m.ctrl.Call(m, "UploadFile", sandboxID, path, src, isArchive)
 	ret0, _ := ret[0].(*do.SandboxFileUpload)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // UploadFile indicates an expected call of UploadFile.
-func (mr *MockSandboxesServiceMockRecorder) UploadFile(sandboxID, req any) *gomock.Call {
+func (mr *MockSandboxesServiceMockRecorder) UploadFile(sandboxID, path, src, isArchive any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UploadFile", reflect.TypeOf((*MockSandboxesService)(nil).UploadFile), sandboxID, req)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UploadFile", reflect.TypeOf((*MockSandboxesService)(nil).UploadFile), sandboxID, path, src, isArchive)
 }
 
 // WriteCommandStdin mocks base method.
@@ -679,63 +740,4 @@ func (m *MockSandboxExecStream) Next() (*godo.SandboxExecEvent, error) {
 func (mr *MockSandboxExecStreamMockRecorder) Next() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Next", reflect.TypeOf((*MockSandboxExecStream)(nil).Next))
-}
-
-// ListWorkspaces mocks base method.
-func (m *MockSandboxesService) ListWorkspaces(state godo.SandboxWorkspaceState, pageSize int) (do.SandboxWorkspaces, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListWorkspaces", state, pageSize)
-	ret0, _ := ret[0].(do.SandboxWorkspaces)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// ListWorkspaces indicates an expected call of ListWorkspaces.
-func (mr *MockSandboxesServiceMockRecorder) ListWorkspaces(state, pageSize any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListWorkspaces", reflect.TypeOf((*MockSandboxesService)(nil).ListWorkspaces), state, pageSize)
-}
-
-// GetWorkspace mocks base method.
-func (m *MockSandboxesService) GetWorkspace(workspaceID string) (*do.SandboxWorkspace, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "GetWorkspace", workspaceID)
-	ret0, _ := ret[0].(*do.SandboxWorkspace)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// GetWorkspace indicates an expected call of GetWorkspace.
-func (mr *MockSandboxesServiceMockRecorder) GetWorkspace(workspaceID any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetWorkspace", reflect.TypeOf((*MockSandboxesService)(nil).GetWorkspace), workspaceID)
-}
-
-// CreateWorkspace mocks base method.
-func (m *MockSandboxesService) CreateWorkspace(req *godo.SandboxWorkspaceCreateRequest) (*do.SandboxWorkspace, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CreateWorkspace", req)
-	ret0, _ := ret[0].(*do.SandboxWorkspace)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// CreateWorkspace indicates an expected call of CreateWorkspace.
-func (mr *MockSandboxesServiceMockRecorder) CreateWorkspace(req any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateWorkspace", reflect.TypeOf((*MockSandboxesService)(nil).CreateWorkspace), req)
-}
-
-// DeleteWorkspace mocks base method.
-func (m *MockSandboxesService) DeleteWorkspace(workspaceID string) error {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DeleteWorkspace", workspaceID)
-	ret0, _ := ret[0].(error)
-	return ret0
-}
-
-// DeleteWorkspace indicates an expected call of DeleteWorkspace.
-func (mr *MockSandboxesServiceMockRecorder) DeleteWorkspace(workspaceID any) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteWorkspace", reflect.TypeOf((*MockSandboxesService)(nil).DeleteWorkspace), workspaceID)
 }

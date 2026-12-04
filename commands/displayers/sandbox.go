@@ -416,9 +416,6 @@ func (s *SandboxFileUpload) ColMap() map[string]string {
 }
 
 func (s *SandboxFileUpload) KV() []map[string]any {
-	if s.Upload.SandboxFileUpload == nil {
-		return nil
-	}
 	return []map[string]any{{
 		"Path":         s.Upload.Path,
 		"BytesWritten": s.Upload.BytesWritten,

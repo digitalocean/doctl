@@ -108,6 +108,7 @@ github.com/davecgh/go-spew/spew
 github.com/digitalocean/godo
 github.com/digitalocean/godo/internal/agents
 github.com/digitalocean/godo/metrics
+github.com/digitalocean/godo/sandbox
 # github.com/distribution/reference v0.6.0
 ## explicit; go 1.20
 github.com/distribution/reference
@@ -720,3 +721,4 @@ sigs.k8s.io/structured-merge-diff/v4/value
 # sigs.k8s.io/yaml v1.3.0
 ## explicit; go 1.12
 sigs.k8s.io/yaml
+# github.com/digitalocean/godo

@@ -15,9 +15,6 @@ package commands
 
 import (
 	"archive/tar"
-	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -62,7 +59,7 @@ func addSandboxFilesCmds(parent *Command) {
 	}
 	parent.AddCommand(cmd)
 
-	limit := "A file or archive can be at most 50 MiB. Every transfer is verified with SHA-256."
+	limit := "A file or archive can be at most 50 GiB. Every transfer is verified with SHA-256."
 
 	cmdUpload := CmdBuilder(cmd, RunSandboxFilesUpload, "upload <sandbox-id> <local-path> <remote-path>",
 		"Copy a local file or directory to a sandbox",
@@ -158,78 +155,83 @@ func RunSandboxFilesUpload(c *CmdConfig) error {
 		return errors.New("the remote path must not be empty")
 	}
 
-	body, isArchive, err := readSandboxUpload(local)
+	src, isArchive, cleanup, err := openSandboxUpload(local)
 	if err != nil {
 		return err
 	}
-	sum := sha256.Sum256(body)
-	up, err := c.Sandboxes().UploadFile(id, &godo.SandboxFileUploadRequest{
-		Path:      remote,
-		Body:      bytes.NewReader(body),
-		IsArchive: isArchive,
-		SHA256:    hex.EncodeToString(sum[:]),
-	})
+	defer cleanup()
+	up, err := c.Sandboxes().UploadFile(id, remote, src, isArchive)
 	if err != nil {
 		return err
 	}
 	return c.Display(&displayers.SandboxFileUpload{Upload: *up})
 }
 
-// readSandboxUpload reads what to upload: standard input for `-`, a tar
-// archive of a directory, or a file. isArchive is true for a directory.
-func readSandboxUpload(local string) (body []byte, isArchive bool, err error) {
+// openSandboxUpload opens what to upload: a file, a tar archive of a
+// directory, or standard input. Standard input and directories are written to
+// a temporary file first, since the upload needs the size and checksum before
+// it sends anything and reads the file in parts; cleanup removes it.
+// isArchive is true for a directory.
+func openSandboxUpload(local string) (src *os.File, isArchive bool, cleanup func(), err error) {
 	if local == sandboxFilesStdio {
-		body, err = readAtMost(sandboxFilesStdin, "standard input")
-		return body, false, err
+		f, cleanup, err := newSandboxSpool()
+		if err != nil {
+			return nil, false, nil, err
+		}
+		if _, err := io.Copy(f, sandboxFilesStdin); err != nil {
+			cleanup()
+			return nil, false, nil, fmt.Errorf("reading standard input: %w", err)
+		}
+		return rewound(f, cleanup, false)
 	}
 	info, err := os.Stat(local)
 	if err != nil {
-		return nil, false, err
+		return nil, false, nil, err
 	}
 	switch {
 	case info.IsDir():
-		body, err = tarDirectory(local)
-		return body, true, err
-	case info.Mode().IsRegular():
-		if info.Size() > godo.SandboxFileMaxBytes {
-			return nil, false, fmt.Errorf("%s is %d bytes, larger than the %s upload limit", local, info.Size(), sandboxFileLimit())
+		f, cleanup, err := newSandboxSpool()
+		if err != nil {
+			return nil, false, nil, err
 		}
+		if err := tarDirectory(local, f); err != nil {
+			cleanup()
+			return nil, false, nil, err
+		}
+		return rewound(f, cleanup, true)
+	case info.Mode().IsRegular():
 		f, err := os.Open(local)
 		if err != nil {
-			return nil, false, err
+			return nil, false, nil, err
 		}
-		defer f.Close()
-		body, err = readAtMost(f, local)
-		return body, false, err
+		return f, false, func() { f.Close() }, nil
 	}
-	return nil, false, fmt.Errorf("%s is not a regular file or a directory", local)
+	return nil, false, nil, fmt.Errorf("%s is not a regular file or a directory", local)
 }
 
-func readAtMost(r io.Reader, name string) ([]byte, error) {
-	body, err := io.ReadAll(io.LimitReader(r, godo.SandboxFileMaxBytes+1))
+func rewound(f *os.File, cleanup func(), isArchive bool) (*os.File, bool, func(), error) {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		cleanup()
+		return nil, false, nil, err
+	}
+	return f, isArchive, cleanup, nil
+}
+
+// newSandboxSpool makes the temporary file a transfer is staged in.
+func newSandboxSpool() (*os.File, func(), error) {
+	f, err := os.CreateTemp("", "doctl-sandbox-*")
 	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", name, err)
+		return nil, nil, err
 	}
-	if len(body) > godo.SandboxFileMaxBytes {
-		return nil, fmt.Errorf("%s is larger than the %s upload limit", name, sandboxFileLimit())
-	}
-	return body, nil
+	return f, func() { f.Close(); os.Remove(f.Name()) }, nil
 }
 
-func sandboxFileLimit() string {
-	return fmt.Sprintf("%d MiB", godo.SandboxFileMaxBytes>>20)
-}
-
-// tarDirectory packs the contents of root as a tar archive: its regular
+// tarDirectory writes the contents of root to w as a tar archive: its regular
 // files, directories and symlinks, named relative to root. Local owners are
 // left out, so the sandbox applies its own. Other entries, such as sockets,
 // are skipped with a warning.
-func tarDirectory(root string) ([]byte, error) {
-	var buf bytes.Buffer
-	tw := tar.NewWriter(&buf)
-	tooLarge := func() error {
-		return fmt.Errorf("%s is larger than the %s upload limit as a tar archive", root, sandboxFileLimit())
-	}
+func tarDirectory(root string, w io.Writer) error {
+	tw := tar.NewWriter(w)
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -256,9 +258,6 @@ func tarDirectory(root string) ([]byte, error) {
 				return err
 			}
 		case mode.IsRegular():
-			if int64(buf.Len())+info.Size() > godo.SandboxFileMaxBytes {
-				return tooLarge()
-			}
 		default:
 			fmt.Fprintf(sandboxFilesStderr, "warning: skipping %s: not a regular file, directory or symlink\n", p)
 			return nil
@@ -280,25 +279,14 @@ func tarDirectory(root string) ([]byte, error) {
 			}
 			_, err = io.Copy(tw, f)
 			f.Close()
-			if err != nil {
-				return err
-			}
-		}
-		if buf.Len() > godo.SandboxFileMaxBytes {
-			return tooLarge()
+			return err
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if err := tw.Close(); err != nil {
-		return nil, err
-	}
-	if buf.Len() > godo.SandboxFileMaxBytes {
-		return nil, tooLarge()
-	}
-	return buf.Bytes(), nil
+	return tw.Close()
 }
 
 // RunSandboxFilesDownload copies a file, or a directory as a tar archive,
@@ -349,9 +337,9 @@ func RunSandboxFilesDownload(c *CmdConfig) error {
 	}
 
 	svc := c.Sandboxes()
-	data, err := svc.DownloadFile(id, &godo.SandboxFileDownloadRequest{Path: remote, AsArchive: archive})
-	if err != nil {
-		if !archive {
+	download := func(dst io.Writer) error {
+		_, err := svc.DownloadFile(id, remote, dst, archive)
+		if err != nil && !archive {
 			if e, ierr := svc.GetFileInfo(id, remote); ierr == nil && e.Type == godo.SandboxFileEntryTypeDirectory {
 				return fmt.Errorf("%s is a directory: add --%s to download it as a tar archive", remote, doctl.ArgSandboxFilesArchive)
 			}
@@ -361,20 +349,50 @@ func RunSandboxFilesDownload(c *CmdConfig) error {
 
 	switch {
 	case local == sandboxFilesStdio:
-		_, err := c.Out.Write(data)
-		return err
+		return download(c.Out)
 	case extract:
-		n, err := extractSandboxTar(data, target, force)
+		f, cleanup, err := newSandboxSpool()
+		if err != nil {
+			return err
+		}
+		defer cleanup()
+		if err := download(f); err != nil {
+			return err
+		}
+		n, err := extractSandboxTar(f, target, force)
 		if err != nil {
 			return err
 		}
 		fmt.Fprintf(c.Out, "Extracted %d entries from %s to %s\n", n, remote, target)
 		return nil
 	}
-	if err := writeLocalFile(target, data, force); err != nil {
+
+	// Download beside the target and rename when it is complete, so a failed
+	// or interrupted download never leaves half a file, or a replaced one.
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
-	fmt.Fprintf(c.Out, "Downloaded %s to %s (%d bytes)\n", remote, target, len(data))
+	tmp, err := os.CreateTemp(filepath.Dir(target), ".doctl-download-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if err := download(tmp); err != nil {
+		tmp.Close()
+		return err
+	}
+	size, err := tmp.Seek(0, io.SeekCurrent)
+	if err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := placeLocalFile(tmp.Name(), target, force); err != nil {
+		return err
+	}
+	fmt.Fprintf(c.Out, "Downloaded %s to %s (%d bytes)\n", remote, target, size)
 	return nil
 }
 
@@ -414,32 +432,22 @@ func sandboxDownloadName(remote string, asTar bool) (string, error) {
 	return base, nil
 }
 
-// writeLocalFile writes data to name. Without force it fails when name
-// exists; with force it replaces a file or symlink, never a directory.
-func writeLocalFile(name string, data []byte, force bool) error {
-	flags := os.O_WRONLY | os.O_CREATE | os.O_EXCL
-	if force {
-		if st, err := os.Lstat(name); err == nil {
-			if st.IsDir() {
-				return fmt.Errorf("%s is a directory", name)
-			}
-			if err := os.Remove(name); err != nil {
-				return err
-			}
+// placeLocalFile moves the finished download tmp to name. Without force it
+// fails when name exists; with force it replaces a file or symlink, never a
+// directory.
+func placeLocalFile(tmp, name string, force bool) error {
+	if st, err := os.Lstat(name); err == nil {
+		if st.IsDir() {
+			return fmt.Errorf("%s is a directory", name)
 		}
-	}
-	f, err := os.OpenFile(name, flags, 0o644)
-	if err != nil {
-		if errors.Is(err, fs.ErrExist) {
+		if !force {
 			return fmt.Errorf("%s already exists: add --%s to replace it", name, doctl.ArgForce)
 		}
+	}
+	if err := os.Chmod(tmp, 0o644); err != nil {
 		return err
 	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return err
-	}
-	return f.Close()
+	return os.Rename(tmp, name)
 }
 
 // extractSandboxTar unpacks a tar archive into dest and returns how many
@@ -447,7 +455,7 @@ func writeLocalFile(name string, data []byte, force bool) error {
 // without force it writes nothing when any file in the archive already
 // exists locally. Entry types other than regular files, directories and
 // symlinks are skipped with a warning.
-func extractSandboxTar(data []byte, dest string, force bool) (int, error) {
+func extractSandboxTar(data io.ReadSeeker, dest string, force bool) (int, error) {
 	// The first pass checks every entry, so nothing is written when the
 	// archive is unsafe or would replace a local file without force.
 	if err := walkSandboxTar(data, dest, func(hdr *tar.Header, target string, _ io.Reader) error {
@@ -510,8 +518,11 @@ func extractSandboxTar(data []byte, dest string, force bool) (int, error) {
 // walkSandboxTar calls fn for each entry of a tar archive with the local path
 // it extracts to under dest. It fails on an entry that would land outside
 // dest, and skips the entry for dest itself.
-func walkSandboxTar(data []byte, dest string, fn func(hdr *tar.Header, target string, r io.Reader) error) error {
-	tr := tar.NewReader(bytes.NewReader(data))
+func walkSandboxTar(data io.ReadSeeker, dest string, fn func(hdr *tar.Header, target string, r io.Reader) error) error {
+	if _, err := data.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	tr := tar.NewReader(data)
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {

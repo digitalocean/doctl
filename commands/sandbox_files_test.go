@@ -31,6 +31,7 @@ import (
 	"github.com/digitalocean/doctl/commands/displayers"
 	"github.com/digitalocean/doctl/do"
 	"github.com/digitalocean/godo"
+	"github.com/digitalocean/godo/sandbox"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -57,17 +58,34 @@ func hexSHA256(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// captureUpload returns a DoAndReturn function that records the request
-// and its body.
-func captureUpload(req *godo.SandboxFileUploadRequest, body *[]byte) func(string, *godo.SandboxFileUploadRequest) (*do.SandboxFileUpload, error) {
-	return func(_ string, r *godo.SandboxFileUploadRequest) (*do.SandboxFileUpload, error) {
-		*req = *r
-		b, err := io.ReadAll(r.Body)
+// uploadCapture records what an UploadFile call was given: the path, whether
+// it is an archive, and the bytes the source holds.
+type uploadCapture struct {
+	path      string
+	isArchive bool
+	body      []byte
+}
+
+// capture returns a DoAndReturn function that fills u.
+func (u *uploadCapture) capture() func(string, string, sandbox.ReaderAtSeeker, bool) (*do.SandboxFileUpload, error) {
+	return func(_, path string, src sandbox.ReaderAtSeeker, isArchive bool) (*do.SandboxFileUpload, error) {
+		b, err := io.ReadAll(io.NewSectionReader(src, 0, 1<<40))
 		if err != nil {
 			return nil, err
 		}
-		*body = b
-		return &do.SandboxFileUpload{SandboxFileUpload: &godo.SandboxFileUpload{Path: r.Path, BytesWritten: int64(len(b))}}, nil
+		u.path, u.isArchive, u.body = path, isArchive, b
+		return &do.SandboxFileUpload{Path: path, BytesWritten: int64(len(b)), TransferID: "tr-1"}, nil
+	}
+}
+
+// serve returns a DoAndReturn function that writes payload to the download's
+// destination, as the real transfer does.
+func serve(payload string) func(string, string, io.Writer, bool) (*sandbox.TransferResult, error) {
+	return func(_, _ string, dst io.Writer, _ bool) (*sandbox.TransferResult, error) {
+		if _, err := io.WriteString(dst, payload); err != nil {
+			return nil, err
+		}
+		return &sandbox.TransferResult{TransferID: "tr-1", BytesWritten: int64(len(payload)), SHA256: hexSHA256([]byte(payload))}, nil
 	}
 }
 
@@ -104,15 +122,11 @@ func TestSandboxFilesUploadFile(t *testing.T) {
 		require.NoError(t, os.WriteFile(local, content, 0o644))
 		config.Args = []string{testFilesSboxID, local, "/workspace/main.go"}
 
-		var req godo.SandboxFileUploadRequest
-		var body []byte
-		tm.sandboxes.EXPECT().UploadFile(testFilesSboxID, gomock.Any()).DoAndReturn(captureUpload(&req, &body))
+		var up uploadCapture
+		tm.sandboxes.EXPECT().UploadFile(testFilesSboxID, "/workspace/main.go", gomock.Any(), false).DoAndReturn(up.capture())
 		require.NoError(t, RunSandboxFilesUpload(config))
 
-		assert.Equal(t, "/workspace/main.go", req.Path)
-		assert.False(t, req.IsArchive)
-		assert.Equal(t, content, body)
-		assert.Equal(t, hexSHA256(content), req.SHA256)
+		assert.Equal(t, content, up.body)
 	})
 }
 
@@ -123,15 +137,11 @@ func TestSandboxFilesUploadStdin(t *testing.T) {
 		t.Cleanup(func() { sandboxFilesStdin = prev })
 		config.Args = []string{testFilesSboxID, "-", "hello.txt"}
 
-		var req godo.SandboxFileUploadRequest
-		var body []byte
-		tm.sandboxes.EXPECT().UploadFile(testFilesSboxID, gomock.Any()).DoAndReturn(captureUpload(&req, &body))
+		var up uploadCapture
+		tm.sandboxes.EXPECT().UploadFile(testFilesSboxID, "hello.txt", gomock.Any(), false).DoAndReturn(up.capture())
 		require.NoError(t, RunSandboxFilesUpload(config))
 
-		assert.Equal(t, "hello.txt", req.Path)
-		assert.False(t, req.IsArchive)
-		assert.Equal(t, "hello\n", string(body))
-		assert.Equal(t, hexSHA256([]byte("hello\n")), req.SHA256)
+		assert.Equal(t, "hello\n", string(up.body))
 	})
 }
 
@@ -144,14 +154,10 @@ func TestSandboxFilesUploadDirectoryAsTar(t *testing.T) {
 		require.NoError(t, os.Symlink("a.txt", filepath.Join(dir, "link")))
 		config.Args = []string{testFilesSboxID, dir, "/workspace/src"}
 
-		var req godo.SandboxFileUploadRequest
-		var body []byte
-		tm.sandboxes.EXPECT().UploadFile(testFilesSboxID, gomock.Any()).DoAndReturn(captureUpload(&req, &body))
+		var up uploadCapture
+		tm.sandboxes.EXPECT().UploadFile(testFilesSboxID, "/workspace/src", gomock.Any(), true).DoAndReturn(up.capture())
 		require.NoError(t, RunSandboxFilesUpload(config))
-
-		assert.Equal(t, "/workspace/src", req.Path)
-		assert.True(t, req.IsArchive)
-		assert.Equal(t, hexSHA256(body), req.SHA256)
+		body := up.body
 
 		type ent struct {
 			typ     byte
@@ -195,14 +201,6 @@ func TestSandboxFilesUploadValidatesBeforeCalling(t *testing.T) {
 		assert.Error(t, RunSandboxFilesUpload(config))
 		config.Args = []string{testFilesSboxID, filepath.Join(t.TempDir(), "missing"), "/workspace/x"}
 		assert.Error(t, RunSandboxFilesUpload(config))
-
-		big := filepath.Join(t.TempDir(), "big")
-		f, err := os.Create(big)
-		require.NoError(t, err)
-		require.NoError(t, f.Truncate(godo.SandboxFileMaxBytes+1))
-		require.NoError(t, f.Close())
-		config.Args = []string{testFilesSboxID, big, "/workspace/big"}
-		assert.ErrorContains(t, RunSandboxFilesUpload(config), "50 MiB")
 	})
 }
 
@@ -211,8 +209,8 @@ func TestSandboxFilesDownloadToStdout(t *testing.T) {
 		var out bytes.Buffer
 		config.Out = &out
 		config.Args = []string{testFilesSboxID, "/workspace/out.log", "-"}
-		tm.sandboxes.EXPECT().DownloadFile(testFilesSboxID, &godo.SandboxFileDownloadRequest{Path: "/workspace/out.log"}).
-			Return([]byte("log line\n"), nil)
+		tm.sandboxes.EXPECT().DownloadFile(testFilesSboxID, "/workspace/out.log", gomock.Any(), false).
+			DoAndReturn(serve("log line\n"))
 		require.NoError(t, RunSandboxFilesDownload(config))
 		assert.Equal(t, "log line\n", out.String())
 	})
@@ -222,8 +220,8 @@ func TestSandboxFilesDownloadDefaultsToTheRemoteName(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		t.Chdir(t.TempDir())
 		config.Args = []string{testFilesSboxID, "/workspace/main.go"}
-		tm.sandboxes.EXPECT().DownloadFile(testFilesSboxID, &godo.SandboxFileDownloadRequest{Path: "/workspace/main.go"}).
-			Return([]byte("package main\n"), nil)
+		tm.sandboxes.EXPECT().DownloadFile(testFilesSboxID, "/workspace/main.go", gomock.Any(), false).
+			DoAndReturn(serve("package main\n"))
 		require.NoError(t, RunSandboxFilesDownload(config))
 		b, err := os.ReadFile("main.go")
 		require.NoError(t, err)
@@ -236,8 +234,8 @@ func TestSandboxFilesDownloadIntoADirectory(t *testing.T) {
 		dir := t.TempDir()
 		config.Args = []string{testFilesSboxID, "/workspace/src", dir}
 		config.Doit.Set(config.NS, doctl.ArgSandboxFilesArchive, true)
-		tm.sandboxes.EXPECT().DownloadFile(testFilesSboxID, &godo.SandboxFileDownloadRequest{Path: "/workspace/src", AsArchive: true}).
-			Return([]byte("tar bytes"), nil)
+		tm.sandboxes.EXPECT().DownloadFile(testFilesSboxID, "/workspace/src", gomock.Any(), true).
+			DoAndReturn(serve("tar bytes"))
 		require.NoError(t, RunSandboxFilesDownload(config))
 		b, err := os.ReadFile(filepath.Join(dir, "src.tar"))
 		require.NoError(t, err)
@@ -256,7 +254,7 @@ func TestSandboxFilesDownloadRefusesToOverwrite(t *testing.T) {
 		assert.ErrorContains(t, RunSandboxFilesDownload(config), "--force")
 
 		config.Doit.Set(config.NS, doctl.ArgForce, true)
-		tm.sandboxes.EXPECT().DownloadFile(testFilesSboxID, gomock.Any()).Return([]byte("new"), nil)
+		tm.sandboxes.EXPECT().DownloadFile(testFilesSboxID, "/workspace/main.go", gomock.Any(), false).DoAndReturn(serve("new"))
 		require.NoError(t, RunSandboxFilesDownload(config))
 		b, err := os.ReadFile(local)
 		require.NoError(t, err)
@@ -264,18 +262,63 @@ func TestSandboxFilesDownloadRefusesToOverwrite(t *testing.T) {
 	})
 }
 
+func TestSandboxFilesDownloadFailureLeavesNoPartialFile(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		dir := t.TempDir()
+		local := filepath.Join(dir, "main.go")
+		require.NoError(t, os.WriteFile(local, []byte("old"), 0o644))
+		config.Args = []string{testFilesSboxID, "/workspace/main.go", local}
+		config.Doit.Set(config.NS, doctl.ArgForce, true)
+
+		tm.sandboxes.EXPECT().DownloadFile(testFilesSboxID, "/workspace/main.go", gomock.Any(), false).
+			DoAndReturn(func(_, _ string, dst io.Writer, _ bool) (*sandbox.TransferResult, error) {
+				_, _ = io.WriteString(dst, "par") // the connection then breaks
+				return nil, errors.New("the download broke off")
+			})
+		file := testSandboxFileEntry("/workspace/main.go", godo.SandboxFileEntryTypeFile)
+		tm.sandboxes.EXPECT().GetFileInfo(testFilesSboxID, "/workspace/main.go").Return(&file, nil)
+		assert.EqualError(t, RunSandboxFilesDownload(config), "the download broke off")
+
+		b, err := os.ReadFile(local)
+		require.NoError(t, err)
+		assert.Equal(t, "old", string(b), "a failed download must not touch the existing file")
+		entries, err := os.ReadDir(dir)
+		require.NoError(t, err)
+		assert.Len(t, entries, 1, "no partial file is left behind")
+	})
+}
+
+func TestSandboxFilesUploadRemovesItsStagingFile(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		tmp := t.TempDir()
+		t.Setenv("TMPDIR", tmp)
+		prev := sandboxFilesStdin
+		sandboxFilesStdin = strings.NewReader("hello\n")
+		t.Cleanup(func() { sandboxFilesStdin = prev })
+		config.Args = []string{testFilesSboxID, "-", "hello.txt"}
+
+		var up uploadCapture
+		tm.sandboxes.EXPECT().UploadFile(testFilesSboxID, "hello.txt", gomock.Any(), false).DoAndReturn(up.capture())
+		require.NoError(t, RunSandboxFilesUpload(config))
+
+		entries, err := os.ReadDir(tmp)
+		require.NoError(t, err)
+		assert.Empty(t, entries, "the staged copy of standard input is removed")
+	})
+}
+
 func TestSandboxFilesDownloadDirectoryWithoutArchive(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		config.Args = []string{testFilesSboxID, "/workspace/src", "-"}
 		dir := testSandboxFileEntry("/workspace/src", godo.SandboxFileEntryTypeDirectory)
-		tm.sandboxes.EXPECT().DownloadFile(testFilesSboxID, gomock.Any()).Return(nil, errors.New("400 bad request"))
+		tm.sandboxes.EXPECT().DownloadFile(testFilesSboxID, "/workspace/src", gomock.Any(), false).Return(nil, errors.New("400 bad request"))
 		tm.sandboxes.EXPECT().GetFileInfo(testFilesSboxID, "/workspace/src").Return(&dir, nil)
 		assert.ErrorContains(t, RunSandboxFilesDownload(config), "add --archive")
 
 		// Another failure is returned as is.
 		file := testSandboxFileEntry("/workspace/a.txt", godo.SandboxFileEntryTypeFile)
 		config.Args = []string{testFilesSboxID, "/workspace/a.txt", "-"}
-		tm.sandboxes.EXPECT().DownloadFile(testFilesSboxID, gomock.Any()).Return(nil, errors.New("boom"))
+		tm.sandboxes.EXPECT().DownloadFile(testFilesSboxID, "/workspace/a.txt", gomock.Any(), false).Return(nil, errors.New("boom"))
 		tm.sandboxes.EXPECT().GetFileInfo(testFilesSboxID, "/workspace/a.txt").Return(&file, nil)
 		assert.EqualError(t, RunSandboxFilesDownload(config), "boom")
 	})
@@ -315,8 +358,8 @@ func TestSandboxFilesDownloadExtract(t *testing.T) {
 		config.Args = []string{testFilesSboxID, "/workspace/src", dest}
 		config.Doit.Set(config.NS, doctl.ArgSandboxFilesArchive, true)
 		config.Doit.Set(config.NS, doctl.ArgSandboxFilesExtract, true)
-		tm.sandboxes.EXPECT().DownloadFile(testFilesSboxID, &godo.SandboxFileDownloadRequest{Path: "/workspace/src", AsArchive: true}).
-			Return(archive, nil).Times(2)
+		tm.sandboxes.EXPECT().DownloadFile(testFilesSboxID, "/workspace/src", gomock.Any(), true).
+			DoAndReturn(serve(string(archive))).Times(2)
 		require.NoError(t, RunSandboxFilesDownload(config))
 
 		b, err := os.ReadFile(filepath.Join(dest, "sub", "b.txt"))
@@ -339,7 +382,7 @@ func TestExtractSandboxTarRejectsUnsafeEntries(t *testing.T) {
 	dest := t.TempDir()
 	for _, name := range []string{"../escape", "/etc/passwd", "a/../../escape"} {
 		archive := testTar(t, tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644, Linkname: "x"})
-		_, err := extractSandboxTar(archive, dest, true)
+		_, err := extractSandboxTar(bytes.NewReader(archive), dest, true)
 		assert.ErrorContains(t, err, "outside", name)
 	}
 
@@ -348,7 +391,7 @@ func TestExtractSandboxTarRejectsUnsafeEntries(t *testing.T) {
 		tar.Header{Name: "out", Typeflag: tar.TypeSymlink, Linkname: t.TempDir()},
 		tar.Header{Name: "out/x", Typeflag: tar.TypeReg, Mode: 0o644, Linkname: "x"},
 	)
-	_, err := extractSandboxTar(archive, dest, true)
+	_, err := extractSandboxTar(bytes.NewReader(archive), dest, true)
 	assert.ErrorContains(t, err, "symlink")
 }
 
@@ -504,6 +547,6 @@ func TestSandboxFileDisplay(t *testing.T) {
 		assert.Equal(t, want, displayers.FormatSandboxFileEntryType(in))
 	}
 
-	up := displayers.SandboxFileUpload{Upload: do.SandboxFileUpload{SandboxFileUpload: &godo.SandboxFileUpload{Path: "/workspace/a", BytesWritten: 3}}}
+	up := displayers.SandboxFileUpload{Upload: do.SandboxFileUpload{Path: "/workspace/a", BytesWritten: 3}}
 	assert.Equal(t, []map[string]any{{"Path": "/workspace/a", "BytesWritten": int64(3)}}, up.KV())
 }
