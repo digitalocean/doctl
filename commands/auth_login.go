@@ -156,6 +156,22 @@ func RunAuthLogin(c *CmdConfig) error {
 
 	template.Render(c.Out, `{{success checkmark}}{{nl}}{{nl}}`, nil)
 
+	if err := persistOAuthLoginResult(c, authContext, metadata, clientID, token, saveScope, scopes); err != nil {
+		return err
+	}
+
+	displayOAuthLoginSummary(c, authContext, token)
+	if saveScope {
+		displayOAuthDefaultScopesSaved(c, scopes)
+	}
+	displayAgentSetupHint(c)
+
+	return nil
+}
+
+// persistOAuthLoginResult writes the access token and OAuth session for
+// authContext, switches to that context, and flushes the config file.
+func persistOAuthLoginResult(c *CmdConfig, authContext string, metadata *oauth.ServerMetadata, clientID string, token *oauth.Token, saveScope bool, scopes string) error {
 	cfg, err := loadConfigFile()
 	if err != nil {
 		return err
@@ -195,17 +211,7 @@ func RunAuthLogin(c *CmdConfig) error {
 	viper.Set(doctl.ArgContext, authContext)
 	cfg.setCurrentContext(authContext)
 
-	if err := cfg.write(); err != nil {
-		return err
-	}
-
-	displayOAuthLoginSummary(c, authContext, token)
-	if saveScope {
-		displayOAuthDefaultScopesSaved(c, scopes)
-	}
-	displayAgentSetupHint(c)
-
-	return nil
+	return cfg.write()
 }
 
 // oauthServer returns the authorization server for this invocation.

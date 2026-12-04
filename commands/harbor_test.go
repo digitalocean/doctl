@@ -20,6 +20,8 @@ import (
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -557,6 +559,199 @@ func TestRunHarborDatasetList(t *testing.T) {
 		tm.harbor.EXPECT().ListDatasets("bugs").Return([]do.HarborDataset{{Name: "backend-bugs"}}, nil)
 		config.Doit.Set(config.NS, doctl.ArgHarborQuery, " bugs ")
 		require.NoError(t, RunHarborDatasetList(config))
+	})
+}
+
+func TestRunHarborDatasetListAndGetShowFailedError(t *testing.T) {
+	findings := []do.HarborLintFinding{{
+		Severity: "error",
+		Rule:     "dataset-name",
+		File:     "dataset.toml",
+		Message:  "name is required",
+	}}
+	failed := do.HarborDataset{
+		Name:     "broken",
+		Status:   do.HarborDatasetFailed,
+		Digest:   "sha256:bad",
+		Error:    "dataset.toml: name is required",
+		Findings: findings,
+	}
+	ready := do.HarborDataset{
+		Name:   "ready-one",
+		Status: do.HarborDatasetReady,
+		Digest: "sha256:ok",
+		Tasks:  []do.HarborDatasetTask{{Name: "fix-login"}},
+		Error:  "not shown on a ready dataset",
+	}
+
+	t.Run("list", func(t *testing.T) {
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			var buf bytes.Buffer
+			config.Out = &buf
+			tm.harbor.EXPECT().ListDatasets("").Return([]do.HarborDataset{failed, ready}, nil)
+
+			require.NoError(t, RunHarborDatasetList(config))
+
+			out := buf.String()
+			assert.Contains(t, out, "dataset.toml: name is required")
+			assert.NotContains(t, out, "not shown on a ready dataset")
+			assert.NotContains(t, out, "Findings for", "list text does not print findings")
+		})
+	})
+
+	t.Run("get", func(t *testing.T) {
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			var buf bytes.Buffer
+			config.Out = &buf
+			config.Args = []string{"broken"}
+			got := failed
+			tm.harbor.EXPECT().GetDataset("broken").Return(&got, nil)
+
+			require.NoError(t, RunHarborDatasetGet(config))
+
+			out := buf.String()
+			assert.Contains(t, out, "dataset.toml: name is required")
+			assert.Contains(t, out, "Findings for broken:")
+			assert.Contains(t, out, "dataset-name")
+			assert.Contains(t, out, "dataset.toml")
+			assert.Contains(t, out, "name is required")
+		})
+	})
+
+	t.Run("get json includes error and findings without the findings table", func(t *testing.T) {
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			var buf bytes.Buffer
+			config.Out = &buf
+			withHarborOutput(t, "json")
+			config.Args = []string{"broken"}
+			got := failed
+			tm.harbor.EXPECT().GetDataset("broken").Return(&got, nil)
+
+			require.NoError(t, RunHarborDatasetGet(config))
+
+			assert.NotContains(t, buf.String(), "Findings for")
+			var decoded do.HarborDataset
+			require.NoError(t, json.Unmarshal(buf.Bytes(), &decoded))
+			assert.Equal(t, "dataset.toml: name is required", decoded.Error)
+			require.Len(t, decoded.Findings, 1)
+			assert.Equal(t, "dataset-name", decoded.Findings[0].Rule)
+		})
+	})
+}
+
+func TestSortHarborDatasetsNewestFirst(t *testing.T) {
+	createdOld := time.Date(2026, 11, 23, 0, 0, 0, 0, time.UTC)
+	createdNew := time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC)
+	updated := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	published := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	datasets := []do.HarborDataset{
+		{Name: "b", CreatedAt: &createdOld},
+		{Name: "a", CreatedAt: &createdOld},
+		{Name: "new", CreatedAt: &createdNew},
+		{Name: "fallback-updated", UpdatedAt: &updated},
+		{Name: "fallback-published", PublishedAt: &published},
+		{Name: "undated"},
+	}
+
+	sortHarborDatasetsNewestFirst(datasets)
+
+	names := make([]string, len(datasets))
+	for i, d := range datasets {
+		names[i] = d.Name
+	}
+	assert.Equal(t, []string{"new", "fallback-updated", "a", "b", "fallback-published", "undated"}, names)
+}
+
+func TestRunHarborDatasetListFillsReadyTasksAndSorts(t *testing.T) {
+	older := time.Date(2026, 11, 23, 11, 22, 52, 0, time.UTC)
+	newer := time.Date(2026, 12, 2, 8, 22, 20, 0, time.UTC)
+	mid := time.Date(2026, 12, 1, 16, 2, 45, 0, time.UTC)
+
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		var buf bytes.Buffer
+		config.Out = &buf
+		prev := Output
+		Output = "json"
+		t.Cleanup(func() { Output = prev })
+
+		tm.harbor.EXPECT().ListDatasets("").Return([]do.HarborDataset{
+			{UUID: "old", Name: "broken-count", Status: do.HarborDatasetFailed, CreatedAt: &older},
+			{UUID: "mid", Name: "fso847", Status: do.HarborDatasetReady, CreatedAt: &mid},
+			{UUID: "new", Name: "spaces-key", Status: do.HarborDatasetReady, CreatedAt: &newer},
+		}, nil)
+		tm.harbor.EXPECT().GetDataset("fso847").Return(&do.HarborDataset{
+			UUID: "mid", Name: "fso847", Status: do.HarborDatasetReady,
+			Tasks: []do.HarborDatasetTask{{Name: "a"}, {Name: "b"}, {Name: "c"}, {Name: "d"}, {Name: "e"}},
+		}, nil)
+		tm.harbor.EXPECT().GetDataset("spaces-key").Return(&do.HarborDataset{
+			UUID: "new", Name: "spaces-key", Status: do.HarborDatasetReady,
+			Tasks: []do.HarborDatasetTask{{Name: "only"}},
+		}, nil)
+
+		require.NoError(t, RunHarborDatasetList(config))
+
+		var got []do.HarborDataset
+		require.NoError(t, json.Unmarshal(buf.Bytes(), &got))
+		require.Len(t, got, 3)
+		assert.Equal(t, []string{"spaces-key", "fso847", "broken-count"}, []string{got[0].Name, got[1].Name, got[2].Name})
+		assert.Len(t, got[0].Tasks, 1)
+		assert.Len(t, got[1].Tasks, 5)
+		assert.Empty(t, got[2].Tasks)
+	})
+}
+
+func TestFillHarborDatasetTasks(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		tm.harbor.EXPECT().GetDataset("ready").Return(&do.HarborDataset{
+			UUID: "ready-1", Tasks: []do.HarborDatasetTask{{Name: "one"}},
+		}, nil)
+		tm.harbor.EXPECT().GetDataset("again").Return(nil, errors.New("boom"))
+		tm.harbor.EXPECT().GetDataset("other-version").Return(&do.HarborDataset{
+			UUID: "server", Tasks: []do.HarborDatasetTask{{Name: "nope"}},
+		}, nil)
+		tm.harbor.EXPECT().GetDataset("empty").Return(&do.HarborDataset{UUID: "empty-1"}, nil)
+
+		datasets := []do.HarborDataset{
+			{Name: "failed", Status: do.HarborDatasetFailed},
+			{UUID: "ready-1", Name: "ready", Status: do.HarborDatasetReady},
+			{UUID: "ready-1", Name: "ready", Status: do.HarborDatasetReady},
+			{Name: "again", Status: do.HarborDatasetReady},
+			{UUID: "row", Name: "other-version", Status: do.HarborDatasetReady},
+			{UUID: "empty-1", Name: "empty", Status: do.HarborDatasetReady},
+		}
+		fillHarborDatasetTasks(config, datasets)
+
+		assert.Nil(t, datasets[0].Tasks, "failed rows are not looked up")
+		assert.Len(t, datasets[1].Tasks, 1)
+		assert.Len(t, datasets[2].Tasks, 1, "a second row of the same version reuses the lookup")
+		assert.Nil(t, datasets[3].Tasks, "a failed lookup stays unknown")
+		assert.Nil(t, datasets[4].Tasks, "a different version stays unknown")
+		assert.NotNil(t, datasets[5].Tasks, "a successful lookup with no tasks is a known zero")
+		assert.Empty(t, datasets[5].Tasks)
+	})
+}
+
+func TestRunHarborDatasetListContinuesWhenTaskLookupFails(t *testing.T) {
+	created := time.Date(2026, 12, 2, 8, 22, 20, 0, time.UTC)
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		var buf bytes.Buffer
+		config.Out = &buf
+		prev := Output
+		Output = "json"
+		t.Cleanup(func() { Output = prev })
+
+		tm.harbor.EXPECT().ListDatasets("").Return([]do.HarborDataset{
+			{UUID: "ready", Name: "ready-one", Status: do.HarborDatasetReady, CreatedAt: &created},
+		}, nil)
+		tm.harbor.EXPECT().GetDataset("ready-one").Return(nil, errors.New("boom"))
+
+		require.NoError(t, RunHarborDatasetList(config))
+
+		var got []do.HarborDataset
+		require.NoError(t, json.Unmarshal(buf.Bytes(), &got))
+		require.Len(t, got, 1)
+		assert.Equal(t, "ready-one", got[0].Name)
+		assert.Empty(t, got[0].Tasks)
 	})
 }
 
