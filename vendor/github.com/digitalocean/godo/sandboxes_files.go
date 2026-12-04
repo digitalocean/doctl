@@ -1,23 +1,15 @@
 package godo
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 )
-
-// SandboxFileMaxBytes is the largest file or archive that UploadFile and
-// DownloadFile transfer in one call: 50 MiB.
-const SandboxFileMaxBytes = 50 << 20
 
 // sandboxFileRetryDelays are the waits before each retry of an upload or
 // download that the sandbox answered with 503 (too many concurrent
@@ -66,40 +58,6 @@ type SandboxFileEntry struct {
 	SymlinkTarget string `json:"symlink_target,omitempty"`
 }
 
-// SandboxFileUploadRequest is the request of UploadFile.
-type SandboxFileUploadRequest struct {
-	// Path is where to write the file or, when IsArchive is set, the directory
-	// to extract the archive into. It is required.
-	Path string
-	// Body is the file content, or a tar archive when IsArchive is set. It is
-	// read into memory, so a 503 can be retried, and must not be larger than
-	// SandboxFileMaxBytes. A nil Body writes an empty file.
-	Body io.Reader
-	// IsArchive means Body is a tar archive to extract at Path.
-	IsArchive bool
-	// SHA256 is the lowercase hex SHA-256 of Body. When set, it is sent as the
-	// X-Content-Sha256 header and the sandbox checks it after the write.
-	SHA256 string
-}
-
-// SandboxFileUpload is the result of UploadFile.
-type SandboxFileUpload struct {
-	// Path is the absolute path the file was written to.
-	Path string `json:"path"`
-	// BytesWritten is the number of bytes written. The API encodes it as a
-	// string.
-	BytesWritten int64 `json:"bytes_written,omitempty,string"`
-}
-
-// SandboxFileDownloadRequest is the request of DownloadFile.
-type SandboxFileDownloadRequest struct {
-	// Path is the file or directory to download. It is required.
-	Path string
-	// AsArchive downloads Path as a tar archive. It is required to download a
-	// directory.
-	AsArchive bool
-}
-
 // SandboxDirectoryCreated is the result of MakeDirectory.
 type SandboxDirectoryCreated struct {
 	// Created is false when the directory already existed.
@@ -118,117 +76,6 @@ func sandboxFilesPath(sandboxID, action string, query url.Values) string {
 		p += "?" + query.Encode()
 	}
 	return p
-}
-
-// UploadFile writes a file to a sandbox, or extracts a tar archive into a
-// directory when IsArchive is set. Missing parent directories are created. A
-// 503 (too many concurrent transfers) is retried up to 3 times unless the
-// client was built with RetryConfig, which already retries it.
-func (s *SandboxesServiceOp) UploadFile(ctx context.Context, sandboxID string, upload *SandboxFileUploadRequest) (*SandboxFileUpload, *Response, error) {
-	if sandboxID == "" {
-		return nil, nil, errors.New("sandboxes: sandbox id is required")
-	}
-	if upload == nil || upload.Path == "" {
-		return nil, nil, errors.New("sandboxes: path is required")
-	}
-	var data []byte
-	if upload.Body != nil {
-		var err error
-		data, err = io.ReadAll(io.LimitReader(upload.Body, SandboxFileMaxBytes+1))
-		if err != nil {
-			return nil, nil, fmt.Errorf("sandboxes: reading the upload body: %w", err)
-		}
-		if len(data) > SandboxFileMaxBytes {
-			return nil, nil, fmt.Errorf("sandboxes: the upload body is larger than %d bytes", SandboxFileMaxBytes)
-		}
-	}
-	q := url.Values{}
-	q.Set("path", upload.Path)
-	if upload.IsArchive {
-		q.Set("is_archive", "true")
-	}
-	path := sandboxFilesPath(sandboxID, "upload", q)
-
-	var out *SandboxFileUpload
-	resp, err := s.transferWithRetry(ctx, func() (*Response, error) {
-		req, err := s.client.NewRequest(ctx, http.MethodPost, path, nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Body = io.NopCloser(bytes.NewReader(data))
-		req.ContentLength = int64(len(data))
-		req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(data)), nil }
-		req.Header.Set("Content-Type", "application/octet-stream")
-		if upload.SHA256 != "" {
-			req.Header.Set(workspaceContentSHA256Header, upload.SHA256)
-		}
-		out = new(SandboxFileUpload)
-		return s.client.Do(ctx, req, out)
-	})
-	if err != nil {
-		return nil, resp, err
-	}
-	return out, resp, nil
-}
-
-// DownloadFile reads a file from a sandbox, or a file or directory as a tar
-// archive when AsArchive is set. It strips the integrity footer the API
-// appends and checks the payload against its SHA-256; a missing footer or a
-// mismatch is an error. A 503 (too many concurrent transfers) is retried up to
-// 3 times unless the client was built with RetryConfig, which already retries
-// it. The response headers X-Workspace-Is-Archive and X-Workspace-Size-Bytes
-// are on the returned Response.
-func (s *SandboxesServiceOp) DownloadFile(ctx context.Context, sandboxID string, download *SandboxFileDownloadRequest) ([]byte, *Response, error) {
-	if sandboxID == "" {
-		return nil, nil, errors.New("sandboxes: sandbox id is required")
-	}
-	if download == nil || download.Path == "" {
-		return nil, nil, errors.New("sandboxes: path is required")
-	}
-	q := url.Values{}
-	q.Set("path", download.Path)
-	if download.AsArchive {
-		q.Set("as_archive", "true")
-	}
-	path := sandboxFilesPath(sandboxID, "download", q)
-
-	var buf *bytes.Buffer
-	resp, err := s.transferWithRetry(ctx, func() (*Response, error) {
-		req, err := s.client.NewRequest(ctx, http.MethodGet, path, nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("Accept", "application/octet-stream")
-		buf = new(bytes.Buffer)
-		return s.client.Do(ctx, req, buf)
-	})
-	if err != nil {
-		return nil, resp, err
-	}
-	payload, err := verifySandboxDownload(buf.Bytes())
-	if err != nil {
-		return nil, resp, err
-	}
-	return payload, resp, nil
-}
-
-// verifySandboxDownload strips the DOWSSHA1 integrity footer from a download
-// body and checks the payload against the SHA-256 in it.
-func verifySandboxDownload(body []byte) ([]byte, error) {
-	if len(body) < workspaceDownloadFooterLen {
-		return nil, errors.New("sandboxes: the download is missing its integrity footer")
-	}
-	split := len(body) - workspaceDownloadFooterLen
-	want, ok := parseWorkspaceDownloadFooter(body[split:])
-	if !ok {
-		return nil, errors.New("sandboxes: the download has an invalid integrity footer")
-	}
-	payload := body[:split]
-	sum := sha256.Sum256(payload)
-	if got := hex.EncodeToString(sum[:]); got != strings.ToLower(want) {
-		return nil, fmt.Errorf("sandboxes: the download failed its integrity check: SHA-256 is %s, the footer says %s", got, want)
-	}
-	return payload, nil
 }
 
 // transferWithRetry runs a file transfer and retries it when the sandbox
