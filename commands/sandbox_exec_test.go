@@ -33,10 +33,14 @@ import (
 type fakeExecStream struct {
 	events []*godo.SandboxExecEvent
 	closed bool
+	err    error // returned once the events run out; io.EOF if nil
 }
 
 func (f *fakeExecStream) Next() (*godo.SandboxExecEvent, error) {
 	if len(f.events) == 0 {
+		if f.err != nil {
+			return nil, f.err
+		}
 		return nil, io.EOF
 	}
 	ev := f.events[0]
@@ -227,4 +231,29 @@ func TestSandboxExecTTYRequestsAPTYAndResizes(t *testing.T) {
 		assert.NotNil(t, resize)
 		assert.Equal(t, "$ ", out.String())
 	})
+}
+
+func TestSandboxExecExits124WhenTheSandboxGoesSilentPastTheTimeout(t *testing.T) {
+	timeoutErr := &godo.SandboxExecTimeoutError{TimeoutSeconds: 5}
+	cases := map[string]func(tm *tcMocks){
+		"on start": func(tm *tcMocks) {
+			tm.sandboxes.EXPECT().StartExec(gomock.Any(), testSandboxID, gomock.Any()).Return(nil, timeoutErr)
+		},
+		"mid stream": func(tm *tcMocks) {
+			tm.sandboxes.EXPECT().StartExec(gomock.Any(), testSandboxID, gomock.Any()).
+				Return(&fakeExecStream{events: []*godo.SandboxExecEvent{execOut("a")}, err: timeoutErr}, nil)
+		},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+				config.Args = []string{testSandboxID, "sleep", "30"}
+				setup(tm)
+				err := RunSandboxExec(config)
+				var ec *ExitCodeError
+				require.ErrorAs(t, err, &ec)
+				assert.Equal(t, 124, ec.Code)
+			})
+		})
+	}
 }

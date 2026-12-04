@@ -7,7 +7,77 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sync/atomic"
+	"time"
 )
+
+// SandboxExecGrace is how long past an exec's own timeout the client waits for
+// the sandbox to send anything before it gives up with a
+// *SandboxExecTimeoutError. The API is expected to end the stream at the
+// timeout; the grace covers its own lag. An exec without a timeout has no
+// client deadline.
+const SandboxExecGrace = 15 * time.Second
+
+// sandboxExecGrace is SandboxExecGrace; tests shorten it.
+var sandboxExecGrace = SandboxExecGrace
+
+// SandboxExecTimeoutError is returned when an exec with TimeoutSeconds set got
+// nothing from the sandbox for TimeoutSeconds plus SandboxExecGrace. The
+// command may still be running in the sandbox.
+type SandboxExecTimeoutError struct {
+	TimeoutSeconds int64
+}
+
+func (e *SandboxExecTimeoutError) Error() string {
+	return fmt.Sprintf("sandboxes: the sandbox sent nothing %s after the command's %d s timeout, so the call gave up; the command may still be running",
+		SandboxExecGrace, e.TimeoutSeconds)
+}
+
+// Timeout reports true so the error satisfies net.Error-style checks.
+func (*SandboxExecTimeoutError) Timeout() bool { return true }
+
+// execWatchdog cancels the exec request when nothing has arrived for the
+// timeout plus the grace. Each event, keepalives included, restarts the wait.
+// It also ends the retries of a request the gateway keeps answering with 5xx.
+type execWatchdog struct {
+	seconds int64
+	d       time.Duration
+	timer   *time.Timer
+	cancel  context.CancelFunc
+	fired   atomic.Bool
+}
+
+func newExecWatchdog(ctx context.Context, seconds int64) (context.Context, *execWatchdog) {
+	ctx, cancel := context.WithCancel(ctx)
+	w := &execWatchdog{seconds: seconds, d: time.Duration(seconds)*time.Second + sandboxExecGrace, cancel: cancel}
+	w.timer = time.AfterFunc(w.d, func() {
+		w.fired.Store(true)
+		cancel()
+	})
+	return ctx, w
+}
+
+// err returns the timeout error when the watchdog fired, else err.
+func (w *execWatchdog) err(err error) error {
+	if w != nil && w.fired.Load() {
+		return &SandboxExecTimeoutError{TimeoutSeconds: w.seconds}
+	}
+	return err
+}
+
+func (w *execWatchdog) reset() {
+	if w != nil {
+		w.timer.Reset(w.d)
+	}
+}
+
+// stop ends the watchdog and releases the request context.
+func (w *execWatchdog) stop() {
+	if w != nil {
+		w.timer.Stop()
+		w.cancel()
+	}
+}
 
 // SandboxExecPTY turns a PTY on for an exec. Zero fields use the defaults:
 // 24 rows, 80 columns and xterm-256color.
@@ -81,16 +151,27 @@ type SandboxExecEvent struct {
 type SandboxExecStream struct {
 	body io.ReadCloser
 	dec  *json.Decoder
+	wd   *execWatchdog
 }
 
 // Next returns the next event, or io.EOF when the stream ends. A stream error
-// is returned as *SandboxCommandStreamError.
+// is returned as *SandboxCommandStreamError. When the exec has a timeout and
+// the sandbox sends nothing for that long plus SandboxExecGrace, it returns a
+// *SandboxExecTimeoutError.
 func (s *SandboxExecStream) Next() (*SandboxExecEvent, error) {
-	return nextSandboxStreamEvent[SandboxExecEvent](s.dec)
+	ev, err := nextSandboxStreamEvent[SandboxExecEvent](s.dec)
+	if err != nil {
+		return nil, s.wd.err(err)
+	}
+	s.wd.reset()
+	return ev, nil
 }
 
 // Close closes the stream. The process may keep running.
-func (s *SandboxExecStream) Close() error { return s.body.Close() }
+func (s *SandboxExecStream) Close() error {
+	s.wd.stop()
+	return s.body.Close()
+}
 
 func sandboxExecPath(sandboxID string) string {
 	return fmt.Sprintf("%s/%s/exec", sandboxesBasePath, sandboxID)
@@ -111,16 +192,23 @@ func (s *SandboxesServiceOp) StartExec(ctx context.Context, sandboxID string, st
 	if start == nil || (len(start.Argv) == 0 && start.PTY == nil) {
 		return nil, nil, errors.New("sandboxes: argv is required unless pty is set")
 	}
+	var wd *execWatchdog
+	if start.TimeoutSeconds > 0 {
+		ctx, wd = newExecWatchdog(ctx, start.TimeoutSeconds)
+	}
 	req, err := s.client.NewRequest(ctx, http.MethodPost, sandboxExecPath(sandboxID), start)
 	if err != nil {
+		wd.stop()
 		return nil, nil, err
 	}
 	req.Header.Set("Accept", "application/json")
 	resp, err := s.client.DoStream(ctx, req)
 	if err != nil {
-		return nil, resp, err
+		wd.stop()
+		return nil, resp, wd.err(err)
 	}
-	return &SandboxExecStream{body: resp.Body, dec: json.NewDecoder(resp.Body)}, resp, nil
+	wd.reset()
+	return &SandboxExecStream{body: resp.Body, dec: json.NewDecoder(resp.Body), wd: wd}, resp, nil
 }
 
 // WriteExecStdin writes to the stdin of an exec started with KeepStdinOpen or
