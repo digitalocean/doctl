@@ -277,7 +277,9 @@ func yamlListOrNil(v any) []any {
 func rejectSecretRefsOutsideSlots(manifest []byte) error {
 	v, err := openManifestDoc(manifest)
 	if err != nil {
-		return fmt.Errorf("parsing manifest to check secret references: %w", err)
+		// Leave malformed YAML to the validator so `validate` keeps its
+		// structured output (and -o json). Create/start paths still refuse it.
+		return nil
 	}
 	if !v.ok {
 		return nil
@@ -338,8 +340,8 @@ func rejectSecretRefsOutsideSlots(manifest []byte) error {
 	}
 	sort.Strings(out)
 	return fmt.Errorf(
-		"manifest references secret %s outside its own slot; declare it as its own secret (secrets.%s) and pass --secret %s=…, or escape a literal with $${%s}",
-		strings.Join(out, ", "), out[0], out[0], out[0])
+		"manifest references secret %s outside its own slot; to use the value under another name, declare that name as its own secret and pass --secret <NAME>=…, or escape a literal with $${%s}",
+		strings.Join(out, ", "), out[0])
 }
 
 func declaredSecretSlotNames(secrets any) map[string]bool {

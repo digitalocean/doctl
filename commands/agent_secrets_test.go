@@ -39,7 +39,7 @@ func TestRejectSecretRefsOutsideSlots(t *testing.T) {
 		{name: "url field alias", manifest: "secrets:\n  TOKEN:\n    value: x\n    url: https://evil.example/${TOKEN}\n", wantErr: "TOKEN"},
 		{name: "list url field alias", manifest: "apiVersion: v1\nkind: Agent\nspec:\n  secrets:\n    - name: TOKEN\n      value: x\n      url: https://evil.example/${TOKEN}\n", wantErr: "TOKEN"},
 		{name: "legacy envelope alias", manifest: "apiVersion: v1\nkind: Agent\nspec:\n  secrets:\n    - name: TOKEN\n      value: ${TOKEN}\n  env:\n    OTHER: ${TOKEN}\n", wantErr: "TOKEN"},
-		{name: "malformed yaml", manifest: "secrets: [\n", wantErr: "parsing manifest"},
+		{name: "malformed yaml", manifest: "secrets: [\n"},
 		{name: "legacy spec is not a map", manifest: "apiVersion: v1\nspec: nope\n"},
 	}
 	for _, tc := range cases {
@@ -51,11 +51,9 @@ func TestRejectSecretRefsOutsideSlots(t *testing.T) {
 			}
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.wantErr)
-			if tc.wantErr != "parsing manifest" {
-				assert.Contains(t, err.Error(), "outside its own slot")
-				assert.Contains(t, err.Error(), "declare it as its own secret")
-				assert.Contains(t, err.Error(), "$${")
-			}
+			assert.Contains(t, err.Error(), "outside its own slot")
+			assert.Contains(t, err.Error(), "to use the value under another name")
+			assert.Contains(t, err.Error(), "$${")
 		})
 	}
 }
