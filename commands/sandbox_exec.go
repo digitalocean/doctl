@@ -45,7 +45,7 @@ func addSandboxExecCmd(parent *Command) {
 		"An environment variable for the command, in `KEY=VALUE` form. Repeatable")
 	AddIntFlag(cmdExec, doctl.ArgSandboxTimeout, "", 0, "Kill the command after this many seconds. Zero means no timeout")
 	AddBoolFlag(cmdExec, doctl.ArgSandboxStdin, "", false, "Send this terminal's standard input to the command")
-	AddBoolFlag(cmdExec, doctl.ArgSandboxTTY, "", false, "Run the command on a pseudo-terminal and forward this terminal in raw mode. Implies `--stdin`")
+	AddBoolFlag(cmdExec, doctl.ArgSandboxTTY, "", false, "Run the command on a pseudo-terminal and forward this terminal in raw mode. Implies --stdin")
 	cmdExec.Example = "The following example runs a shell command: doctl sandbox exec 01a0ef1a-d873-793d-ae6a-5dd6239be62a -- bash -lc 'echo hello'\n\n" +
 		"The following example pipes a file to a command: cat data.txt | doctl sandbox exec 01a0ef1a-d873-793d-ae6a-5dd6239be62a --stdin -- wc -l\n\n" +
 		"The following example opens an interactive shell: doctl sandbox exec 01a0ef1a-d873-793d-ae6a-5dd6239be62a --tty"
