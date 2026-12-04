@@ -65,7 +65,7 @@ func TestSandboxCommandGroupNames(t *testing.T) {
 			for _, c := range sub.Commands() {
 				names = append(names, c.Name())
 			}
-			assert.ElementsMatch(t, []string{"attach", "kill", "list"}, names)
+			assert.ElementsMatch(t, []string{"attach", "kill", "list", "run"}, names)
 		}
 	}
 }
@@ -140,4 +140,81 @@ func TestStreamSandboxCommandPropagatesStreamErrors(t *testing.T) {
 		_, err := streamSandboxCommand(context.Background(), config.Sandboxes(), testSandboxID, 1, io.Discard, io.Discard)
 		assert.EqualError(t, err, "denied")
 	})
+}
+
+func TestSandboxCommandRun(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		var out bytes.Buffer
+		config.Out = &out
+		config.Args = []string{testSandboxID, "ls", "-la"}
+		config.Doit.Set(config.NS, doctl.ArgSandboxCwd, "/workspace")
+		config.Doit.Set(config.NS, doctl.ArgSandboxEnv, []string{"A=b"})
+		config.Doit.Set(config.NS, doctl.ArgSandboxTimeout, 30)
+		tm.sandboxes.EXPECT().StartCommandWait(gomock.Any(), testSandboxID, &godo.SandboxCommandStartRequest{
+			Cmd: "ls", Args: []string{"-la"}, Cwd: "/workspace", EnvVars: map[string]string{"A": "b"}, TimeoutSeconds: 30,
+		}).Return(&godo.SandboxCommandResult{Stdout: []byte("hi\n")}, nil)
+
+		require.NoError(t, RunSandboxCommandRun(config))
+		assert.Equal(t, "hi\n", out.String())
+	})
+}
+
+func TestSandboxCommandRunExitCodeAndNotes(t *testing.T) {
+	var so, se bytes.Buffer
+	err := writeSandboxCommandResult(&godo.SandboxCommandResult{
+		Stdout: []byte("o"), Stderr: []byte("e"), ExitCode: 3, TimedOut: true, StdoutTruncated: true, StderrTruncated: true,
+	}, &so, &se)
+	assert.EqualError(t, err, "command exited with code 3")
+	assert.Equal(t, "o", so.String())
+	assert.Contains(t, se.String(), "e")
+	assert.Contains(t, se.String(), "timed out")
+	assert.Contains(t, se.String(), "standard output was truncated")
+	assert.Contains(t, se.String(), "standard error was truncated")
+}
+
+func TestSandboxCommandRunValidation(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Args = []string{testSandboxID}
+		assert.Error(t, RunSandboxCommandRun(config))
+
+		config.Args = []string{testSandboxID, "ls"}
+		for _, v := range []int{-1, 901} {
+			config.Doit.Set(config.NS, doctl.ArgSandboxTimeout, v)
+			assert.ErrorContains(t, RunSandboxCommandRun(config), "invalid --timeout")
+		}
+		config.Doit.Set(config.NS, doctl.ArgSandboxTimeout, 0)
+		config.Doit.Set(config.NS, doctl.ArgSandboxEnv, []string{"bad"})
+		assert.Error(t, RunSandboxCommandRun(config))
+	})
+}
+
+func TestSandboxCommandRunUnsupportedHint(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Args = []string{testSandboxID, "ls"}
+		tm.sandboxes.EXPECT().StartCommandWait(gomock.Any(), testSandboxID, gomock.Any()).
+			Return(nil, errors.New("400 wait=true is unavailable for this sandbox; upgrade the guest image and ensure the data plane supports wait"))
+		err := RunSandboxCommandRun(config)
+		assert.EqualError(t, err, "this sandbox does not support wait=true yet; use `doctl sandbox exec` instead")
+
+		tm.sandboxes.EXPECT().StartCommandWait(gomock.Any(), testSandboxID, gomock.Any()).Return(nil, errors.New("boom"))
+		assert.EqualError(t, RunSandboxCommandRun(config), "boom")
+	})
+}
+
+func TestSandboxCommandRunFlags(t *testing.T) {
+	for _, sub := range Sandbox().Commands() {
+		if sub.Name() != "command" {
+			continue
+		}
+		for _, c := range sub.Commands() {
+			if c.Name() == "run" {
+				assert.Equal(t, []string{"r"}, c.Aliases)
+				for _, f := range []string{"cwd", "env", "timeout"} {
+					assert.NotNil(t, c.Flags().Lookup(f), f)
+				}
+				return
+			}
+		}
+	}
+	t.Fatal("run not found")
 }

@@ -471,6 +471,21 @@ func (mr *MockSandboxesServiceMockRecorder) StartCommand(sandboxID, req any) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StartCommand", reflect.TypeOf((*MockSandboxesService)(nil).StartCommand), sandboxID, req)
 }
 
+// StartCommandWait mocks base method.
+func (m *MockSandboxesService) StartCommandWait(ctx context.Context, sandboxID string, req *godo.SandboxCommandStartRequest) (*godo.SandboxCommandResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "StartCommandWait", ctx, sandboxID, req)
+	ret0, _ := ret[0].(*godo.SandboxCommandResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// StartCommandWait indicates an expected call of StartCommandWait.
+func (mr *MockSandboxesServiceMockRecorder) StartCommandWait(ctx, sandboxID, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StartCommandWait", reflect.TypeOf((*MockSandboxesService)(nil).StartCommandWait), ctx, sandboxID, req)
+}
+
 // StartExec mocks base method.
 func (m *MockSandboxesService) StartExec(ctx context.Context, sandboxID string, req *godo.SandboxExecStartRequest) (do.SandboxExecStream, error) {
 	m.ctrl.T.Helper()

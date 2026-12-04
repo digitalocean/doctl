@@ -180,6 +180,53 @@ func (s *SandboxesServiceOp) StartCommand(ctx context.Context, sandboxID string,
 	return *root.PID, resp, nil
 }
 
+// SandboxCommandWaitMaxTimeoutSeconds is the largest TimeoutSeconds the API
+// accepts for StartCommandWait.
+const SandboxCommandWaitMaxTimeoutSeconds = 900
+
+// SandboxCommandWaitDefaultTimeoutSeconds is the timeout the API applies to
+// StartCommandWait when TimeoutSeconds is zero.
+const SandboxCommandWaitDefaultTimeoutSeconds = 60
+
+// SandboxCommandResult is the outcome of StartCommandWait.
+type SandboxCommandResult struct {
+	PID int64 `json:"pid"`
+	// Stdout and Stderr are base64-decoded. Each is capped at 1 MiB.
+	Stdout   []byte `json:"stdout,omitempty"`
+	Stderr   []byte `json:"stderr,omitempty"`
+	ExitCode int32  `json:"exit_code"`
+	// TimedOut is true when the timeout expired and the process was killed.
+	TimedOut        bool `json:"timed_out"`
+	StdoutTruncated bool `json:"stdout_truncated"`
+	StderrTruncated bool `json:"stderr_truncated"`
+}
+
+// StartCommandWait starts a command with wait=true and blocks until it exits,
+// returning its captured output and exit code in one request. TimeoutSeconds
+// zero means 60; above 900 is rejected. A command that exits at once is fine,
+// unlike StartCommand followed by StreamCommand.
+func (s *SandboxesServiceOp) StartCommandWait(ctx context.Context, sandboxID string, start *SandboxCommandStartRequest) (*SandboxCommandResult, *Response, error) {
+	if sandboxID == "" {
+		return nil, nil, errors.New("sandboxes: sandbox id is required")
+	}
+	if start == nil || start.Cmd == "" {
+		return nil, nil, errors.New("sandboxes: command is required")
+	}
+	if start.TimeoutSeconds < 0 || start.TimeoutSeconds > SandboxCommandWaitMaxTimeoutSeconds {
+		return nil, nil, fmt.Errorf("sandboxes: timeout_seconds must be between 0 and %d when waiting", SandboxCommandWaitMaxTimeoutSeconds)
+	}
+	req, err := s.client.NewRequest(ctx, http.MethodPost, sandboxCommandsPath(sandboxID)+"?wait=true", start)
+	if err != nil {
+		return nil, nil, err
+	}
+	root := new(SandboxCommandResult)
+	resp, err := s.client.Do(ctx, req, root)
+	if err != nil {
+		return nil, resp, err
+	}
+	return root, resp, nil
+}
+
 // StreamCommand attaches to a running command and streams its events. The
 // stream stays open until the command exits or ctx ends. An unknown or exited
 // pid returns a 404 *ErrorResponse.
