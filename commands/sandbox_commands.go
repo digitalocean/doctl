@@ -109,7 +109,7 @@ func RunSandboxCommandAttach(c *CmdConfig) error {
 		return err
 	}
 	if code != 0 {
-		return fmt.Errorf("command exited with code %d", code)
+		return &ExitCodeError{Code: int(code)}
 	}
 	return nil
 }
@@ -268,7 +268,7 @@ func writeSandboxCommandResult(res *godo.SandboxCommandResult, stdout, stderr io
 		fmt.Fprintln(stderr, "note: standard error was truncated")
 	}
 	if res.ExitCode != 0 {
-		return fmt.Errorf("command exited with code %d", res.ExitCode)
+		return &ExitCodeError{Code: int(res.ExitCode)}
 	}
 	return nil
 }

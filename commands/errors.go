@@ -355,8 +355,37 @@ type outputError struct {
 	NextStep  string `json:"next_step,omitempty"`
 }
 
+// ExitCodeError makes doctl exit with Code and print nothing, so a command that
+// runs something else can pass that program's exit status on to the caller.
+type ExitCodeError struct {
+	Code int
+}
+
+func (e *ExitCodeError) Error() string {
+	return fmt.Sprintf("command exited with code %d", e.Code)
+}
+
+// exitStatus maps a guest exit code to a valid process status. Codes outside
+// 1-255 (a signal death can be reported as a negative number) become 1, so a
+// failure never turns into a success.
+func exitStatus(code int) int {
+	if code < 1 || code > 255 {
+		return exitGeneralError
+	}
+	return code
+}
+
+// exitProcess ends the process; tests replace it.
+var exitProcess = os.Exit
+
 func checkErr(err error) {
 	if err == nil {
+		return
+	}
+
+	var ec *ExitCodeError
+	if errors.As(err, &ec) {
+		exitProcess(exitStatus(ec.Code))
 		return
 	}
 
