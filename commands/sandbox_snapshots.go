@@ -53,7 +53,7 @@ func addSandboxSnapshotCmds(parent *Command) {
 	AddStringFlag(cmdCreate, doctl.ArgSandboxSnapshotName, "", "",
 		"A name for the snapshot: 1 to 63 characters, lowercase letters, digits and hyphens")
 	AddStringFlag(cmdCreate, doctl.ArgSandboxSnapshotTTL, "", "",
-		"How long to keep the snapshot, as a duration such as `168h`. When unset, the platform default applies")
+		"How long to keep the snapshot, as a duration such as 168h. When unset, the platform default applies")
 	AddWaitFlagsWithTimeout(cmdCreate, false, "Wait for the snapshot to be complete before returning", 15*time.Minute)
 	cmdCreate.Example = "The following example snapshots a sandbox, keeps the snapshot for a week and waits for it: " +
 		"doctl sandbox snapshot create 01a0ef1a-d873-793d-ae6a-5dd6239be62a --name my-snapshot --ttl 168h --wait"

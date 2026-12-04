@@ -56,7 +56,7 @@ func Sandbox() *Command {
 	AddStringFlag(cmdSandboxCreate, doctl.ArgSizeSlug, "", defaultSandboxSize,
 		"The size slug of the sandbox. It must be an enabled size")
 	AddBoolFlag(cmdSandboxCreate, doctl.ArgSandboxAllowInternetAccess, "", true,
-		"Let the sandbox reach the internet. Pass `--allow-internet-access=false` to limit it to the platform file-transfer host")
+		"Let the sandbox reach the internet. Pass --allow-internet-access=false to limit it to the platform file-transfer host")
 	AddStringArrayFlag(cmdSandboxCreate, doctl.ArgSandboxEnv, "", nil,
 		"An environment variable for the sandbox, in `KEY=VALUE` form. Repeatable. The values are secrets and are never shown")
 	AddStringArrayFlag(cmdSandboxCreate, doctl.ArgSandboxMount, "", nil,
@@ -66,7 +66,7 @@ func Sandbox() *Command {
 		"Start from a COMPLETE snapshot of your team. --size must match the snapshot's source sandbox and --env cannot be used")
 	AddStringFlag(cmdSandboxCreate, doctl.ArgSandboxWorkspaceID, "", "",
 		"Attach this persistent workspace, which must be available. Its files appear under /workspace and outlive the sandbox. "+
-			"Create one with `doctl sandbox workspace create`. Cannot be used with --restore-from-snapshot or --mount")
+			"Create one with doctl sandbox workspace create. Cannot be used with --restore-from-snapshot or --mount")
 	AddStringArrayFlag(cmdSandboxCreate, doctl.ArgSandboxAllowHost, "", nil,
 		"A host the sandbox may reach, such as api.github.com or *.example.com. Repeatable. Turns on a default-deny proxy. Set at create time only")
 	AddStringArrayFlag(cmdSandboxCreate, doctl.ArgSandboxAllowIP, "", nil,
@@ -90,7 +90,7 @@ func Sandbox() *Command {
 		"Lists the sandboxes on your account. Use `--state` to show only running, paused or creating sandboxes.",
 		Writer, aliasOpt("ls"), displayerType(&displayers.Sandbox{}))
 	AddStringFlag(cmdSandboxList, doctl.ArgSandboxState, "", "",
-		"Show only sandboxes in this state: `running`, `paused` or `creating`")
+		"Show only sandboxes in this state: running, paused or creating")
 	cmdSandboxList.Example = "The following example lists the running sandboxes: doctl sandbox list --state running"
 
 	cmdSandboxGet := CmdBuilder(cmd, RunSandboxGet, "get <sandbox-id>",
