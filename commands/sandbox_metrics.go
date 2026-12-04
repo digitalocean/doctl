@@ -28,8 +28,9 @@ import (
 	"github.com/digitalocean/godo"
 )
 
-// sandboxInsightsRegion is the Insights cell QueryRange uses for sandbox
-// hostmetrics. Guest hostmetrics for this fleet are stored in mem1.
+// sandboxInsightsRegion matches godo/sandbox.DefaultInsightsRegion. Guest
+// hostmetrics for this fleet are stored in mem1; doctl does not take a
+// per-call Insights region flag.
 const sandboxInsightsRegion = "mem1"
 
 func addSandboxMetricsCmd(parent *Command) {
