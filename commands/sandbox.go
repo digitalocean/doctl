@@ -56,7 +56,7 @@ func Sandbox() *Command {
 	AddStringFlag(cmdSandboxCreate, doctl.ArgSizeSlug, "", defaultSandboxSize,
 		"The size slug of the sandbox. It must be an enabled size")
 	AddBoolFlag(cmdSandboxCreate, doctl.ArgSandboxAllowInternetAccess, "", true,
-		"Let the sandbox reach the internet. Pass `--allow-internet-access=false` to limit it to the platform file-transfer host")
+		"Let the sandbox reach the internet. Pass --allow-internet-access=false to limit it to the platform file-transfer host")
 	AddStringArrayFlag(cmdSandboxCreate, doctl.ArgSandboxEnv, "", nil,
 		"An environment variable for the sandbox, in `KEY=VALUE` form. Repeatable. The values are secrets and are never shown")
 	AddStringArrayFlag(cmdSandboxCreate, doctl.ArgSandboxMount, "", nil,
@@ -95,7 +95,7 @@ func Sandbox() *Command {
 		"Lists the sandboxes on your account. Use `--state` to show only running, paused or creating sandboxes.",
 		Writer, aliasOpt("ls"), displayerType(&displayers.Sandbox{}))
 	AddStringFlag(cmdSandboxList, doctl.ArgSandboxState, "", "",
-		"Show only sandboxes in this state: `running`, `paused` or `creating`")
+		"Show only sandboxes in this state: running, paused or creating")
 	cmdSandboxList.Example = "The following example lists the running sandboxes: doctl sandbox list --state running"
 
 	cmdSandboxGet := CmdBuilder(cmd, RunSandboxGet, "get <sandbox-id>",

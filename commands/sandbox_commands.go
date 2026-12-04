@@ -76,7 +76,7 @@ func addSandboxCommandCmds(parent *Command) {
 		"Stop a running command",
 		"Sends a signal to a running command. The default is `term` (SIGTERM); use `--signal kill` for SIGKILL.",
 		Writer)
-	AddStringFlag(cmdKill, doctl.ArgSandboxSignal, "", "term", "The signal to send: `term` or `kill`")
+	AddStringFlag(cmdKill, doctl.ArgSandboxSignal, "", "term", "The signal to send: term or kill")
 	cmdKill.Example = "The following example force-stops process 42: doctl sandbox command kill 01a0ef1a-d873-793d-ae6a-5dd6239be62a 42 --signal kill"
 }
 

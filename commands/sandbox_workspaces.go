@@ -57,7 +57,7 @@ func addSandboxWorkspaceCmds(parent *Command) {
 		"Lists your team's workspaces. Use `--state` to show only workspaces in one state, such as `available` or `attached`.",
 		Writer, aliasOpt("ls"), displayerType(&displayers.SandboxWorkspace{}))
 	AddStringFlag(cmdList, doctl.ArgSandboxState, "", "",
-		"Show only workspaces in this state: `creating`, `available`, `attaching`, `attached`, `releasing`, `deleting` or `failed`")
+		"Show only workspaces in this state: creating, available, attaching, attached, releasing, deleting or failed")
 	AddIntFlag(cmdList, doctl.ArgSandboxWorkspacePageSize, "", 0, "How many workspaces to request per page. All pages are listed")
 	cmdList.Example = "The following example lists the available workspaces: doctl sandbox workspace list --state available"
 
