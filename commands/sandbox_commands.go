@@ -37,7 +37,7 @@ func addSandboxCommandCmds(parent *Command) {
 	cmd := &Command{
 		Command: &cobra.Command{
 			Use:     "command",
-			Aliases: []string{"commands"},
+			Aliases: []string{"commands", "cmd"},
 			Short:   "Manage the commands running in a sandbox",
 			Long: "The subcommands of `doctl sandbox command` list, attach to and stop the commands running in a sandbox. " +
 				"Start one with `doctl sandbox exec`.",

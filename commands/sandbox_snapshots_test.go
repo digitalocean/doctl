@@ -53,7 +53,7 @@ func TestSandboxSnapshotCommandNames(t *testing.T) {
 		}
 	}
 	require.NotNil(t, snap, "doctl sandbox snapshot")
-	assert.Equal(t, []string{"snapshots"}, snap.Aliases)
+	assert.Equal(t, []string{"snapshots", "snap"}, snap.Aliases)
 	assertCommandNames(t, snap, "create", "delete", "get", "list")
 }
 

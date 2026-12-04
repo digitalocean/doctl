@@ -60,7 +60,7 @@ func TestSandboxCommandGroupNames(t *testing.T) {
 	assertCommandNames(t, cmd, "command", "create", "delete", "exec", "files", "fork", "get", "list", "pause", "resume", "rollback", "snapshot", "template", "workspace")
 	for _, sub := range cmd.Commands() {
 		if sub.Name() == "command" {
-			assert.Equal(t, []string{"commands"}, sub.Aliases)
+			assert.Equal(t, []string{"commands", "cmd"}, sub.Aliases)
 			names := []string{}
 			for _, c := range sub.Commands() {
 				names = append(names, c.Name())

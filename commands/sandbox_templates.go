@@ -33,7 +33,7 @@ func addSandboxTemplateCmds(parent *Command) {
 	cmd := &Command{
 		Command: &cobra.Command{
 			Use:     "template",
-			Aliases: []string{"templates"},
+			Aliases: []string{"templates", "tpl"},
 			Short:   "Manage sandbox templates",
 			Long: "The subcommands of `doctl sandbox template` manage your team's custom sandbox templates. " +
 				"A template is built by rebasing an OCI image onto a base template, such as `" + defaultSandboxTemplate + "`. " +

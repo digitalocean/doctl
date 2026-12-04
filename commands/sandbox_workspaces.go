@@ -34,7 +34,7 @@ func addSandboxWorkspaceCmds(parent *Command) {
 	cmd := &Command{
 		Command: &cobra.Command{
 			Use:     "workspace",
-			Aliases: []string{"workspaces"},
+			Aliases: []string{"workspaces", "ws"},
 			Short:   "Manage sandbox workspaces",
 			Long: "The subcommands of `doctl sandbox workspace` manage persistent workspaces. " +
 				"A workspace is a volume that you attach to a new sandbox with `doctl sandbox create --workspace-id`. " +

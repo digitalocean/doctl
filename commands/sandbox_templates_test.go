@@ -52,7 +52,7 @@ func TestSandboxTemplateCommandNames(t *testing.T) {
 		}
 	}
 	require.NotNil(t, tpl, "doctl sandbox template")
-	assert.Equal(t, []string{"templates"}, tpl.Aliases)
+	assert.Equal(t, []string{"templates", "tpl"}, tpl.Aliases)
 	assertCommandNames(t, tpl, "build", "create", "delete", "get", "list", "update")
 	for _, sub := range tpl.Commands() {
 		if sub.Name() == "build" {
