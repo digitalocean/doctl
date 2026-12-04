@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 )
 
 const (
@@ -56,17 +57,6 @@ type HostedAgentConfig struct {
 	// by the create methods, only when the server sent the header (teams on the
 	// regional routing rollout); never on the wire.
 	Location string `json:"-"`
-	// Insights is the per-signal telemetry opt-in stored beside the manifest.
-	// nil means no choice was recorded.
-	Insights *HostedAgentInsightsOptIn `json:"insights,omitempty"`
-}
-
-// HostedAgentInsightsOptIn is the per-signal Insights telemetry choice. Each
-// signal is optional: nil records no choice, which is not the same as false.
-type HostedAgentInsightsOptIn struct {
-	Metrics *bool `json:"metrics,omitempty"`
-	Logs    *bool `json:"logs,omitempty"`
-	Traces  *bool `json:"traces,omitempty"`
 }
 
 // HostedAgentConfigSummary is the list view (no manifest / credentials).
@@ -95,15 +85,8 @@ type HostedAgentConfigSummary struct {
 // rejects unknown body fields. The created Environment reports its Region.
 // Prefer HostedEnvironmentCreateRequest; this name remains for compatibility.
 type HostedAgentConfigCreateRequest struct {
-	Name         string                    `json:"name"`
-	ManifestYAML string                    `json:"manifest_yaml"`
-	Insights     *HostedAgentInsightsOptIn `json:"insights,omitempty"`
-	// SourceConfigID and ReuseSecrets create a config from an existing one:
-	// each listed tenantSecret slot is copied from that config's stored
-	// credentials instead of carrying a value in ManifestYAML. Set both or
-	// neither; an empty ReuseSecrets is omitted, never sent as [].
-	SourceConfigID string   `json:"source_config_id,omitempty"`
-	ReuseSecrets   []string `json:"reuse_secrets,omitempty"`
+	Name         string `json:"name"`
+	ManifestYAML string `json:"manifest_yaml"`
 }
 
 // HostedAgentConfigListOptions specifies optional list pagination.
@@ -132,7 +115,6 @@ type (
 	HostedEnvironmentCredentialSlot = HostedAgentConfigCredentialSlot
 	HostedEnvironmentSummary        = HostedAgentConfigSummary
 	HostedEnvironmentCreateRequest  = HostedAgentConfigCreateRequest
-	HostedEnvironmentInsightsOptIn  = HostedAgentInsightsOptIn
 	HostedEnvironmentListOptions    = HostedAgentConfigListOptions
 	HostedEnvironmentsListResponse  = HostedAgentConfigsListResponse
 )
@@ -189,7 +171,7 @@ func (s *HostedAgentsServiceOp) GetAgentConfig(ctx context.Context, configID str
 	if configID == "" {
 		return nil, nil, errors.New("hosted agents: config id is required")
 	}
-	path := fmt.Sprintf(hostedAgentConfigByIDPath, configID)
+	path := fmt.Sprintf(hostedAgentConfigByIDPath, url.PathEscape(configID))
 	req, err := s.client.NewRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, nil, err
@@ -235,7 +217,7 @@ func (s *HostedAgentsServiceOp) DeleteAgentConfig(ctx context.Context, configID 
 	if configID == "" {
 		return nil, errors.New("hosted agents: config id is required")
 	}
-	path := fmt.Sprintf(hostedAgentConfigByIDPath, configID)
+	path := fmt.Sprintf(hostedAgentConfigByIDPath, url.PathEscape(configID))
 	req, err := s.client.NewRequest(ctx, http.MethodDelete, path, nil)
 	if err != nil {
 		return nil, err
@@ -249,7 +231,7 @@ func (s *HostedAgentsServiceOp) ListAgentConfigSessions(ctx context.Context, con
 	if configID == "" {
 		return nil, nil, errors.New("hosted agents: config id is required")
 	}
-	path := fmt.Sprintf(hostedAgentConfigSessionsPath, configID)
+	path := fmt.Sprintf(hostedAgentConfigSessionsPath, url.PathEscape(configID))
 	path, err := addOptions(path, opt)
 	if err != nil {
 		return nil, nil, err
