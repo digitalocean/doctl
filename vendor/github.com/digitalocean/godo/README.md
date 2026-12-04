@@ -320,7 +320,7 @@ Set `Check: true` to get a `*sandbox.CommandError` (use `errors.As`) when the pr
 
 A failing executable is not an error without `Check`: it is an `ExecResult` with its exit code (127 for a missing one). A stream that ends before the process exits is an error. The `ctx` passed to `Start` governs the stream for the whole session. Templates built before interactive exec reject `PTY` and kept-open stdin with a 400 (`sandbox.IsInvalidRequest`). The raw calls are `client.Sandboxes.StartExec`, `WriteExecStdin` and `ResizeExec`.
 
-The raw calls are `client.Sandboxes.StartCommand`, `ListCommands`, `StreamCommand`, `SignalCommand` and `WriteCommandStdin`. Output can only be read while a command runs: a command that exits before the stream attaches fails with a 404 (`sandbox.IsNotFound`).
+The raw calls are `client.Sandboxes.StartCommand`, `ListCommands`, `StreamCommand`, `SignalCommand` and `WriteCommandStdin`. `StartCommandWait` sends `wait=true` and returns the pid, base64-decoded stdout and stderr (1 MiB cap each), exit code, `TimedOut` and truncation flags in one request (`timeout_seconds` 0 means 60, max 900). `sb.Commands.Run` uses it when no `OnStdout`/`OnStderr` is set, so instant commands like `echo hi` work. If the API answers 400 "wait=true is unavailable" (older guest image), `Run` falls back to start+stream and remembers it per sandbox. With a callback, `Run` and `Command.Wait` stream output, which can only be read while a command runs: a command that exits before the stream attaches fails with a 404 (`sandbox.IsNotFound`).
 
 ## Examples
 
