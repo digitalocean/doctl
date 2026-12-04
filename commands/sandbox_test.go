@@ -47,6 +47,21 @@ func TestSandboxCommands(t *testing.T) {
 	assert.Equal(t, []string{"sandboxes", "sb"}, cmd.Aliases)
 }
 
+func TestSandboxSubcommandAliases(t *testing.T) {
+	want := map[string]string{
+		"workspace": "ws",
+		"snapshot":  "snap",
+		"template":  "tpl",
+		"command":   "cmd",
+	}
+	cmd := Sandbox().Command
+	for name, alias := range want {
+		found, _, err := cmd.Find([]string{alias})
+		assert.NoError(t, err, alias)
+		assert.Equal(t, name, found.Name(), "alias %q", alias)
+	}
+}
+
 func TestSandboxCreateWithDefaults(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		config.Doit.Set(config.NS, doctl.ArgSandboxTemplate, "coding-base")
