@@ -273,11 +273,12 @@ The raw calls are `client.Sandboxes.CreateSnapshot`, `GetSnapshot`, `ListSnapsho
 Read and write files with `sb.Files`:
 
 ```go
-info, err := sb.Files.Write(ctx, "/workspace/hello.txt", []byte("hello\n")) // sends the SHA-256; the sandbox checks it
-data, err := sb.Files.Read(ctx, "/workspace/hello.txt")                     // checked against the SHA-256 the sandbox sends
+res, err := sb.Files.Upload(ctx, "/workspace/hello.txt", strings.NewReader("hello\n"), nil) // any io.ReaderAt + io.Seeker, e.g. an *os.File
+var buf bytes.Buffer
+res, err = sb.Files.Download(ctx, "/workspace/hello.txt", &buf, nil) // any io.Writer; the SHA-256 is checked
 
-info, err = sb.Files.WriteArchive(ctx, "/workspace/src", tarball) // extract a tar archive into a directory
-tarball, err = sb.Files.ReadArchive(ctx, "/workspace/src")       // a directory (or file) as a tar archive
+_, err = sb.Files.Upload(ctx, "/workspace/src", tarball, &sandbox.UploadOptions{IsArchive: true})    // extract a tar archive into a directory
+_, err = sb.Files.Download(ctx, "/workspace/src", &buf, &sandbox.DownloadOptions{AsArchive: true})   // a directory as a tar archive
 
 entries, err := sb.Files.List(ctx, "/workspace", &sandbox.ListFilesOptions{Depth: 2}) // Name, Type, Size, Mode, ModifiedTime, ...
 entry, err := sb.Files.GetInfo(ctx, "/workspace/hello.txt")  // sandbox.IsNotFound(err) when the path is missing
@@ -287,7 +288,9 @@ moved, err := sb.Files.Move(ctx, "/workspace/hello.txt", "/workspace/out/hello.t
 err = sb.Files.Remove(ctx, "/workspace/out")                 // recursive; a missing path succeeds
 ```
 
-`FileEntry.Type` is `sandbox.FileTypeFile`, `FileTypeDirectory`, `FileTypeSymlink` or `FileTypeUnspecified`. A transfer moves up to 50 MiB (`godo.SandboxFileMaxBytes`); reading a directory needs `ReadArchive`. The raw calls are `client.Sandboxes.UploadFile`, `DownloadFile`, `ListFiles`, `GetFileInfo`, `FileExists`, `MakeDirectory`, `MoveFile` and `RemoveFile`. `DownloadFile` strips the integrity footer the API appends and fails when the SHA-256 does not match. When the sandbox answers `503` (too many concurrent transfers), `UploadFile` and `DownloadFile` retry up to 3 times (after 500ms, 1s and 2s, or the `Retry-After` delay); a client with `RetryConfig` set, such as one from `godo.NewFromToken` or `sandbox.NewClient`, leaves that retry to go-retryablehttp instead.
+`FileEntry.Type` is `sandbox.FileTypeFile`, `FileTypeDirectory`, `FileTypeSymlink` or `FileTypeUnspecified`.
+
+`Upload` and `Download` move a file of up to 50 GiB. The bytes travel through DigitalOcean Spaces, not the API: an upload sends the file in parts (four at a time by default, `UploadOptions.Concurrency`) from any `io.ReaderAt` + `io.Seeker`, such as an `*os.File`, and a download streams into any `io.Writer`, so memory use does not grow with the file. Both check the SHA-256 end to end, report progress through `OnProgress`, and honor `ctx`. If a transfer fails after it started it is canceled and the error is a `*sandbox.TransferError` carrying the transfer ID, which still works with `sandbox.IsNotFound` (a path that does not exist), `IsRateLimited` (too many concurrent transfers in this sandbox) and `IsTooLarge` (over 50 GiB). A `429` or `503` from the API is retried up to 3 times (after 500ms, 1s and 2s, or the `Retry-After` delay); a client with `RetryConfig` set, such as one from `godo.NewFromToken` or `sandbox.NewClient`, leaves that retry to go-retryablehttp instead. Download into a temporary file and rename it when `Download` returns nil: a failed download can leave a partial file. The route-level calls are `client.Sandboxes.StartFileUpload`, `CreateFileUploadPartURLs`, `CommitFileUpload`, `GetFileUpload`, `CancelFileUpload`, `StartFileDownload`, `GetFileDownload`, `CancelFileDownload`, `ListFiles`, `GetFileInfo`, `FileExists`, `MakeDirectory`, `MoveFile` and `RemoveFile`.
 
 Run processes with `sb.Exec`. Its output streams on the request that starts the process, so prefer `sb.Exec.Run` over `sb.Commands.Run` for short commands: there is no attach race.
 
