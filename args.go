@@ -647,8 +647,6 @@ const (
 	ArgSandboxMetricsEnd = "end"
 	// ArgSandboxMetricsStep is the PromQL step for sandbox metrics.
 	ArgSandboxMetricsStep = "step"
-	// ArgSandboxMetricsRegion is the Insights cell for sandbox metrics.
-	ArgSandboxMetricsRegion = "insights-region"
 
 	// ArgSandboxSnapshotName is the name given to a sandbox snapshot.
 	ArgSandboxSnapshotName = "name"

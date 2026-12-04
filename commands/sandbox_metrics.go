@@ -17,7 +17,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,14 +28,15 @@ import (
 	"github.com/digitalocean/godo"
 )
 
-const defaultSandboxInsightsRegion = "mem1"
+// sandboxInsightsRegion is the Insights cell QueryRange uses for sandbox
+// hostmetrics. Guest hostmetrics for this fleet are stored in mem1.
+const sandboxInsightsRegion = "mem1"
 
 func addSandboxMetricsCmd(parent *Command) {
 	cmd := CmdBuilder(parent, RunSandboxMetrics, "metrics <sandbox-id>",
 		"Get sandbox host metrics",
 		"Returns E2B-shaped host metrics (CPU, memory, disk) for a sandbox from Insights PromQL. "+
-			"Requires a token with insights:read or monitoring:read. Metrics are stored in an Insights cell "+
-			"(default mem1); override with --insights-region.",
+			"Requires a token with insights:read or monitoring:read.",
 		Writer, displayerType(&displayers.SandboxMetric{}))
 	AddStringFlag(cmd, doctl.ArgSandboxMetricsStart, "", "",
 		"Unix timestamp (seconds) for the start of the window", requiredOpt())
@@ -44,8 +44,6 @@ func addSandboxMetricsCmd(parent *Command) {
 		"Unix timestamp (seconds) for the end of the window", requiredOpt())
 	AddStringFlag(cmd, doctl.ArgSandboxMetricsStep, "", "30s",
 		"PromQL step (for example 30s)")
-	AddStringFlag(cmd, doctl.ArgSandboxMetricsRegion, "", "",
-		"Insights cell (defaults to DIGITALOCEAN_INSIGHTS_REGION, then mem1)")
 	cmd.Example = "The following example fetches the last hour of metrics: " +
 		`doctl sandbox metrics 01a0ef1a-d873-793d-ae6a-5dd6239be62a --start $(date -u -v-1H +%s) --end $(date -u +%s)`
 }
@@ -86,17 +84,6 @@ func RunSandboxMetrics(c *CmdConfig) error {
 	if strings.TrimSpace(step) == "" {
 		step = "30s"
 	}
-	region, err := c.Doit.GetString(c.NS, doctl.ArgSandboxMetricsRegion)
-	if err != nil {
-		return err
-	}
-	region = strings.TrimSpace(region)
-	if region == "" {
-		region = strings.TrimSpace(os.Getenv("DIGITALOCEAN_INSIGHTS_REGION"))
-	}
-	if region == "" {
-		region = defaultSandboxInsightsRegion
-	}
 
 	queries := []struct {
 		key string
@@ -117,7 +104,7 @@ func RunSandboxMetrics(c *CmdConfig) error {
 		wg.Add(1)
 		go func(i int, nq struct{ key, q string }) {
 			defer wg.Done()
-			out, err := c.Insights().QueryRange(region, &godo.PromQueryRangeOptions{
+			out, err := c.Insights().QueryRange(sandboxInsightsRegion, &godo.PromQueryRangeOptions{
 				Query: nq.q,
 				Start: strconv.FormatInt(start, 10),
 				End:   strconv.FormatInt(end, 10),
