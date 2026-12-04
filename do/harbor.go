@@ -276,7 +276,6 @@ type HarborJobRequest struct {
 	NAttempts         int                `json:"n_attempts"`
 	NConcurrentTrials int                `json:"n_concurrent_trials"`
 	Retry             HarborJobRetry     `json:"retry"`
-	DryRun            bool               `json:"dry_run"`
 }
 
 // HarborJob is a submitted job and its progress.
