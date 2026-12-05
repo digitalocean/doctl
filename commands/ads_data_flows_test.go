@@ -14,6 +14,7 @@ limitations under the License.
 package commands
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/digitalocean/doctl"
+	"github.com/digitalocean/doctl/internal/ui"
 	"github.com/digitalocean/godo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -171,6 +173,43 @@ func TestRunADSDataFlowUpdateManifestPatch(t *testing.T) {
 
 		require.NoError(t, RunADSDataFlowUpdate(config))
 	})
+}
+
+func TestRunADSDataFlowUpdateConfirmsEmptyResponse(t *testing.T) {
+	tests := []struct {
+		format     string
+		wantStdout string
+		wantStderr string
+	}{
+		{format: "text", wantStderr: "Data flow " + testADSDataFlow + " updated"},
+		{format: "json", wantStdout: "{}"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.format, func(t *testing.T) {
+			withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+				var stderr bytes.Buffer
+				withUIEnv(t, ui.Plain(&bytes.Buffer{}, &stderr))
+
+				tm.ads.EXPECT().UpdateDataFlow(&godo.ADSDataFlowUpdateRequest{
+					Region:          testADSRegion,
+					ID:              testADSDataFlow,
+					Workspace:       testADSWorkspace,
+					DesiredReplicas: godo.PtrTo(int32(1)),
+				}).Return(&godo.ADSDataFlowUpdateResponse{}, nil)
+				setADSDataFlowLocation(config, testADSDataFlow)
+				config.Doit.Set(config.NS, doctl.ArgADSDataFlowDesiredReplicas, 1)
+				stdout := withInsightsOutput(t, config, tt.format)
+
+				require.NoError(t, RunADSDataFlowUpdate(config))
+				assert.Equal(t, tt.wantStdout, strings.TrimSpace(stdout.String()))
+				if tt.wantStderr == "" {
+					assert.Empty(t, stderr.String())
+				} else {
+					assert.Contains(t, stderr.String(), tt.wantStderr)
+				}
+			})
+		})
+	}
 }
 
 func TestRunADSDataFlowUpdateRejectsBadInput(t *testing.T) {

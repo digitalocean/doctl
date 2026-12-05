@@ -325,6 +325,12 @@ func RunADSDataFlowUpdate(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
+	// A successful update returns an empty body, which would print a row of
+	// blank columns, so text output confirms the update instead.
+	if resp.UUID == "" && resp.State == "" && resp.Upload == nil && Output != "json" {
+		notice("Data flow %s updated", c.Args[0])
+		return nil
+	}
 	return c.Display(&displayers.ADSDataFlowChange{UUID: resp.UUID, State: resp.State, Upload: resp.Upload})
 }
 
