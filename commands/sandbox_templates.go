@@ -46,7 +46,7 @@ func addSandboxTemplateCmds(parent *Command) {
 		"Create a template",
 		"Builds a custom template from an OCI image and returns as soon as the build starts. "+
 			"Add `--wait` to wait until the template is ready.",
-		Writer, aliasOpt("c"), displayerType(&displayers.SandboxTemplate{}))
+		Writer, aliasOpt("c"), displayerType(&displayers.SandboxTemplate{}), overrideCmdNS("sandbox.template"))
 	AddStringFlag(cmdCreate, doctl.ArgSandboxImage, "", "",
 		"The OCI image to build from, as `registry/repository:tag` or `registry/repository@digest`", requiredOpt())
 	AddStringFlag(cmdCreate, doctl.ArgSandboxBaseTemplate, "", defaultSandboxTemplate,
@@ -58,20 +58,20 @@ func addSandboxTemplateCmds(parent *Command) {
 	cmdList := CmdBuilder(cmd, RunSandboxTemplateList, "list",
 		"List your custom templates",
 		"Lists your team's custom templates. Global base templates are not included.",
-		Writer, aliasOpt("ls"), displayerType(&displayers.SandboxTemplate{}))
+		Writer, aliasOpt("ls"), displayerType(&displayers.SandboxTemplate{}), overrideCmdNS("sandbox.template"))
 	cmdList.Example = "The following example lists your templates: doctl sandbox template list"
 
 	cmdGet := CmdBuilder(cmd, RunSandboxTemplateGet, "get <template-id>",
 		"Retrieve a template",
 		"Retrieves a custom template: its name, status, base template and image.",
-		Writer, aliasOpt("g"), displayerType(&displayers.SandboxTemplate{}))
+		Writer, aliasOpt("g"), displayerType(&displayers.SandboxTemplate{}), overrideCmdNS("sandbox.template"))
 	cmdGet.Example = "The following example shows only the status of a template: " +
 		"doctl sandbox template get 11111111-2222-4333-8444-555555555555 --format Name,Status"
 
 	cmdUpdate := CmdBuilder(cmd, RunSandboxTemplateUpdate, "update <template-id>",
 		"Update a template",
 		"Changes a template's base template and/or image and starts a new build. Fields you leave out keep their values.",
-		Writer, aliasOpt("u"), displayerType(&displayers.SandboxTemplate{}))
+		Writer, aliasOpt("u"), displayerType(&displayers.SandboxTemplate{}), overrideCmdNS("sandbox.template"))
 	AddStringFlag(cmdUpdate, doctl.ArgSandboxImage, "", "", "The new OCI image to build from")
 	AddStringFlag(cmdUpdate, doctl.ArgSandboxBaseTemplate, "", "", "The new base template")
 	AddWaitFlagsWithTimeout(cmdUpdate, false, "Wait for the template build to finish before returning", 15*time.Minute)
@@ -81,7 +81,7 @@ func addSandboxTemplateCmds(parent *Command) {
 	cmdDelete := CmdBuilder(cmd, RunSandboxTemplateDelete, "delete <template-id>...",
 		"Permanently delete one or more templates",
 		"Permanently deletes the templates you name. This is irreversible.",
-		Writer, aliasOpt("d", "rm"))
+		Writer, aliasOpt("d", "rm"), overrideCmdNS("sandbox.template"))
 	AddBoolFlag(cmdDelete, doctl.ArgForce, doctl.ArgShortForce, false, "Delete the template(s) without a confirmation prompt")
 	cmdDelete.Example = "The following example deletes a template without asking: " +
 		"doctl sandbox template delete 11111111-2222-4333-8444-555555555555 --force"
@@ -99,13 +99,13 @@ func addSandboxTemplateCmds(parent *Command) {
 	cmdBuildList := CmdBuilder(build, RunSandboxTemplateBuildList, "list <template-id>",
 		"List the builds of a template",
 		"Lists the builds of a template with their status and, for a failed build, the error.",
-		Writer, aliasOpt("ls"), displayerType(&displayers.SandboxTemplateBuild{}))
+		Writer, aliasOpt("ls"), displayerType(&displayers.SandboxTemplateBuild{}), overrideCmdNS("sandbox.template.build"))
 	cmdBuildList.Example = "The following example lists the builds of a template: doctl sandbox template build list 11111111-2222-4333-8444-555555555555"
 
 	cmdBuildGet := CmdBuilder(build, RunSandboxTemplateBuildGet, "get <template-id> <build-id>",
 		"Retrieve a template build",
 		"Retrieves one build of a template.",
-		Writer, aliasOpt("g"), displayerType(&displayers.SandboxTemplateBuild{}))
+		Writer, aliasOpt("g"), displayerType(&displayers.SandboxTemplateBuild{}), overrideCmdNS("sandbox.template.build"))
 	cmdBuildGet.Example = "The following example shows one build: doctl sandbox template build get 11111111-2222-4333-8444-555555555555 22222222-3333-4444-8555-666666666666"
 }
 
