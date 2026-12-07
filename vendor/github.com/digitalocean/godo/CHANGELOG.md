@@ -1,5 +1,24 @@
 # Change Log
 
+## [1.250.0] - 2026-12-03
+
+- #1263 - @schakraborty-do - microvms: add entrypoint and command create overrides
+
+## [1.249.0] - 2026-12-01
+
+- #1221 - @anup-deka - Fix path injection
+
+## [1.248.0] - 2026-12-01
+
+- #1256 - @dmamidala-glitch - COBS-2050: add Insights log export client to godo
+
+## [1.247.0] - 2026-11-26
+
+- #1250 - @sanjaysingh916 - hosted agents: Changes.Skills and live skills updates in UpdateSessionConfig (MARSOHS-3133)
+- #1245 - @rak16 - microvms: add Fork and the fork_id and forked_from list filters (APICLI-5356)
+- #1251 - @mishraishika24-pixel - hosted agents: add Session.Mutability and document custom MCP server updates
+- #1248 - @BadhriDO - hosted agents: document switching a session's OAuth connection (MARSOHS-3106)
+
 ## [1.246.0] - 2026-11-25
 
 - #1244 - @rishabhsingh-do - hosted agents: document and test live permissions updates in UpdateSessionConfig (MARSOHS-2938)

@@ -124,14 +124,19 @@ type HostedAgentsService interface {
 	GetSession(context.Context, string) (*HostedAgentSession, *Response, error)
 	// UpdateSession patches session-scoped settings on an existing session and
 	// returns the updated snapshot. Never touches the agent manifest or config;
-	// use UpdateSessionConfig to change tools, env, secrets or permissions.
+	// use UpdateSessionConfig to change tools, env, secrets, permissions or
+	// skills.
 	UpdateSession(context.Context, string, *HostedAgentSessionUpdateRequest) (*HostedAgentSession, *Response, error)
 	// UpdateSessionConfig patches the live configuration of a session (tools,
-	// env, secrets, permissions) from a partial manifest YAML. The server
+	// env, secrets, permissions, skills) from a partial manifest YAML. The server
 	// answers 202 with outcome ACCEPTED and the session in
 	// SESSION_STATUS_UPDATING; callers poll GetSession until the status leaves
 	// UPDATING and then read Session.Update. An unchanged manifest answers 200
-	// with outcome UNCHANGED.
+	// with outcome UNCHANGED. An OAuth secret that names a provider connection
+	// with actor can switch to another connection of the same provider: send
+	// it as {source: oauth, provider, actor} with the new connection's user_id
+	// as actor, and keep every other secret as {}. The agent restarts to read
+	// the new token.
 	UpdateSessionConfig(context.Context, string, *HostedAgentSessionConfigUpdateRequest) (*HostedAgentSessionConfigUpdateResponse, *Response, error)
 	DestroySession(context.Context, string) (*Response, error)
 	PauseSession(context.Context, string) (*Response, error)
@@ -550,6 +555,47 @@ type HostedAgentSession struct {
 	// sent the header (teams on the regional routing rollout); never on the
 	// wire.
 	Location string `json:"-"`
+	// Mutability says which manifest sections a live config update
+	// (UpdateSessionConfig) can change on this session. Nil when the server
+	// did not return it.
+	Mutability *HostedAgentSessionMutability `json:"mutability,omitempty"`
+}
+
+// HostedAgentSessionMutability is the per-section live-update capability of
+// one session, recorded when it was created. A section that is false answers
+// 409 when UpdateSessionConfig tries to change what it covers. A session
+// created before the field existed reads false for every key.
+type HostedAgentSessionMutability struct {
+	// Model: the model can change through the env key the session's endpoint
+	// reads it from. Independent of Env.
+	Model bool `json:"model"`
+	// Env: env keys other than the model keys can change.
+	Env bool `json:"env"`
+	// Secrets: the secrets section can change.
+	Secrets bool `json:"secrets"`
+	// Tools: the Action Gateway (do.actions) entries of tools can change. A
+	// custom MCP server also needs CustomTools.
+	Tools bool `json:"tools"`
+	// Permissions: the default and the rules of the types the session's agent
+	// enforces live can change. filesystem and network never change.
+	Permissions bool `json:"permissions"`
+	// Egress: the egress allowlist can change.
+	Egress bool `json:"egress"`
+	// SystemPrompt: the standing instruction can be replaced.
+	SystemPrompt bool `json:"system_prompt"`
+	// CustomTools: a custom MCP server (name, url) in tools can be added,
+	// modified or removed. It also needs Tools. The agent restarts when the
+	// change alters its environment. False until the session's agent supports it, and for a session
+	// created before that.
+	CustomTools bool `json:"custom_tools"`
+	// Skills: the skills section, the inline skill list replaced as a whole,
+	// can change. Only claude-code, codex and opencode reload skills live.
+	// False until the session's agent supports it, and for a session created
+	// before that. While skills updates are enabled team by team, a team that
+	// has them can also change the skills of a claude-code, codex or opencode
+	// session that reads false, unless it was created before this field
+	// existed.
+	Skills bool `json:"skills"`
 }
 
 // HostedAgentsRegionalBaseURL returns the base URL of the API host for one
@@ -719,7 +765,7 @@ type HostedAgentSessionFromEnvironmentRequest = HostedAgentSessionFromConfigRequ
 // HostedAgentSessionUpdateRequest is the body for PATCH
 // /v2/harness-runtime/sessions/{session_id}: an allowlisted subset of session-scoped
 // settings (see HostedAgentsService.UpdateSessionConfig for live config
-// changes such as tools, env, secrets and permissions). The server rejects
+// changes such as tools, env, secrets, permissions and skills). The server rejects
 // unknown top-level keys, and rejects an empty object, so every field is a
 // pointer: nil omits it and leaves the server-side value untouched.
 type HostedAgentSessionUpdateRequest struct {
@@ -1141,8 +1187,10 @@ type HostedAgentWorkspaceTransferCancelResponse struct {
 // HostedAgentSessionConfigUpdateRequest is the body for PATCH
 // /v2/harness-runtime/sessions/{session_id} when changing live configuration.
 // ManifestYAML holds only the sections to change (tools, env, secrets,
-// permissions); absent sections are untouched. It cannot be combined with
-// resume_on_topoff.
+// permissions, skills); absent sections are untouched. It cannot be combined with
+// resume_on_topoff. In secrets, {source: oauth, provider, actor} switches an
+// OAuth secret that was created with actor to another connection of the same
+// provider.
 type HostedAgentSessionConfigUpdateRequest struct {
 	ManifestYAML string `json:"manifest_yaml"`
 }
@@ -1214,13 +1262,15 @@ type HostedAgentSessionConfigPermissionsChanges struct {
 
 // HostedAgentSessionConfigChanges summarises changes per manifest section.
 // Secrets.Changed names the secrets that got a new value or were bound to
-// another URL or scheme; it never carries values.
+// another URL or scheme; it never carries values. Skills names inline skills;
+// Skills.Changed is a kept name whose definition changed, never its content.
 type HostedAgentSessionConfigChanges struct {
 	Tools       *HostedAgentSessionConfigSectionChanges     `json:"tools,omitempty"`
 	Env         *HostedAgentSessionConfigSectionChanges     `json:"env,omitempty"`
 	Secrets     *HostedAgentSessionConfigSectionChanges     `json:"secrets,omitempty"`
 	Egress      *HostedAgentSessionConfigEgressChanges      `json:"egress,omitempty"`
 	Permissions *HostedAgentSessionConfigPermissionsChanges `json:"permissions,omitempty"`
+	Skills      *HostedAgentSessionConfigSectionChanges     `json:"skills,omitempty"`
 }
 
 // HostedAgentSessionConfigUpdate describes one config update (or rollback) of a session.
@@ -1336,7 +1386,7 @@ func (s *HostedAgentsServiceOp) doCreateSession(ctx context.Context, req *http.R
 }
 
 func (s *HostedAgentsServiceOp) newCreateSessionPostRequest(ctx context.Context, path string, body io.Reader, contentType string) (*http.Request, error) {
-	u, err := s.client.BaseURL.Parse(path)
+	u, err := resolveRequestURL(s.client.BaseURL, path)
 	if err != nil {
 		return nil, err
 	}
@@ -1377,7 +1427,7 @@ func (s *HostedAgentsServiceOp) GetSession(ctx context.Context, sessionID string
 	if sessionID == "" {
 		return nil, nil, errors.New("hosted agents: session id is required")
 	}
-	path := fmt.Sprintf(hostedAgentSessionByIDPath, sessionID)
+	path := fmt.Sprintf(hostedAgentSessionByIDPath, url.PathEscape(sessionID))
 	req, err := s.client.NewRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, nil, err
@@ -1404,7 +1454,7 @@ func (s *HostedAgentsServiceOp) UpdateSession(ctx context.Context, sessionID str
 	if update.empty() {
 		return nil, nil, errors.New("hosted agents: update request must set at least one field")
 	}
-	path := fmt.Sprintf(hostedAgentSessionByIDPath, sessionID)
+	path := fmt.Sprintf(hostedAgentSessionByIDPath, url.PathEscape(sessionID))
 	req, err := s.client.NewRequest(ctx, http.MethodPatch, path, update)
 	if err != nil {
 		return nil, nil, err
@@ -1421,22 +1471,35 @@ func (s *HostedAgentsServiceOp) UpdateSession(ctx context.Context, sessionID str
 }
 
 // UpdateSessionConfig patches the live configuration of a session from a
-// partial manifest YAML (tools, env, secrets, egress, permissions). In tools,
-// only Action Gateway (do.actions) entries can change; the session's custom MCP
-// servers must be sent back exactly as they are. The response carries the
-// session, the outcome (ACCEPTED on HTTP 202, UNCHANGED on HTTP 200) and any
-// warnings. godo does not wait: on ACCEPTED the session is
+// partial manifest YAML (tools, env, secrets, egress, permissions, skills). In
+// tools, Action Gateway (do.actions) entries can change. A custom MCP server
+// can be added, modified or removed only where Session.Mutability.CustomTools
+// is true (and Tools is too); otherwise the update is a 409. Send the
+// session's other custom MCP servers back exactly as they are. The response
+// carries the session, the outcome (ACCEPTED on HTTP 202, UNCHANGED on HTTP
+// 200) and any warnings. godo does not wait: on ACCEPTED the session is
 // SESSION_STATUS_UPDATING and the caller polls GetSession until the status
 // leaves UPDATING, then reads Session.Update. See the API error statuses: 400
-// (invalid patch, including a top-level model section, permissions: null or a
-// malformed model name; change the model through env), 403 (feature not
-// enabled, including permission updates for a manifest with a permissions
-// section, even one that matches the session's policy), 409
-// (session status does not allow an update, a turn or approval is in
-// progress, the session's mutability does not allow the change, or the agent
-// can't apply a permissions change), 422 (requires a new session, including
-// adding, removing or changing a custom MCP server, or changing
-// egress.vpc_uuid or egress.subnet_uuid).
+// (invalid patch, including a top-level model section, permissions: null,
+// skills: null, an invalid skills list or a malformed model name; change the
+// model through env), 403 (feature not enabled, including permission updates
+// for a manifest with a permissions section, even one that matches the
+// session's policy, and skills updates for a manifest with a skills section),
+// 409 (session status does not allow an update, a turn or approval is in
+// progress, the session's mutability does not allow the change, including a
+// custom MCP server change where Mutability.CustomTools is false, or the agent
+// can't apply a permissions or skills change), 422 (requires a new session,
+// including changing egress.vpc_uuid or egress.subnet_uuid).
+//
+// A custom MCP server change where Mutability.CustomTools is true restarts the
+// agent when it alters the agent's environment (a server added, removed or
+// moved, or a changed credential): the update then ends APPLIED_RESTARTED. A
+// change that does not, such as editing the tools allowlist of an existing
+// server, ends APPLIED. A server with auth that is added,
+// moved to another url or given another secret slot must carry its credential
+// in the same patch: send the secret's value in secrets, or use a URL-bound
+// secret whose url covers the server's URL (host, path prefix and default port
+// only); otherwise it is a 400.
 //
 // permissions is the full policy, in the same form as at create: the default
 // action and every rule, so a rule left out is removed. Rules are checked in
@@ -1462,6 +1525,25 @@ func (s *HostedAgentsServiceOp) UpdateSession(ctx context.Context, sessionID str
 // error message names the changes to drop. A session created before live
 // permission updates were released also gets a 409: create a new session.
 // Session.Update.Changes.Permissions lists the default and rules that changed.
+//
+// skills is the full list of inline skills, in the same form as at create
+// (name, description, instructions, and optionally license, metadata and
+// allowed_tools), so a skill left out is removed. "skills: []" removes every
+// skill; "skills: null" is a 400, and the list is checked with the same rules
+// and limits as at create. The same skills in another order are UNCHANGED.
+// The agent reloads its skills without a restart, so the conversation
+// continues. Only claude-code, codex and opencode sessions take skills (409
+// otherwise, even for an unchanged list, and for a session created before live
+// updates were tracked; see Session.Mutability.Skills), and skills updates
+// must be enabled for the team (403 otherwise). If the agent
+// refuses the new skills (a skill named like one the session's repository
+// already ships), the update ends FAILED with update_failed and Reverted set,
+// and the session keeps its previous skills: rename the skill and send the
+// update again. Only an agent that can't reload skills live ends
+// requires_new_session. When the same update also changes permissions it ends
+// FAILED with update_failed, and sending the two changes separately shows
+// which one the agent can't take. Session.Update.Changes.Skills names the
+// skills added, removed or changed, never their content.
 //
 // A URL-bound secret can be rotated (a new value as a string), moved
 // ({value, url, scheme}), added ({value, url}; scheme defaults to bearer) or
@@ -1515,7 +1597,7 @@ func (s *HostedAgentsServiceOp) UpdateSessionConfig(ctx context.Context, session
 	if update == nil || update.ManifestYAML == "" {
 		return nil, nil, errors.New("hosted agents: manifest yaml is required")
 	}
-	path := fmt.Sprintf(hostedAgentSessionByIDPath, sessionID)
+	path := fmt.Sprintf(hostedAgentSessionByIDPath, url.PathEscape(sessionID))
 	req, err := s.client.NewRequest(ctx, http.MethodPatch, path, update)
 	if err != nil {
 		return nil, nil, err
@@ -1536,7 +1618,7 @@ func (s *HostedAgentsServiceOp) DestroySession(ctx context.Context, sessionID st
 	if sessionID == "" {
 		return nil, errors.New("hosted agents: session id is required")
 	}
-	path := fmt.Sprintf(hostedAgentSessionByIDPath, sessionID)
+	path := fmt.Sprintf(hostedAgentSessionByIDPath, url.PathEscape(sessionID))
 	req, err := s.client.NewRequest(ctx, http.MethodDelete, path, nil)
 	if err != nil {
 		return nil, err
@@ -1548,7 +1630,7 @@ func (s *HostedAgentsServiceOp) PauseSession(ctx context.Context, sessionID stri
 	if sessionID == "" {
 		return nil, errors.New("hosted agents: session id is required")
 	}
-	path := fmt.Sprintf(hostedAgentSessionPausePath, sessionID)
+	path := fmt.Sprintf(hostedAgentSessionPausePath, url.PathEscape(sessionID))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, struct{}{})
 	if err != nil {
 		return nil, err
@@ -1560,7 +1642,7 @@ func (s *HostedAgentsServiceOp) ResumeSession(ctx context.Context, sessionID str
 	if sessionID == "" {
 		return nil, errors.New("hosted agents: session id is required")
 	}
-	path := fmt.Sprintf(hostedAgentSessionResumePath, sessionID)
+	path := fmt.Sprintf(hostedAgentSessionResumePath, url.PathEscape(sessionID))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, struct{}{})
 	if err != nil {
 		return nil, err
@@ -1608,7 +1690,7 @@ func (s *HostedAgentsServiceOp) StreamSession(ctx context.Context, sessionID str
 		includeRaw = opt.IncludeRaw
 	}
 
-	path := fmt.Sprintf(hostedAgentSessionEventsPath, sessionID)
+	path := fmt.Sprintf(hostedAgentSessionEventsPath, url.PathEscape(sessionID))
 	q := url.Values{}
 	if replayOnly {
 		q.Set("replay_only", "true")
@@ -1663,7 +1745,7 @@ func (s *HostedAgentsServiceOp) SendInput(ctx context.Context, sessionID string,
 	if strings.TrimSpace(input.Text) == "" {
 		return nil, nil, errors.New("hosted agents: text is required")
 	}
-	path := fmt.Sprintf(hostedAgentSessionInputPath, sessionID)
+	path := fmt.Sprintf(hostedAgentSessionInputPath, url.PathEscape(sessionID))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, input)
 	if err != nil {
 		return nil, nil, err
@@ -1687,7 +1769,7 @@ func (s *HostedAgentsServiceOp) RelayRequest(ctx context.Context, sessionID stri
 	if body == nil || len(body.SourceRaw) == 0 {
 		return nil, nil, errors.New("hosted agents: source_raw is required")
 	}
-	path := fmt.Sprintf(hostedAgentSessionRequestPath, sessionID)
+	path := fmt.Sprintf(hostedAgentSessionRequestPath, url.PathEscape(sessionID))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, body)
 	if err != nil {
 		return nil, nil, err
@@ -1714,7 +1796,7 @@ func (s *HostedAgentsServiceOp) ResolveHITL(ctx context.Context, sessionID, requ
 	if body.Outcome == "" || body.Outcome == HostedAgentHITLOutcomeUnspecified {
 		return nil, errors.New("hosted agents: outcome is required")
 	}
-	path := fmt.Sprintf(hostedAgentSessionHITLPath, sessionID, requestID)
+	path := fmt.Sprintf(hostedAgentSessionHITLPath, url.PathEscape(sessionID), url.PathEscape(requestID))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, body)
 	if err != nil {
 		return nil, err
@@ -1729,7 +1811,7 @@ func (s *HostedAgentsServiceOp) StartProviderAuth(ctx context.Context, provider 
 	if provider == "" {
 		return nil, nil, errors.New("hosted agents: provider is required")
 	}
-	path := fmt.Sprintf(hostedAgentProviderAuthPath, provider)
+	path := fmt.Sprintf(hostedAgentProviderAuthPath, url.PathEscape(provider))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, struct{}{})
 	if err != nil {
 		return nil, nil, err
@@ -1752,7 +1834,7 @@ func (s *HostedAgentsServiceOp) PollProviderAuth(ctx context.Context, provider, 
 	if pollURL == "" {
 		return nil, nil, errors.New("hosted agents: poll url is required")
 	}
-	path := fmt.Sprintf(hostedAgentProviderAuthPollPath, provider)
+	path := fmt.Sprintf(hostedAgentProviderAuthPollPath, url.PathEscape(provider))
 	q := url.Values{}
 	q.Set("poll_url", pollURL)
 	path += "?" + q.Encode()
@@ -1773,7 +1855,7 @@ func (s *HostedAgentsServiceOp) ListConnections(ctx context.Context, provider st
 	if provider == "" {
 		return nil, nil, errors.New("hosted agents: provider is required")
 	}
-	path := fmt.Sprintf(hostedAgentProviderConnectionsPath, provider)
+	path := fmt.Sprintf(hostedAgentProviderConnectionsPath, url.PathEscape(provider))
 	path, err := addOptions(path, opt)
 	if err != nil {
 		return nil, nil, err
@@ -1798,7 +1880,7 @@ func (s *HostedAgentsServiceOp) CreateConnection(ctx context.Context, provider s
 	if body == nil || body.ActorID == "" {
 		return nil, nil, errors.New("hosted agents: actor is required")
 	}
-	path := fmt.Sprintf(hostedAgentProviderConnectionsPath, provider)
+	path := fmt.Sprintf(hostedAgentProviderConnectionsPath, url.PathEscape(provider))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, body)
 	if err != nil {
 		return nil, nil, err
@@ -1819,7 +1901,7 @@ func (s *HostedAgentsServiceOp) GetConnection(ctx context.Context, provider, id 
 	if id == "" {
 		return nil, nil, errors.New("hosted agents: connection id is required")
 	}
-	path := fmt.Sprintf(hostedAgentProviderConnectionByIDPath, provider, id)
+	path := fmt.Sprintf(hostedAgentProviderConnectionByIDPath, url.PathEscape(provider), url.PathEscape(id))
 	req, err := s.client.NewRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, nil, err
@@ -1840,7 +1922,7 @@ func (s *HostedAgentsServiceOp) DeleteConnection(ctx context.Context, provider, 
 	if id == "" {
 		return nil, nil, errors.New("hosted agents: connection id is required")
 	}
-	path := fmt.Sprintf(hostedAgentProviderConnectionByIDPath, provider, id)
+	path := fmt.Sprintf(hostedAgentProviderConnectionByIDPath, url.PathEscape(provider), url.PathEscape(id))
 	req, err := s.client.NewRequest(ctx, http.MethodDelete, path, nil)
 	if err != nil {
 		return nil, nil, err
@@ -1861,7 +1943,7 @@ func (s *HostedAgentsServiceOp) ReconnectConnection(ctx context.Context, provide
 	if id == "" {
 		return nil, nil, errors.New("hosted agents: connection id is required")
 	}
-	path := fmt.Sprintf(hostedAgentProviderConnectionReconnectPath, provider, id)
+	path := fmt.Sprintf(hostedAgentProviderConnectionReconnectPath, url.PathEscape(provider), url.PathEscape(id))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, struct{}{})
 	if err != nil {
 		return nil, nil, err
@@ -1885,7 +1967,7 @@ func (s *HostedAgentsServiceOp) ExecInSandbox(ctx context.Context, sessionID str
 	if len(body.Argv) == 0 {
 		return nil, nil, errors.New("hosted agents: argv is required")
 	}
-	path := fmt.Sprintf(hostedAgentSessionSandboxExecPath, sessionID)
+	path := fmt.Sprintf(hostedAgentSessionSandboxExecPath, url.PathEscape(sessionID))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, body)
 	if err != nil {
 		return nil, nil, err
@@ -1931,8 +2013,8 @@ func (s *HostedAgentsServiceOp) UploadWorkspace(ctx context.Context, sessionID s
 		return nil, nil, errors.New("hosted agents: body is required")
 	}
 
-	path := fmt.Sprintf(hostedAgentSessionWorkspaceUploadPath, sessionID)
-	u, err := s.client.BaseURL.Parse(path)
+	path := fmt.Sprintf(hostedAgentSessionWorkspaceUploadPath, url.PathEscape(sessionID))
+	u, err := resolveRequestURL(s.client.BaseURL, path)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1977,7 +2059,7 @@ func (s *HostedAgentsServiceOp) DownloadWorkspace(ctx context.Context, sessionID
 		return nil, nil, errors.New("hosted agents: path is required")
 	}
 
-	path := fmt.Sprintf(hostedAgentSessionWorkspaceDownloadPath, sessionID)
+	path := fmt.Sprintf(hostedAgentSessionWorkspaceDownloadPath, url.PathEscape(sessionID))
 	q := url.Values{}
 	q.Set("path", input.Path)
 	if input.AsArchive {
@@ -2029,7 +2111,7 @@ func (s *HostedAgentsServiceOp) CreateWorkspaceTransfer(ctx context.Context, ses
 		return nil, nil, errors.New("hosted agents: path is required")
 	}
 
-	path := fmt.Sprintf(hostedAgentSessionWorkspaceTransfersPath, sessionID)
+	path := fmt.Sprintf(hostedAgentSessionWorkspaceTransfersPath, url.PathEscape(sessionID))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, input)
 	if err != nil {
 		return nil, nil, err
@@ -2064,7 +2146,7 @@ func (s *HostedAgentsServiceOp) CreateWorkspaceTransferPartUploadURLs(ctx contex
 		}
 	}
 
-	path := fmt.Sprintf(hostedAgentSessionWorkspaceTransferPartURLsPath, sessionID, transferID)
+	path := fmt.Sprintf(hostedAgentSessionWorkspaceTransferPartURLsPath, url.PathEscape(sessionID), url.PathEscape(transferID))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, input)
 	if err != nil {
 		return nil, nil, err
@@ -2090,7 +2172,7 @@ func (s *HostedAgentsServiceOp) CommitWorkspaceTransfer(ctx context.Context, ses
 		input = &HostedAgentWorkspaceTransferCommitRequest{}
 	}
 
-	path := fmt.Sprintf(hostedAgentSessionWorkspaceTransferCommitPath, sessionID, transferID)
+	path := fmt.Sprintf(hostedAgentSessionWorkspaceTransferCommitPath, url.PathEscape(sessionID), url.PathEscape(transferID))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, input)
 	if err != nil {
 		return nil, nil, err
@@ -2114,7 +2196,7 @@ func (s *HostedAgentsServiceOp) GetWorkspaceTransfer(ctx context.Context, sessio
 		return nil, nil, errors.New("hosted agents: transfer id is required")
 	}
 
-	path := fmt.Sprintf(hostedAgentSessionWorkspaceTransferByIDPath, sessionID, transferID)
+	path := fmt.Sprintf(hostedAgentSessionWorkspaceTransferByIDPath, url.PathEscape(sessionID), url.PathEscape(transferID))
 	req, err := s.client.NewRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, nil, err
@@ -2139,7 +2221,7 @@ func (s *HostedAgentsServiceOp) CancelWorkspaceTransfer(ctx context.Context, ses
 		input = &HostedAgentWorkspaceTransferCancelRequest{}
 	}
 
-	path := fmt.Sprintf(hostedAgentSessionWorkspaceTransferCancelPath, sessionID, transferID)
+	path := fmt.Sprintf(hostedAgentSessionWorkspaceTransferCancelPath, url.PathEscape(sessionID), url.PathEscape(transferID))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, input)
 	if err != nil {
 		return nil, nil, err

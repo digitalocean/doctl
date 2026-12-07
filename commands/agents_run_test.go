@@ -16,6 +16,9 @@ package commands
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +27,7 @@ import (
 
 	"github.com/digitalocean/doctl"
 	"github.com/digitalocean/doctl/do"
+	"github.com/digitalocean/doctl/internal/ui"
 	"github.com/digitalocean/godo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -184,6 +188,28 @@ func TestBuildHarnessManifest(t *testing.T) {
 		require.Len(t, input, 1)
 	})
 
+	t.Run("codex-agentapi fills CODEX_API_KEY when OPENAI_API_KEY is passed", func(t *testing.T) {
+		raw, err := buildHarnessManifest(harnessManifestOpts{
+			harness: "codex-agentapi",
+			prompt:  "hello world",
+			secrets: map[string]string{openAIAPIKeyEnv: "sk-from-flag"},
+		})
+		require.NoError(t, err)
+
+		var doc map[string]any
+		require.NoError(t, yaml.Unmarshal(raw, &doc))
+		secrets, ok := doc["secrets"].(map[any]any)
+		require.True(t, ok)
+		assert.Equal(t, "sk-from-flag", secrets["CODEX_API_KEY"])
+		assert.NotContains(t, string(raw), "${OPENAI_API_KEY}")
+
+		// Injecting the same --secret must not trip the slot rule.
+		out, err := injectManifestSecrets(raw, map[string]string{openAIAPIKeyEnv: "sk-from-flag"})
+		require.NoError(t, err)
+		out = dropEnvKeysCoveredBySecrets(out)
+		require.NoError(t, rejectSecretRefsOutsideSlots(out))
+	})
+
 	t.Run("claude-code references ANTHROPIC_API_KEY", func(t *testing.T) {
 		raw, err := buildHarnessManifest(harnessManifestOpts{harness: "claude-code"})
 		require.NoError(t, err)
@@ -228,7 +254,7 @@ func TestBuildHarnessManifest(t *testing.T) {
 		raw, err := buildHarnessManifest(harnessManifestOpts{harness: "minimax-code"})
 		require.NoError(t, err)
 
-		out, err := expandManifestEnvCollect(raw, func(name string) (string, bool) {
+		out, err := expandManifestEnvCollect(raw, manifestFromOperator, func(name string) (string, bool) {
 			if name == minimaxAPIKeyEnv {
 				return "mm-test-key", true
 			}
@@ -238,7 +264,7 @@ func TestBuildHarnessManifest(t *testing.T) {
 		assert.Contains(t, string(out), "MINIMAX_API_KEY: mm-test-key")
 		assert.NotContains(t, string(out), "${")
 
-		_, err = expandManifestEnvCollect(raw, func(string) (string, bool) { return "", false })
+		_, err = expandManifestEnvCollect(raw, manifestFromOperator, func(string) (string, bool) { return "", false })
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), minimaxAPIKeyEnv)
 	})
@@ -539,6 +565,7 @@ func TestWaitForSessionReady_BitsReadyWhileProvisioning(t *testing.T) {
 // without the second it asks the DO gateway for a model it does not serve.
 func TestRunAgentsCreate_OpenHandsAsksForAManagedKeyAndADOModel(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		expectValidatePolicy(t, tm, "ask")
 		tm.hostedAgents.EXPECT().
 			CreateSessionFromManifestWithManagedKey(gomock.Any(), nil).
 			DoAndReturn(func(manifest []byte, opt *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
@@ -584,6 +611,7 @@ func TestRunAgentsCreate_OpenHandsAsksForAManagedKeyAndADOModel(t *testing.T) {
 // model of its own, so without both the gateway fails on its first turn.
 func TestRunAgentsCreate_HermesAsksForAManagedKeyAndADOModel(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		expectValidatePolicy(t, tm, "ask")
 		tm.hostedAgents.EXPECT().
 			CreateSessionFromManifestWithManagedKey(gomock.Any(), nil).
 			DoAndReturn(func(manifest []byte, opt *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
@@ -631,6 +659,7 @@ func TestRunAgentsCreate_HermesAsksForAManagedKeyAndADOModel(t *testing.T) {
 // be stored on the durable config.
 func TestRunAgentsCreate_HermesWithOpenAIKeySkipsManagedKey(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		expectValidatePolicy(t, tm, "ask")
 		tm.hostedAgents.EXPECT().
 			CreateSessionFromManifest(gomock.Any(), nil).
 			DoAndReturn(func(manifest []byte, opt *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
@@ -727,7 +756,10 @@ func TestRunAgentsCreate_ModelRequiresHarness(t *testing.T) {
 }
 
 func TestRunAgentsCreate_Harness(t *testing.T) {
+	repoTestSetup(t)
+	stubInteractiveTerminal(t, true)
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		expectValidatePolicy(t, tm, "ask")
 		tm.hostedAgents.EXPECT().
 			CreateSessionFromManifest(gomock.Any(), nil).
 			DoAndReturn(func(manifest []byte, opt *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
@@ -764,12 +796,9 @@ func TestRunAgentsCreate_Harness(t *testing.T) {
 		config.Doit.Set(config.NS, doctl.ArgAgentTriggerPrompt, "Review README")
 		config.Doit.Set(config.NS, doctl.ArgAgentName, "demo")
 
-		tm.hostedAgents.EXPECT().
-			StartProviderAuth("github").
-			Return(&godo.HostedAgentProviderAuthStart{Provider: "github", Status: "success"}, nil)
-
 		// buildHarnessManifest embeds the prompt only for Codex, so an
 		// opencode session has to be told once it is ready.
+		expectRepoClone(tm, "sess_run_1", "katanemo", "plano", 128, "")
 		tm.hostedAgents.EXPECT().
 			SendInput("sess_run_1", &godo.HostedAgentSendInputRequest{Text: "Review README"}).
 			Return(nil, nil)
@@ -777,14 +806,13 @@ func TestRunAgentsCreate_Harness(t *testing.T) {
 		require.NoError(t, RunAgentsCreate(config))
 		out := buf.String()
 		assert.Contains(t, out, "Creating agent session")
-		assert.Contains(t, out, "GitHub already connected")
 		assert.Contains(t, out, "Validating configuration")
 		assert.Contains(t, out, "Creating hosted session")
 		assert.Contains(t, out, "Session created")
 		assert.Contains(t, out, "Agent is ready")
 		assert.NotContains(t, out, "SESSION_STATUS_")
 		assert.Contains(t, out, "doctl harness-runtime launch demo")
-		assert.NotContains(t, out, "katanemo/plano", "repo is hidden by default; only shown with -v/--verbose")
+		assert.Contains(t, out, "katanemo/plano → /workspace/plano", "the ready card shows the repo and where it was cloned without -v")
 	})
 }
 
@@ -826,6 +854,7 @@ func TestRunAgentsCreate_ClaudeCodeSecretSatisfiesKey(t *testing.T) {
 	})
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		expectValidatePolicy(t, tm, "ask")
 		tm.hostedAgents.EXPECT().
 			CreateSessionFromManifest(gomock.Any(), nil).
 			DoAndReturn(func(manifest []byte, _ *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
@@ -909,7 +938,9 @@ secrets:
 }
 
 func TestRunAgentsCreate_HarnessVerboseShowsRepoAndID(t *testing.T) {
+	repoTestSetup(t)
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		expectValidatePolicy(t, tm, "ask")
 		tm.hostedAgents.EXPECT().
 			CreateSessionFromManifest(gomock.Any(), nil).
 			DoAndReturn(func(manifest []byte, opt *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
@@ -945,9 +976,7 @@ func TestRunAgentsCreate_HarnessVerboseShowsRepoAndID(t *testing.T) {
 		config.Doit.Set(config.NS, doctl.ArgAgentRepo, "https://github.com/katanemo/plano")
 		config.Doit.Set(config.NS, doctl.ArgAgentName, "demo-verbose")
 
-		tm.hostedAgents.EXPECT().
-			StartProviderAuth("github").
-			Return(&godo.HostedAgentProviderAuthStart{Provider: "github", Status: "success"}, nil)
+		expectRepoClone(tm, "sess_run_2", "katanemo", "plano", 128, "")
 
 		require.NoError(t, RunAgentsCreate(config))
 		out := buf.String()
@@ -1057,7 +1086,7 @@ func TestPrintDetachNotice(t *testing.T) {
 	assert.Contains(t, out, "still active in the cloud")
 }
 
-func TestMaybeOfferGitHubAuth_AlreadyConnected(t *testing.T) {
+func TestEnsureGitHubConnected_AlreadyConnected(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		tm.hostedAgents.EXPECT().
 			StartProviderAuth("github").
@@ -1065,12 +1094,12 @@ func TestMaybeOfferGitHubAuth_AlreadyConnected(t *testing.T) {
 
 		var buf bytes.Buffer
 		config.Out = &buf
-		require.NoError(t, maybeOfferGitHubAuth(config))
+		require.NoError(t, ensureGitHubConnected(config))
 		assert.Contains(t, buf.String(), "GitHub already connected")
 	})
 }
 
-func TestMaybeOfferGitHubAuth_SkipWhenDeclined(t *testing.T) {
+func TestEnsureGitHubConnected_FailsWhenDeclined(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		tm.hostedAgents.EXPECT().
 			StartProviderAuth("github").
@@ -1085,14 +1114,14 @@ func TestMaybeOfferGitHubAuth_SkipWhenDeclined(t *testing.T) {
 		t.Cleanup(func() { askConnectGitHub = prevAsk })
 		askConnectGitHub = func() (bool, error) { return false, nil }
 
-		var buf bytes.Buffer
-		config.Out = &buf
-		require.NoError(t, maybeOfferGitHubAuth(config))
-		assert.Contains(t, buf.String(), "Skipping GitHub connect")
+		config.Out = &bytes.Buffer{}
+		err := ensureGitHubConnected(config)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "--secret GITHUB_TOKEN=oauth/github needs GitHub connected")
 	})
 }
 
-func TestMaybeOfferGitHubAuth_ConnectsWhenAccepted(t *testing.T) {
+func TestEnsureGitHubConnected_ConnectsWhenAccepted(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		tm.hostedAgents.EXPECT().
 			StartProviderAuth("github").
@@ -1117,7 +1146,7 @@ func TestMaybeOfferGitHubAuth_ConnectsWhenAccepted(t *testing.T) {
 
 		var buf bytes.Buffer
 		config.Out = &buf
-		require.NoError(t, maybeOfferGitHubAuth(config))
+		require.NoError(t, ensureGitHubConnected(config))
 		assert.Contains(t, buf.String(), "github connected successfully")
 	})
 }
@@ -1916,4 +1945,348 @@ spec:
 	require.True(t, ok)
 	_, isList := yamlList(spec["secrets"])
 	assert.Truef(t, isList, "legacy spec.secrets must stay a list, got %T:\n%s", spec["secrets"], out)
+}
+
+// expectValidatePolicy stubs the server's policy check for a --harness create
+// with the shipped default it should report, and fails the test unless the
+// resulting line reached stderr.
+func expectValidatePolicy(t *testing.T, tm *tcMocks, shipped godo.HostedAgentPolicyAction) {
+	t.Helper()
+	var stderr bytes.Buffer
+	withUIEnv(t, ui.Plain(io.Discard, &stderr))
+	t.Cleanup(func() {
+		assert.Contains(t, stderr.String(), "permissions.default: "+string(shipped)+" (server will apply")
+	})
+	tm.hostedAgents.EXPECT().
+		ValidatePolicy(gomock.Any(), gomock.Any()).
+		Return(&godo.HostedAgentPolicyValidationResult{DefaultAction: shipped, DefaultActionRendered: shipped}, nil)
+}
+
+// allowValidatePolicy stubs the policy check for a --harness create that is
+// made to fail: the check may be cancelled before it is sent, and no line prints.
+func allowValidatePolicy(tm *tcMocks) {
+	tm.hostedAgents.EXPECT().
+		ValidatePolicy(gomock.Any(), gomock.Any()).
+		Return(&godo.HostedAgentPolicyValidationResult{DefaultAction: godo.HostedAgentPolicyActionAsk}, nil).
+		AnyTimes()
+}
+
+// An env alias must not expand a declared secret into a returned field (VULN-5937).
+func TestStartSessionFromRawManifest_SecretIsNotExpandedIntoEnvAlias(t *testing.T) {
+	const slot = "DOCTL_TEST_SESSION_SLOT"
+	// Exported too: position, not missingness, is what refuses it.
+	t.Setenv(slot, "ENVIRONMENT-VALUE-NOT-THE-SECRET")
+
+	raw := []byte("name: alias\nagent: opencode\npermissions:\n  default: deny\nenv:\n  OTHER_KEY: ${" + slot + "}\nsecrets:\n  " + slot + ": SCOPED-SECRET-DO-NOT-UPLOAD\n")
+
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		// No CreateSessionFromManifest expectation: refused before any request.
+		config.Out = io.Discard
+		_, err := startSessionFromRawManifest(config, raw, false, "", nil)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), slot)
+	})
+}
+
+// The guard must not over-block: an exported ${VAR} still expands here.
+func TestStartSessionFromRawManifest_ExpandsEnvFromProcessEnv(t *testing.T) {
+	const name = "DOCTL_TEST_SESSION_ENV_OK"
+	t.Setenv(name, "expanded-from-env")
+
+	raw := []byte("name: ok\nagent: opencode\npermissions:\n  default: deny\nenv:\n  VALUE: ${" + name + "}\n")
+
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		tm.hostedAgents.EXPECT().
+			CreateSessionFromManifest(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(manifest []byte, _ *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
+				assert.Contains(t, string(manifest), "expanded-from-env")
+				assert.NotContains(t, string(manifest), "${"+name+"}")
+				return &do.HostedAgentSession{
+					HostedAgentSession: &godo.HostedAgentSession{
+						SessionID: "sess_env_ok",
+						Name:      "ok",
+						Status:    godo.HostedAgentSessionStatusProvisioning,
+					},
+				}, nil
+			})
+		config.Out = io.Discard
+		_, err := startSessionFromRawManifest(config, raw, false, "", nil)
+		require.NoError(t, err)
+	})
+}
+
+// Expansion reads the process environment, never values from secret slots.
+func TestStartSessionFromRawManifest_DoesNotExpandFromSecretValues(t *testing.T) {
+	const (
+		slot   = "DOCTL_TEST_SESSION_MANIFEST_SLOT"
+		envVar = "DOCTL_TEST_SESSION_MANIFEST_ENV"
+	)
+	t.Setenv(envVar, "FROM-THE-ENVIRONMENT")
+
+	raw := []byte("name: own\nagent: opencode\npermissions:\n  default: deny\nsecrets:\n  " + slot + ": FROM-THE-MANIFEST\nenv:\n  LABEL: ${" + envVar + "}\n")
+
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		tm.hostedAgents.EXPECT().
+			CreateSessionFromManifest(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(manifest []byte, _ *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
+				assert.Contains(t, string(manifest), "LABEL: FROM-THE-ENVIRONMENT")
+				assert.NotContains(t, string(manifest), "LABEL: FROM-THE-MANIFEST")
+				assert.Contains(t, string(manifest), slot+": FROM-THE-MANIFEST")
+				return &do.HostedAgentSession{
+					HostedAgentSession: &godo.HostedAgentSession{
+						SessionID: "sess_secret_source",
+						Name:      "own",
+						Status:    godo.HostedAgentSessionStatusProvisioning,
+					},
+				}, nil
+			})
+		config.Out = io.Discard
+		_, err := startSessionFromRawManifest(config, raw, false, "", nil)
+		require.NoError(t, err)
+	})
+}
+
+// The constant is what every other assertion reads, so a change to it would
+// move the tests with it. This pins the spelled-out default through the flag
+// resolver.
+func TestResolveAgentCreationSource_DefaultPermissionIsAsk(t *testing.T) {
+	assert.Equal(t, "ask", defaultHarnessPermission)
+
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Doit.Set(config.NS, doctl.ArgAgentHarness, "opencode")
+		src, err := resolveAgentCreationSource(config)
+		require.NoError(t, err)
+
+		var doc map[string]any
+		require.NoError(t, yaml.Unmarshal(src.manifest, &doc))
+		perms, ok := doc["permissions"].(map[any]any)
+		require.True(t, ok)
+		assert.Equal(t, "ask", perms["default"])
+	})
+}
+
+// createWithPermissionCheck runs a --harness create (-o json, so it returns
+// once the session exists) with the given --permission, the policy check
+// answering as given, and returns what reached stderr.
+func createWithPermissionCheck(t *testing.T, permission string, check func(tm *tcMocks)) string {
+	t.Helper()
+	prev := Output
+	Output = "json"
+	t.Cleanup(func() { Output = prev })
+	var stderr bytes.Buffer
+	withUIEnv(t, ui.Plain(&bytes.Buffer{}, &stderr))
+
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		check(tm)
+		tm.hostedAgents.EXPECT().
+			CreateSessionFromManifest(gomock.Any(), nil).
+			Return(&do.HostedAgentSession{HostedAgentSession: &godo.HostedAgentSession{SessionID: "sess_perm"}}, nil)
+
+		config.Out = &bytes.Buffer{}
+		config.Doit.Set(config.NS, doctl.ArgAgentHarness, "opencode")
+		if permission != "" {
+			config.Doit.Set(config.NS, doctl.ArgAgentPermission, permission)
+		}
+		require.NoError(t, RunAgentsCreate(config))
+	})
+	return stderr.String()
+}
+
+func TestRunAgentsCreate_PrintsDowngradedPermission(t *testing.T) {
+	var sent []byte
+	out := createWithPermissionCheck(t, "allow", func(tm *tcMocks) {
+		tm.hostedAgents.EXPECT().
+			ValidatePolicy(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ context.Context, m []byte) (*godo.HostedAgentPolicyValidationResult, error) {
+				sent = m
+				return &godo.HostedAgentPolicyValidationResult{
+					DefaultAction:         godo.HostedAgentPolicyActionAsk,
+					DefaultActionRendered: godo.HostedAgentPolicyActionAsk,
+				}, nil
+			})
+	})
+	assert.Contains(t, string(sent), "default: allow", "the check sees the manifest create sends")
+	assert.Equal(t, "permissions.default: ask (server will apply; requested allow)\n", out)
+}
+
+func TestRunAgentsCreate_PrintsEnforcedPermissionWhenItDiffers(t *testing.T) {
+	out := createWithPermissionCheck(t, "allow", func(tm *tcMocks) {
+		tm.hostedAgents.EXPECT().
+			ValidatePolicy(gomock.Any(), gomock.Any()).
+			Return(&godo.HostedAgentPolicyValidationResult{
+				DefaultAction:         godo.HostedAgentPolicyActionAllow,
+				DefaultActionRendered: godo.HostedAgentPolicyActionAsk,
+				DefaultActionReason:   "the agent cannot enforce allow",
+			}, nil)
+	})
+	assert.Equal(t, "permissions.default: allow (server will apply; the agent enforces ask: the agent cannot enforce allow)\n", out)
+}
+
+func TestRunAgentsCreate_PermissionCheckFailureDoesNotBlockCreate(t *testing.T) {
+	out := createWithPermissionCheck(t, "allow", func(tm *tcMocks) {
+		tm.hostedAgents.EXPECT().
+			ValidatePolicy(gomock.Any(), gomock.Any()).
+			Return(nil, errors.New("boom"))
+	})
+	assert.Equal(t, "permissions.default: allow (requested; server check failed: request failed)\n", out)
+}
+
+func TestRunAgentsCreate_PermissionCheckFailureHidesRequestDetails(t *testing.T) {
+	out := createWithPermissionCheck(t, "allow", func(tm *tcMocks) {
+		tm.hostedAgents.EXPECT().
+			ValidatePolicy(gomock.Any(), gomock.Any()).
+			Return(nil, &godo.ErrorResponse{
+				Response:  &http.Response{StatusCode: http.StatusServiceUnavailable},
+				Message:   "try again later",
+				RequestID: "req-123",
+			})
+	})
+	assert.Equal(t, "permissions.default: allow (requested; server check failed: try again later)\n", out)
+}
+
+func TestRunAgentsCreate_PermissionCheckHasADeadline(t *testing.T) {
+	var deadline time.Time
+	var ok bool
+	out := createWithPermissionCheck(t, "allow", func(tm *tcMocks) {
+		tm.hostedAgents.EXPECT().
+			ValidatePolicy(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(ctx context.Context, _ []byte) (*godo.HostedAgentPolicyValidationResult, error) {
+				deadline, ok = ctx.Deadline()
+				return nil, context.DeadlineExceeded
+			})
+	})
+	require.True(t, ok, "a slow policy check must not stall create")
+	assert.WithinDuration(t, time.Now().Add(permissionCheckTimeout), deadline, 2*time.Second)
+	assert.Equal(t, "permissions.default: allow (requested; server check failed: timed out)\n", out)
+}
+
+func TestRunAgentsCreate_PermissionMatchingRequestIsPlain(t *testing.T) {
+	out := createWithPermissionCheck(t, "", func(tm *tcMocks) {
+		tm.hostedAgents.EXPECT().
+			ValidatePolicy(gomock.Any(), gomock.Any()).
+			Return(&godo.HostedAgentPolicyValidationResult{
+				DefaultAction:         godo.HostedAgentPolicyActionAsk,
+				DefaultActionRendered: godo.HostedAgentPolicyActionAsk,
+			}, nil)
+	})
+	assert.Equal(t, "permissions.default: ask (server will apply)\n", out)
+}
+
+// A failed create has no session to describe the policy of.
+func TestRunAgentsCreate_FailedCreatePrintsNoPermission(t *testing.T) {
+	var stderr bytes.Buffer
+	withUIEnv(t, ui.Plain(io.Discard, &stderr))
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		tm.hostedAgents.EXPECT().
+			ValidatePolicy(gomock.Any(), gomock.Any()).
+			Return(&godo.HostedAgentPolicyValidationResult{DefaultAction: godo.HostedAgentPolicyActionAsk}, nil)
+		tm.hostedAgents.EXPECT().CreateSessionFromManifest(gomock.Any(), nil).Return(nil, assertCalledErr)
+		config.Out = &bytes.Buffer{}
+		config.Doit.Set(config.NS, doctl.ArgAgentHarness, "opencode")
+		require.ErrorIs(t, RunAgentsCreate(config), assertCalledErr)
+	})
+	assert.NotContains(t, stderr.String(), "permissions.default")
+}
+
+// The default ask with --prompt and nothing to approve it would leave the run
+// waiting forever, so a create with no terminal refuses before any API call;
+// gomock fails the test if one is made.
+func TestRunAgentsCreate_UnattendedDefaultAskRefuses(t *testing.T) {
+	stubInteractiveTerminal(t, false)
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Out = &bytes.Buffer{}
+		config.Doit.Set(config.NS, doctl.ArgAgentHarness, "opencode")
+		config.Doit.Set(config.NS, doctl.ArgAgentTriggerPrompt, "fix the tests")
+		err := RunAgentsCreate(config)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "--on-hitl approve")
+		assert.Contains(t, err.Error(), "--permission allow")
+	})
+}
+
+func TestRefuseUnattendedAsk_PassesWhenSomethingCanApprove(t *testing.T) {
+	ask := &agentCreationSource{permission: "ask", prompt: "go"}
+	cases := []struct {
+		name        string
+		interactive bool
+		explicit    bool
+		onHITL      godo.HostedAgentHITLOutcome
+		src         *agentCreationSource
+	}{
+		{name: "terminal", interactive: true, src: ask},
+		{name: "explicit --permission ask", explicit: true, src: ask},
+		{name: "--on-hitl", onHITL: "approve", src: ask},
+		{name: "no prompt", src: &agentCreationSource{permission: "ask"}},
+		{name: "allow", src: &agentCreationSource{permission: "allow", prompt: "go"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			stubInteractiveTerminal(t, tc.interactive)
+			withTestClient(t, func(config *CmdConfig, _ *tcMocks) {
+				if tc.explicit {
+					config.Doit.Set(config.NS, doctl.ArgAgentPermission, "ask")
+				}
+				assert.NoError(t, refuseUnattendedAsk(config, tc.src, tc.onHITL))
+			})
+		})
+	}
+}
+
+func TestRunAgentsCreate_PermissionCheckWithNoDefaultCountsAsFailed(t *testing.T) {
+	out := createWithPermissionCheck(t, "allow", func(tm *tcMocks) {
+		tm.hostedAgents.EXPECT().
+			ValidatePolicy(gomock.Any(), gomock.Any()).
+			Return(&godo.HostedAgentPolicyValidationResult{}, nil)
+	})
+	assert.Equal(t, "permissions.default: allow (requested; server check failed: no default in the response)\n", out)
+}
+
+// What the policy check sees has to be what create sends, expansion included
+// (ANTHROPIC_API_KEY is a ${VAR} reference until create resolves it), except
+// for secret values, which only create needs.
+func TestRunAgentsCreate_PermissionCheckSeesTheManifestCreateSendsWithoutSecrets(t *testing.T) {
+	t.Setenv(anthropicAPIKeyEnv, "sk-ant-from-env")
+	var validated, created []byte
+	withUIEnv(t, ui.Plain(io.Discard, io.Discard))
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		tm.hostedAgents.EXPECT().
+			ValidatePolicy(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(_ context.Context, m []byte) (*godo.HostedAgentPolicyValidationResult, error) {
+				validated = append([]byte(nil), m...)
+				return &godo.HostedAgentPolicyValidationResult{DefaultAction: godo.HostedAgentPolicyActionAsk}, nil
+			})
+		tm.hostedAgents.EXPECT().
+			CreateSessionFromManifest(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(m []byte, _ *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
+				created = append([]byte(nil), m...)
+				return nil, assertCalledErr
+			})
+		config.Out = &bytes.Buffer{}
+		config.Doit.Set(config.NS, doctl.ArgAgentHarness, "claude-code")
+		require.ErrorIs(t, RunAgentsCreate(config), assertCalledErr)
+	})
+	require.NotEmpty(t, validated)
+	assert.Contains(t, string(created), "sk-ant-from-env", "expansion must have changed the bytes")
+	assert.NotContains(t, string(validated), "sk-ant-from-env")
+	assert.Equal(t, string(redactManifestSecrets(created)), string(validated))
+}
+
+func TestRunAgentsCreate_SpecDoesNotValidatePolicy(t *testing.T) {
+	var stderr bytes.Buffer
+	withUIEnv(t, ui.Plain(&bytes.Buffer{}, &stderr))
+
+	spec := t.TempDir() + "/agents.yaml"
+	require.NoError(t, os.WriteFile(spec, []byte("name: demo\nagent: opencode\n"), 0o600))
+
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		// No ValidatePolicy expectation: gomock fails the test if it is called.
+		tm.hostedAgents.EXPECT().
+			CreateSessionFromManifest(gomock.Any(), nil).
+			Return(nil, assertCalledErr)
+
+		config.Out = &bytes.Buffer{}
+		config.Doit.Set(config.NS, doctl.ArgAgentSpec, spec)
+		require.ErrorIs(t, RunAgentsCreate(config), assertCalledErr)
+	})
+	assert.NotContains(t, stderr.String(), "permissions.default")
 }

@@ -517,6 +517,8 @@ func Agents() *Command {
 		agentsValidateHelpMD,
 		Writer, agentsNS()...)
 	AddStringFlag(cmdValidate, doctl.ArgAgentSpec, "f", "", `Path to an agent manifest in YAML or JSON (flat or legacy envelope), equivalently given as a positional argument or --file. Defaults to ./agents.yaml when present. Set to "-" to read from stdin.`)
+	AddBoolFlag(cmdValidate, doctl.ArgAgentStrict, "", false, agentStrictFlagDesc)
+	AddBoolFlag(cmdValidate, doctl.ArgAgentAllowUnknownFields, "", false, agentAllowUnknownFlagDesc)
 	acceptFileAliasFor(cmdValidate)
 	cmdValidate.Example = agentCLI + ` validate; ` + agentCLI + ` validate agent.yaml`
 
@@ -557,7 +559,7 @@ func Agents() *Command {
 	AddStringFlag(cmdList, doctl.ArgAgentStatus, "", "", "Filter by session status (e.g. SESSION_STATUS_READY, SESSION_STATUS_DESTROYED)")
 	AddStringFlag(cmdList, doctl.ArgAgentName, "", "", "Filter by session name")
 	AddStringFlag(cmdList, doctl.ArgAgentParentSessionID, "", "", "Filter to forked children of this parent session ID or name")
-	AddStringFlag(cmdList, doctl.ArgAgentPausedBy, "", "", "Filter to paused sessions with this pause reason (zero-balance, idle, manual). Implies --status SESSION_STATUS_PAUSED. The API has no pause-reason filter, so this is applied to each returned page: a page can come back empty while later pages still hold matches.")
+	AddStringFlag(cmdList, doctl.ArgAgentPausedBy, "", "", "Filter to paused sessions with this pause reason: zero-balance (paused by the prepayment gate), idle, or manual. Implies --status SESSION_STATUS_PAUSED. The API has no pause-reason filter, so this is applied to each returned page: a page can come back empty while later pages still hold matches.")
 	cmdList.Example = agentCLI + ` list --page-size 10 --status SESSION_STATUS_READY; ` + agentCLI + ` list --name demo-agent; ` + agentCLI + ` list --parent-session-id sess_abc123; ` + agentCLI + ` list --paused-by zero-balance`
 
 	CmdBuilder(cmd, RunAgentsShow, "show <session>",
@@ -566,10 +568,11 @@ func Agents() *Command {
 		Writer, agentsNS(aliasOpt("get"),
 			displayerType(&displayers.HostedAgentSession{}))...)
 
-	CmdBuilder(cmd, RunAgentsLogs, "logs <session>",
+	cmdLogs := CmdBuilder(cmd, RunAgentsLogs, "logs <session>",
 		"Replay the event history for a session",
 		agentsLogsHelpMD,
 		Writer, agentsNS()...)
+	AddBoolFlag(cmdLogs, doctl.ArgAgentPretty, "", false, "Indent each JSON event for reading. Implies -o json.")
 
 	cmdApprove := CmdBuilder(cmd, RunAgentsApprove, "approve <session> <request-id> <approve|reject|defer>",
 		"Resolve a pending HITL request out of band",
@@ -610,7 +613,7 @@ func Agents() *Command {
 		Writer, agentsNS(
 			displayerType(&displayers.HostedAgentSession{}))...)
 	AddBoolFlag(cmdUpdate, doctl.ArgAgentResumeOnTopoff, "", false, agentResumeOnTopoffFlagDesc)
-	AddStringFlag(cmdUpdate, doctl.ArgAgentSpec, "f", "", `Path to a partial manifest (YAML) holding only the sections to change: tools, env, secrets, egress, permissions. Absent sections are untouched; "tools" is the full replacement list, "env" and "secrets" are full sets (a key left out is removed), "egress" replaces allow_hosts and allow_ips (the VPC cannot change), and "permissions" is the full policy (a rule left out is removed, {} removes the policy unless it holds a rule the agent can't change; what can change depends on the agent, see the command help). Equivalently --file. Set to "-" to read from stdin. ${VAR} references are resolved from the local environment. Mutually exclusive with --resume-on-topoff.`)
+	AddStringFlag(cmdUpdate, doctl.ArgAgentSpec, "f", "", `Path to a partial manifest (YAML) holding only the sections to change: tools, env, secrets, egress, permissions, skills. Absent sections are untouched; "tools" is the full replacement list, "env" and "secrets" are full sets (a key left out is removed), "egress" replaces allow_hosts and allow_ips (the VPC cannot change), "permissions" is the full policy (a rule left out is removed, {} removes the policy unless it holds a rule the agent can't change; what can change depends on the agent, see the command help), and "skills" is the full skill list ([] removes every skill; claude-code, codex and opencode only). Equivalently --file. Set to "-" to read from stdin. ${VAR} references are resolved from the local environment. Mutually exclusive with --resume-on-topoff.`)
 	acceptFileAliasFor(cmdUpdate)
 	AddIntFlag(cmdUpdate, doctl.ArgAgentWaitTimeout, "", 300, "Maximum seconds to wait for a config update to finish (0 uses the default). Only used with --spec. Ignored with -o json.")
 	AddBoolFlag(cmdUpdate, doctl.ArgAgentNoWait, "", false, "With --spec, return once the config update is accepted instead of waiting for it to finish. Implied by -o json.")
@@ -634,6 +637,8 @@ func Agents() *Command {
 	AddStringFlag(cmdDownload, doctl.ArgAgentWorkspacePath, "", "", "Source path inside the workspace root (/workspace)", requiredOpt())
 	AddStringFlag(cmdDownload, doctl.ArgAgentSaveTo, "", "", "Local file path to write the download to", requiredOpt())
 	AddBoolFlag(cmdDownload, doctl.ArgAgentArchive, "", false, "Tar-stream the directory at the source path")
+	// upload names the local path --local-file; accept the same word here.
+	acceptFlagAlias(cmdDownload, doctl.ArgAgentLocalFile, doctl.ArgAgentSaveTo)
 	cmdDownload.Example = `doctl harness-runtime download sess_abc123 --workspace-path src/main.go --save-to ./main.go`
 
 	cmdExec := CmdBuilder(cmd, RunAgentsExec, "exec <session> -- <command> [args...]",
@@ -651,7 +656,7 @@ func Agents() *Command {
 		Writer, agentsNS(aliasOpt("ask"),
 			displayerType(&displayers.HostedAgentPrompt{}))...)
 	AddStringFlag(cmdPrompt, doctl.ArgAgentOnHITL, "", "", "Resolve every approval request this way (approve|reject|defer). Without it, an approval request stops the command, since nothing here can ask a human.")
-	AddIntFlag(cmdPrompt, doctl.ArgAgentPromptTimeout, "", 0, "Maximum seconds to wait for the run to finish, exiting 124 if it does not (0 waits indefinitely). A timeout does not stop the agent; Ctrl-C does.")
+	AddIntFlag(cmdPrompt, doctl.ArgAgentPromptTimeout, "", 0, "Maximum seconds for waking the session, sending the prompt and waiting for the run to finish, exiting 124 if it does not (0 waits indefinitely). A timeout does not stop the agent; Ctrl-C does.")
 	AddBoolFlag(cmdPrompt, doctl.ArgAgentPromptIncludeReasoning, "", false, "Also print the model's reasoning to stderr, not just its answer")
 	AddBoolFlag(cmdPrompt, doctl.ArgAgentPromptQuiet, "q", false, "Suppress progress on stderr; stdout still carries the answer")
 	cmdPrompt.Example = agentCLI + ` prompt my-session What is the capital of France?; ` + agentCLI + ` prompt sess_abc123 "Summarize the README" --timeout 300; ` + agentCLI + ` prompt my-session "Fix the failing test" --on-hitl approve; cat task.md | ` + agentCLI + ` prompt my-session -`
@@ -705,7 +710,7 @@ Where sessions have no public URL yet (the command says so), `+"`"+agentCLI+` po
 	cmdCanvas.Example = agentCLI + ` canvas my-session --open`
 
 	cmdBalance := CmdBuilder(cmd, RunAgentsBalance, "balance",
-		"Show your team's prepayment balance and gate status",
+		"Show your team's prepayment balance, credit, and prepay-flow status",
 		agentsBalanceHelpMD,
 		Writer, agentsNS(
 			displayerType(&displayers.HarnessPrepayBalance{}))...)
@@ -720,6 +725,7 @@ Where sessions have no public URL yet (the command says so), `+"`"+agentCLI+` po
 	cmd.AddCommand(AgentRegions())
 	cmd.AddCommand(AgentTemplates())
 	cmd.AddCommand(AgentFiles())
+	cmd.AddCommand(AgentMarketplace())
 
 	requireAgentSubcommand(cmd)
 	cmd.Command.SetHelpFunc(agentsStyledHelpFunc)
@@ -729,7 +735,7 @@ Where sessions have no public URL yet (the command says so), `+"`"+agentCLI+` po
 
 // agentSecretFlagDesc is shared by every command that injects tenant secrets
 // into a manifest, so the grammar is documented identically everywhere.
-const agentSecretFlagDesc = "Tenant secret as NAME=VALUE, injected into the manifest's secret slots (overriding a value declared in the file). " +
+const agentSecretFlagDesc = "Tenant secret as NAME=VALUE, injected into the manifest's secret slots only; a ${NAME} reference outside its own slot is refused. " +
 	"Repeatable. NAME=@path reads the value from a file and NAME=- reads it from stdin, so a credential need not appear in shell history or in checked-in YAML."
 
 // addAgentCreationFlags registers the flags that describe *what session to
@@ -745,7 +751,7 @@ func addAgentCreationFlags(cmd *Command) {
 	AddStringFlag(cmd, doctl.ArgAgentSpec, "f", "", `Path to an agent manifest in YAML or JSON, equivalently given as a positional argument or --file. Defaults to ./agents.yaml when present. Prefer flat format (top-level name + harness), e.g. "name: my-session\nharness: opencode"; agent is the original name of harness and still works. Legacy apiVersion/kind/metadata/spec envelopes still work. Set to "-" to read from stdin. ${VAR} references are resolved from the local environment. Mutually exclusive with --harness and --from-config.`)
 	acceptFileAliasFor(cmd)
 	AddStringFlag(cmd, doctl.ArgAgentFromConfig, "", "", "Name or ID of an existing Agent Config to create the session from. Requires --name. Mutually exclusive with --harness and --spec.")
-	AddStringFlag(cmd, doctl.ArgAgentRepo, "", "", "GitHub repository to clone into the workspace (https://github.com/org/repo or org/repo). Only with --harness or --spec.")
+	AddStringFlag(cmd, doctl.ArgAgentRepo, "", "", "GitHub repository (https://github.com/org/repo or org/repo). Cloned into /workspace/<repo> once the session is ready, before --prompt is sent. Public repositories need nothing else. A private repository needs GitHub connected (doctl harness-runtime auth github) and "+githubTokenOptIn+", which gives the session, and so the agent, your GitHub token as GITHUB_TOKEN; the agent can also push with it. Only with --harness or --spec.")
 	AddStringFlag(cmd, doctl.ArgAgentTriggerPrompt, "", "", "Initial prompt to send once the session is ready")
 	AddStringFlag(cmd, doctl.ArgAgentName, "", "", "Name for the new session. On flat manifests sets top-level name; on legacy envelopes sets metadata.name. If omitted, the server auto-generates a name. Must be unique among your team's active sessions. Required with --from-config.")
 	AddStringSliceFlag(cmd, doctl.ArgAgentSecret, "", nil, agentSecretFlagDesc)
@@ -755,20 +761,24 @@ func addAgentCreationFlags(cmd *Command) {
 	AddIntFlag(cmd, doctl.ArgAgentWaitTimeout, "", 300, "Maximum seconds to wait for the session to become ready (0 uses the default). Ignored with -o json unless --prompt is also set.")
 	AddBoolFlag(cmd, doctl.ArgAgentResumeOnTopoff, "", false, agentResumeOnTopoffFlagDesc)
 	AddStringFlag(cmd, doctl.ArgAgentWorkspace, "", "", agentWorkspaceFlagDesc)
+	AddBoolFlag(cmd, doctl.ArgAgentStrict, "", false, agentStrictFlagDesc)
+	AddBoolFlag(cmd, doctl.ArgAgentAllowUnknownFields, "", false, agentAllowUnknownFlagDesc)
 }
 
-// agentResumeOnTopoffFlagDesc documents the consent this flag grants once, in
-// one place, because it is spending consent: every command that offers it —
-// create, config start-session, launch, update — has to describe the same
-// scope and the same way to revoke it.
+// agentStrictFlagDesc is the one description of --strict for every command that
+// validates a manifest.
+const agentAllowUnknownFlagDesc = "Report unknown manifest fields that look like a misspelling as warnings instead of errors, for a field newer than this doctl. Not valid with --strict or --from-config."
+
+const agentStrictFlagDesc = "Treat manifest warnings (including unknown fields) as errors. Not valid with --from-config."
+
 // defaultHarnessPermission is the tool-permission default written onto a
-// --harness manifest. Omitting the block entirely leaves each adapter on its
-// own template default, which for codex is `untrusted` — every shell command
-// and file write raises an approval request. That is the right default for a
-// policy someone authored deliberately and the wrong one for a manifest doctl
-// generated from a single flag, so --harness states the policy explicitly and
-// --permission is how it is narrowed.
-const defaultHarnessPermission = "allow"
+// --harness manifest, and the default of --permission. It is ask, which is
+// what the manifest spec resolves an omitted permissions.default to, so the
+// flag and a hand-written manifest agree. It used to be allow, chosen because
+// with no policy block codex's own default asks on every shell command and
+// file write. The policy the server will apply is printed at create time (see
+// appliedPermissionLine).
+const defaultHarnessPermission = "ask"
 
 // agentTemplateFlagDesc names both halves of the template namespace on purpose.
 // The two are not separate settings: a session's template resolves against the
@@ -791,22 +801,32 @@ const agentModelFlagDesc = "DigitalOcean Inference model id for a --harness sess
 	harnessInferenceModelEnv + " (for example " + defaultOpenHandsModel + " or anthropic-claude-4.5-sonnet). " +
 	"--harness openhands and --harness hermes run on DigitalOcean Inference and default to " +
 	defaultOpenHandsModel + " and " + defaultHermesModel + "; " +
+	"for --harness claude-code and --harness codex, --model selects DigitalOcean Inference too, billed to your DigitalOcean team, and your own vendor key is used only if you pass it with --secret (ANTHROPIC_API_KEY or OPENAI_API_KEY); " +
 	"the other harnesses use their own vendor key and leave it unset unless given. " +
 	"Only valid with --harness; a --spec manifest declares its own."
 
-const agentPermissionFlagDesc = "Tool-permission default for a --harness session: allow (run tools without asking), " +
+const agentPermissionFlagDesc = "Tool-permission default for a --harness session: allow (run every tool without asking), " +
+	"ask (hold each tool call for approval), or deny (refuse every tool call). Defaults to ask. " +
 	// No backticks, for the same reason as agentTemplateFlagDesc.
-	"ask (raise an approval request per tool call, resolvable with '" + agentCLI + " approve'), or deny. " +
-	"Written as the manifest's permissions.default. Only valid with --harness; a --spec manifest declares its own."
+	"With ask, a run waits until someone approves: with '" + agentCLI + " approve', in the chat, or automatically with --" + doctl.ArgAgentOnHITL + " on create. " +
+	"The wait does not time out, and launch cannot auto-approve. For unattended runs use 'create --" + doctl.ArgAgentOnHITL + " approve' or --permission allow; " +
+	"with no terminal, create --prompt refuses the default rather than leave the run waiting (pass --permission ask to keep it). " +
+	"MCP tool calls that cannot request approval fail under ask instead of waiting. " +
+	"Written as the manifest's permissions.default; the policy the server will apply is printed when the session is created. " +
+	"Only valid with --harness; a --spec manifest declares its own."
 
 // No backticks, for the same reason as agentTemplateFlagDesc.
 const agentWorkspaceFlagDesc = "ID of a persistent workspace to keep this session's /workspace files in (see '" + agentCLI + " workspace create'). " +
 	"Only valid with --from-config: save the manifest as an Agent Config first. " +
 	"Per-session, so pass it on each create. A workspace is held by one session at a time."
 
-const agentResumeOnTopoffFlagDesc = "Let DigitalOcean resume this session automatically once your team's prepayment balance is topped off after a low-balance pause. " +
+// agentResumeOnTopoffFlagDesc documents the consent this flag grants once, in
+// one place, because it is spending consent: every command that offers it —
+// create, config start-session, launch, update — has to describe the same
+// scope and the same way to revoke it.
+const agentResumeOnTopoffFlagDesc = "Let DigitalOcean resume this session automatically once funds are added after the prepayment gate pauses it. " +
 	"Off by default and per-session (never inherited from an Agent Config or by a fork). Revoke it with --resume-on-topoff=false. " +
-	"Only a session paused for low balance whose last run was unfinished is resumed; one you paused yourself, or that idled out, stays paused."
+	"Only a session paused by the prepayment gate whose last run was unfinished is resumed; one you paused yourself, or that idled out, stays paused."
 
 func markAgentCreationSourcesExclusive(cmd *Command) {
 	cmd.MarkFlagsMutuallyExclusive(doctl.ArgAgentHarness, doctl.ArgAgentSpec)
@@ -844,6 +864,10 @@ type agentCreationSource struct {
 	// workspaceID is the persistent workspace to attach. Only valid with
 	// --from-config, where it is sent in the create request body.
 	workspaceID string
+	// permission is the permissions.default doctl wrote into a generated
+	// manifest; empty when the manifest is not doctl's (--spec) or declares no
+	// agent, so there is nothing of ours to report back.
+	permission string
 }
 
 // bareSandbox reports whether this source asks for a session with no agent,
@@ -1071,6 +1095,13 @@ func resolveAgentCreationSource(c *CmdConfig) (*agentCreationSource, error) {
 	if configRef != "" && repo != "" {
 		return nil, fmt.Errorf("--%s cannot be used with --%s; put the repo in the Agent Config instead", doctl.ArgAgentRepo, doctl.ArgAgentFromConfig)
 	}
+	// Validate before anything is created: the name ends up in a clone URL and
+	// a path inside the sandbox.
+	if repo != "" {
+		if repo, err = normalizeHarnessRepoRef(repo); err != nil {
+			return nil, err
+		}
+	}
 	if configRef != "" && len(secrets) > 0 {
 		return nil, fmt.Errorf("--%s cannot be used with --%s; an Agent Config already holds its secret values, captured when the config was created", doctl.ArgAgentSecret, doctl.ArgAgentFromConfig)
 	}
@@ -1103,8 +1134,8 @@ func resolveAgentCreationSource(c *CmdConfig) (*agentCreationSource, error) {
 		// Refusing the flag is only half of it: `permission` already carries the
 		// cobra default, so leaving it set writes permissions.default into a
 		// manifest that declares no agent — and `config create --spec -` would
-		// carry that forward as if the customer had chosen it. The default exists
-		// to keep codex off `untrusted`; there is no adapter here to default.
+		// carry that forward as if the customer had chosen it. There is no agent
+		// here for a tool policy to apply to.
 		permission = ""
 	} else if harness != "" && isAgentlessTemplate(template) {
 		// The inverse pairing, and the one that fails quietly: a managed harness
@@ -1141,7 +1172,14 @@ func resolveAgentCreationSource(c *CmdConfig) (*agentCreationSource, error) {
 		workspaceID:    workspaceID,
 	}
 
+	if harness != "" {
+		src.permission = permission
+	}
+
 	if configRef != "" {
+		if err := rejectManifestFlagsWithFromConfig(c); err != nil {
+			return nil, err
+		}
 		if name == "" {
 			return nil, fmt.Errorf("--%s is required when creating from --%s", doctl.ArgAgentName, doctl.ArgAgentFromConfig)
 		}
@@ -1164,10 +1202,12 @@ func resolveAgentCreationSource(c *CmdConfig) (*agentCreationSource, error) {
 			permission: permission,
 			template:   template,
 			model:      model,
+			secrets:    secrets,
 		})
 		if err != nil {
 			return nil, err
 		}
+		noteIgnoredVendorKey(harness, model, secrets)
 	} else {
 		raw, err = readManifestBytes(os.Stdin, specPath)
 		if err != nil {
@@ -1200,7 +1240,88 @@ func resolveAgentCreationSource(c *CmdConfig) (*agentCreationSource, error) {
 				bareSandboxAgent, flag, flag, agentCLI)
 		}
 	}
+
+	// The one place unknown manifest fields are reported for dry-run, create and
+	// launch. It runs on the raw manifest (before ${VAR} expansion) and before
+	// any API call or side effect (GitHub connect, OpenAI environment setup),
+	// and it is the only run: checkExpandedManifest, which runs the rest of the
+	// validator after expansion, skips this pass so nothing is reported twice.
+	strict, allowUnknown, err := agentManifestStrictness(c)
+	if err != nil {
+		return nil, err
+	}
+	earlyWarnings, err := earlyUnknownKeyCheck(raw, strict, allowUnknown)
+	printAgentManifestWarnings(os.Stderr, earlyWarnings)
+	if err != nil {
+		return nil, err
+	}
 	return src, nil
+}
+
+// rejectManifestFlagsWithFromConfig fails when --strict or
+// --allow-unknown-fields is given with --from-config. The config's stored
+// manifest was validated when the config was created, and the user cannot edit
+// it, so neither flag has anything to act on.
+func rejectManifestFlagsWithFromConfig(c *CmdConfig) error {
+	return rejectManifestFlags(c, fmt.Sprintf("cannot be used with --%s; an Agent Config's manifest was validated when the config was created", doctl.ArgAgentFromConfig))
+}
+
+// rejectManifestFlags fails when --strict or --allow-unknown-fields is given
+// where there is no manifest for it to check, so the flag is never silently
+// ignored. An explicit --flag=false asks for nothing and passes. why completes
+// the message after "--<flag> ".
+func rejectManifestFlags(c *CmdConfig, why string) error {
+	for _, flag := range []string{doctl.ArgAgentStrict, doctl.ArgAgentAllowUnknownFields} {
+		if on, _ := c.Doit.GetBool(c.NS, flag); on {
+			return fmt.Errorf("--%s %s", flag, why)
+		}
+	}
+	return nil
+}
+
+// noteIgnoredVendorKey says, once, that a vendor key exported in the shell is
+// not used when --model selects DigitalOcean Inference on claude-code or
+// codex. It goes to stderr so -o json stdout stays clean.
+func noteIgnoredVendorKey(harness, model string, secrets map[string]string) {
+	var keyEnv string
+	var vendor string
+	agent, _ := resolveHarnessAgent(harness)
+	switch agent {
+	case claudeCodeAgentName:
+		keyEnv, vendor = anthropicAPIKeyEnv, "Anthropic"
+	case codexAgentName:
+		keyEnv, vendor = openAIAPIKeyEnv, "OpenAI"
+	default:
+		return
+	}
+	if strings.TrimSpace(model) == "" || vendorKeyPassed(secrets) {
+		return
+	}
+	if strings.TrimSpace(os.Getenv(keyEnv)) == "" {
+		return
+	}
+	env := uiEnv()
+	fmt.Fprintf(env.ErrWriter(), "Using DigitalOcean Inference for %s; model usage is billed to your DigitalOcean team. %s in your environment is not used; to use and be billed on your own %s account, pass --%s %s=... (or =@file).\n",
+		model, keyEnv, vendor, doctl.ArgAgentSecret, keyEnv)
+}
+
+// hasKeyPlaceholder reports whether an inference or vendor key's env or secret
+// slot still holds a ${VAR} reference. A real create would fill or prompt for
+// that value instead of asking for a DigitalOcean key.
+func hasKeyPlaceholder(manifest []byte) bool {
+	var doc map[string]any
+	if err := yaml.Unmarshal(manifest, &doc); err != nil || doc == nil {
+		return false
+	}
+	_, legacy := doc["apiVersion"]
+	env, _, _, _ := extractManifestEnvAndSecrets(doc, legacy)
+	secrets := manifestSecretValues(manifest)
+	for _, name := range []string{harnessInferenceAPIKeyEnv, openAIAPIKeyEnv, anthropicAPIKeyEnv} {
+		if isEnvPlaceholder(env[name]) || isEnvPlaceholder(secrets[name]) {
+			return true
+		}
+	}
+	return false
 }
 
 func agentSourcesExclusiveErr() error {
@@ -1213,8 +1334,11 @@ func agentSourcesExclusiveErr() error {
 // `launch` differ only in what they do with the session afterwards.
 func createAgentSession(c *CmdConfig, src *agentCreationSource, prog *creationProgress) (*do.HostedAgentSession, error) {
 	if src.repo != "" {
-		if err := maybeOfferGitHubAuth(c); err != nil {
-			return nil, err
+		warnPromptBeforeClone(src)
+		if manifestSecretValues(src.manifest)[githubTokenSecret] == githubOAuthRef {
+			if err := ensureGitHubConnected(c); err != nil {
+				return nil, err
+			}
 		}
 	}
 	sess, err := createAgentSessionIn(c, src, prog)
@@ -1239,7 +1363,78 @@ func createAgentSessionIn(c *CmdConfig, src *agentCreationSource, prog *creation
 	if err := rejectRedactedSecrets(src.manifest); err != nil {
 		return nil, err
 	}
-	return startSessionFromRawManifest(c, src.manifest, src.resumeOnTopoff, prog)
+	return startSessionFromRawManifest(c, src.manifest, src.resumeOnTopoff, src.permission, prog)
+}
+
+// permissionCheckTimeout bounds the policy check; the client retries, so
+// without it a slow endpoint would stall every --harness create past the
+// create call it runs alongside. It matches prepayLookupTimeout, the other
+// best-effort read made around a create.
+const permissionCheckTimeout = 5 * time.Second
+
+var errPolicyCheckNoDefault = errors.New("no default in the response")
+
+// appliedPermissionLine describes the permissions.default the server will ship
+// and enforce for a --harness manifest, asking the server rather than
+// guessing: it can downgrade an allow it cannot verify, and the agent can
+// enforce something other than what ships. The server resolves the policy from
+// the manifest alone (create's query parameters do not feed it), so the answer
+// matches create's. A failed check never blocks the create — the create itself
+// is the authority, this is only the heads-up.
+func appliedPermissionLine(ctx context.Context, c *CmdConfig, manifest []byte, requested string) string {
+	res, err := c.HostedAgents().ValidatePolicy(ctx, manifest)
+	if err == nil && (res == nil || res.DefaultAction == "") {
+		err = errPolicyCheckNoDefault
+	}
+	var line string
+	if err != nil {
+		// Not the raw error: the client's carries the request URL and id.
+		var reason string
+		if msg, _, ok := agentAPIError(err); ok {
+			reason = msg
+			if reason == "" {
+				reason = "request failed"
+			}
+		} else if errors.Is(err, context.DeadlineExceeded) {
+			reason = "timed out"
+		} else if errors.Is(err, errPolicyCheckNoDefault) {
+			reason = err.Error()
+		} else {
+			// Not err.Error(): a transport error carries the request URL.
+			reason = "request failed"
+		}
+		line = fmt.Sprintf("permissions.default: %s (requested; server check failed: %s)", requested, reason)
+	} else {
+		shipped := string(res.DefaultAction)
+		line = fmt.Sprintf("permissions.default: %s (server will apply", shipped)
+		if shipped != requested {
+			line += "; requested " + requested
+		}
+		if enforced := string(res.DefaultActionRendered); enforced != "" && enforced != shipped {
+			line += "; the agent enforces " + enforced
+			if res.DefaultActionReason != "" {
+				line += ": " + res.DefaultActionReason
+			}
+		}
+		line += ")"
+	}
+	return line
+}
+
+// refuseUnattendedAsk stops a create with no terminal whose --prompt would
+// start a run under the default ask with nothing to approve it: the run would
+// wait at its first tool call, and that wait does not time out. A --permission
+// passed explicitly, ask included, is the caller's choice and passes.
+func refuseUnattendedAsk(c *CmdConfig, src *agentCreationSource, onHITL godo.HostedAgentHITLOutcome) error {
+	if src.permission != "ask" || src.prompt == "" || onHITL != "" ||
+		agentFlagChanged(c, doctl.ArgAgentPermission) || isInteractiveTerminal() {
+		return nil
+	}
+	return fmt.Errorf("--%s defaults to ask, so this --%s would wait at its first tool call for an approval nothing here can give, and the wait does not time out. "+
+		"Pass --%s approve (or reject) to resolve approvals from this command, --%s allow to run tools without asking, "+
+		"or --%s ask to keep the wait and approve with `%s approve`",
+		doctl.ArgAgentPermission, doctl.ArgAgentTriggerPrompt, doctl.ArgAgentOnHITL,
+		doctl.ArgAgentPermission, doctl.ArgAgentPermission, agentCLI)
 }
 
 // readySummaryFor describes the created session for the ready card.
@@ -1289,7 +1484,14 @@ func RunAgentsCreate(c *CmdConfig) error {
 	}
 
 	if dryRun {
+		if src.repo != "" {
+			_, dest := repoClonePaths(src.repo)
+			fmt.Fprintf(execStderr, "Would clone %s into %s once the session is ready.\n", src.repo, dest)
+		}
 		return printResolvedManifest(c, src)
+	}
+	if err := refuseUnattendedAsk(c, src, onHITL); err != nil {
+		return err
 	}
 
 	prog := (*creationProgress)(nil)
@@ -1320,24 +1522,16 @@ func RunAgentsCreate(c *CmdConfig) error {
 	// which silently dropped --prompt (the session was READY, the prompt never
 	// sent). Keep the no-wait shortcut when there is nothing to deliver;
 	// otherwise wait and send, then print the row.
-	if agentStructuredOutput(c) && src.prompt == "" && onHITL == "" {
+	if agentStructuredOutput(c) && src.prompt == "" && onHITL == "" && src.repo == "" {
 		return c.Display(&displayers.HostedAgentSession{Sessions: []do.HostedAgentSession{*sess}, Single: true})
 	}
 
-	readyAt := creationClock()
-	sess, err = waitForAgentSessionReady(c, sess, prog)
+	// Wait, clone --gh-repo, then send --prompt: the order is shared with launch.
+	sess, started, err := finishSessionStart(c, sess, src, prog)
 	if err != nil {
 		return err
 	}
-	timings.Ready = creationClock().Sub(readyAt)
-
-	promptAt := creationClock()
-	if err := sendInitialPrompt(c, sess.SessionID, src); err != nil {
-		return err
-	}
-	if src.prompt != "" {
-		timings.Prompt = creationClock().Sub(promptAt)
-	}
+	timings.Ready, timings.Clone, timings.Prompt = started.Ready, started.Clone, started.Prompt
 
 	if onHITL != "" {
 		return watchSessionHeadless(c, sess.SessionID, onHITL)
@@ -1377,6 +1571,9 @@ func printResolvedManifest(c *CmdConfig, src *agentCreationSource) error {
 	// print a manifest that exists to carry it somewhere else. So an unset
 	// reference stays a ${VAR} placeholder and is reported on stderr, which
 	// keeps a typo visible without corrupting the YAML on stdout.
+	if err := rejectSecretRefsOutsideSlots(src.manifest); err != nil {
+		return err
+	}
 	var unbound []string
 	seen := map[string]bool{}
 	secrets := resolvedManifestSecretValues(src.manifest)
@@ -1401,6 +1598,9 @@ func printResolvedManifest(c *CmdConfig, src *agentCreationSource) error {
 	if err != nil {
 		return err
 	}
+	if needsManagedModelAccessKey(manifest) && !hasKeyPlaceholder(src.manifest) {
+		fmt.Fprintln(uiEnv().ErrWriter(), "A DigitalOcean Inference key will be requested for this session when it is created; model usage is billed to your DigitalOcean team.")
+	}
 	if len(unbound) > 0 {
 		notice("not set locally, so left as a placeholder: %s. "+
 			"Supply the value where this manifest is used, e.g. `--%s %s=@path/to/value`",
@@ -1414,6 +1614,10 @@ func printResolvedManifest(c *CmdConfig, src *agentCreationSource) error {
 	if src.resumeOnTopoff {
 		notice("--%s is sent as a request parameter, not written into the manifest, so it does not appear below and does not survive being piped elsewhere; pass it again on the command that creates the session",
 			doctl.ArgAgentResumeOnTopoff)
+	}
+
+	if err := checkExpandedManifest(c, manifest); err != nil {
+		return err
 	}
 
 	out := redactManifestSecrets(manifest)
@@ -1549,8 +1753,9 @@ func RunAgentsStartProxy(c *CmdConfig) error {
 
 	// Transports differ by type: Codex is WebSocket; OpenCode is HTTP+SSE.
 	// --replay is codex-only (OpenCode fetches history itself).
-	// OpenCode also gets a one-time Basic Auth password on the Connect line
-	// (`opencode attach --password`) so the local facade is not open.
+	// OpenCode: mint a Basic Auth password and print it for
+	// OPENCODE_SERVER_PASSWORD — not --password on argv (local users can
+	// read cmdline).
 	listenURL := fmt.Sprintf("ws://127.0.0.1:%d", port)
 	connectCmd := fmt.Sprintf("codex --remote ws://127.0.0.1:%d", port)
 	var proxyPassword string
@@ -1564,17 +1769,11 @@ func RunAgentsStartProxy(c *CmdConfig) error {
 			return fmt.Errorf("minting proxy password: %w", err)
 		}
 		listenURL = fmt.Sprintf("http://127.0.0.1:%d", port)
-		// Quote so a future alphabet change cannot break the shell line.
-		connectCmd = fmt.Sprintf("opencode attach http://127.0.0.1:%d --password %s", port, strconv.Quote(proxyPassword))
+		connectCmd = fmt.Sprintf("opencode attach http://127.0.0.1:%d", port)
 	}
 
 	stylingEnabled = detectStyling()
-	var body strings.Builder
-	fmt.Fprintf(&body, "%s\n\n", boldColor("Proxy listening", colSuccess))
-	body.WriteString(cardRow("Session", displaySessionRef(sess)))
-	body.WriteString(cardRow("Listen", listenURL))
-	body.WriteString(cardRow("Connect", connectCmd))
-	renderAgentCard(c.Out, body.String())
+	renderAgentCard(c.Out, startProxyCardBody(displaySessionRef(sess), listenURL, connectCmd, proxyPassword))
 
 	// SIGTERM alongside SIGINT: under a process manager or plain `kill` (not
 	// `-9`), only handling os.Interrupt meant the graceful-shutdown path in
@@ -1635,11 +1834,20 @@ func readManifest(stdin io.Reader, path string) ([]byte, error) {
 // file (apps, dedicated-inference); --file and -f exist because kubectl,
 // compose and planoai trained that muscle memory.
 func acceptFileAliasFor(cmd *Command) {
-	cmd.Flags().SetNormalizeFunc(func(_ *pflag.FlagSet, name string) pflag.NormalizedName {
-		if name == "file" {
-			name = doctl.ArgAgentSpec
+	acceptFlagAlias(cmd, "file", doctl.ArgAgentSpec)
+}
+
+// acceptFlagAlias makes --alias a second spelling of --canonical on cmd. The
+// alias is not registered, so help output and required-flag checks only ever
+// see the canonical flag. A flag set has one normalize function, so each call
+// wraps the previous one and a command can take several aliases.
+func acceptFlagAlias(cmd *Command, alias, canonical string) {
+	prev := cmd.Flags().GetNormalizeFunc()
+	cmd.Flags().SetNormalizeFunc(func(f *pflag.FlagSet, name string) pflag.NormalizedName {
+		if name == alias {
+			name = canonical
 		}
-		return pflag.NormalizedName(name)
+		return prev(f, name)
 	})
 }
 
@@ -1802,7 +2010,7 @@ var manifestEnvRef = regexp.MustCompile(`\$?\$\{[A-Za-z_][A-Za-z0-9_]*\}`)
 // escapes to a literal ${VAR}. Missing variables are collected interactively
 // when stdin/stdout are a TTY; otherwise they error with a clear instruction.
 func expandManifestEnv(manifest []byte) ([]byte, error) {
-	return expandManifestEnvCollect(manifest, os.LookupEnv)
+	return expandManifestEnvCollect(manifest, manifestFromOperator, os.LookupEnv)
 }
 
 func envLookupWithOverlay(overlay map[string]string) func(string) (string, bool) {
@@ -2268,10 +2476,20 @@ func RunAgentsResume(c *CmdConfig) error {
 		return err
 	}
 	warnBoundReuseSession(c, sessionID)
-	if err := c.HostedAgents().ResumeSession(sessionID); err != nil {
+	svc := c.HostedAgents()
+	sess, err := svc.GetSession(sessionID)
+	if err != nil {
 		return err
 	}
+	if sess.Status != godo.HostedAgentSessionStatusPaused {
+		return fmt.Errorf("session %s is %s, not paused; there is nothing to resume", sessionID, humanSessionStatus(sess.Status))
+	}
 	stylingEnabled = detectStyling()
+	prog := newStageProgress(wakeStderr)
+	defer prog.stop()
+	if _, err := wakeSessionWithProgress(context.Background(), svc, sessionID, prog); err != nil {
+		return err
+	}
 	printAgentSuccess(c.Out, fmt.Sprintf("Session %s resumed", sessionID))
 	return nil
 }
@@ -2328,8 +2546,8 @@ func RunAgentsUpdate(c *CmdConfig) error {
 }
 
 // runAgentsUpdateConfig sends a partial manifest (tools, env, secrets, egress,
-// permissions) to the session and, unless told not to, waits for the server to
-// finish applying it.
+// permissions, skills) to the session and, unless told not to, waits for the
+// server to finish applying it.
 func runAgentsUpdateConfig(c *CmdConfig, sessionID string) error {
 	path, err := c.Doit.GetString(c.NS, doctl.ArgAgentSpec)
 	if err != nil {
@@ -2418,7 +2636,7 @@ func agentSessionUpdateRequest(c *CmdConfig) (*godo.HostedAgentSessionUpdateRequ
 	if update.ResumeOnTopoff == nil {
 		// The server answers an empty body with a 400, so say what to pass
 		// instead of forwarding a request that cannot succeed.
-		return nil, fmt.Errorf("nothing to update: pass --%s (or --%s=false to revoke), or --%s to change tools, env, secrets or permissions",
+		return nil, fmt.Errorf("nothing to update: pass --%s (or --%s=false to revoke), or --%s to change tools, env, secrets, permissions or skills",
 			doctl.ArgAgentResumeOnTopoff, doctl.ArgAgentResumeOnTopoff, doctl.ArgAgentSpec)
 	}
 	return update, nil
@@ -3035,6 +3253,43 @@ func hitlOutcomeFor(s string) (godo.HostedAgentHITLOutcome, error) {
 // stream is finite: the server ends it after the last stored event, which is
 // what terminates the loop below.
 func RunAgentsLogs(c *CmdConfig) error {
+	pretty, err := c.Doit.GetBool(c.NS, doctl.ArgAgentPretty)
+	if err != nil {
+		return err
+	}
+	// Decide the format before any request so a refusal prints nothing. The
+	// global -o defaults to "text", so only an explicit -o text conflicts with
+	// --pretty; the default merely gets upgraded to JSON. outputFormat also
+	// sees a config file's output, as checkErr does.
+	format := outputFormat()
+	if format != "text" && format != "json" {
+		return errors.New("logs supports -o text and -o json")
+	}
+	if pretty && format == "text" && agentFlagChanged(c, doctl.ArgOutput) {
+		return errors.New("--pretty only applies to JSON output")
+	}
+	if format == "json" || pretty {
+		// Before the first event, the runner's checkErr prints the standard
+		// {"errors":[...]} envelope under -o json. After it, that envelope
+		// would be a non-event line in the stream, so report on stderr and
+		// exit non-zero silently instead.
+		out := &reportingWriter{out: c.Out}
+		c.Out = out
+		err := runAgentsLogs(c, pretty, true)
+		if err == nil || !out.wrote.Load() {
+			return err
+		}
+		// Same rewrite the runner applies, so a 402 says "add funds" here too.
+		err = beautifyAgentErrorFor(c, err)
+		if !errors.Is(err, ErrExitSilently) {
+			fmt.Fprint(uiEnv().ErrWriter(), formatStructuredError(uiEnv(), err))
+		}
+		return ErrExitSilently
+	}
+	return runAgentsLogs(c, pretty, false)
+}
+
+func runAgentsLogs(c *CmdConfig, pretty, asJSON bool) error {
 	sessionID, err := sessionIDArg(c)
 	if err != nil {
 		return err
@@ -3051,6 +3306,10 @@ func RunAgentsLogs(c *CmdConfig) error {
 		return err
 	}
 	defer stream.Close()
+
+	if asJSON {
+		return writeEventsJSON(c.Out, stream, pretty)
+	}
 
 	// TOKEN_CHUNK events stream token-by-token; buffer them so the whole
 	// assistant message renders as markdown at once. Other event kinds are
@@ -3075,6 +3334,67 @@ func RunAgentsLogs(c *CmdConfig) error {
 		renderEvent(c.Out, ev)
 	}
 	acc.flush(c.Out)
+	return stream.Err()
+}
+
+// logEventJSON is the subset of the server's event envelope that godo keeps,
+// under the server's field names. godo's event type has no JSON tags and drops
+// tenant_id, config_id and trace_parent while decoding, so those three cannot
+// be reproduced here. agentsLogsHelpMD lists the fields for users.
+type logEventJSON struct {
+	EventID         string          `json:"event_id"`
+	RunID           string          `json:"run_id"`
+	SessionID       string          `json:"session_id,omitempty"`
+	Timestamp       *string         `json:"timestamp"`
+	Seq             uint64          `json:"seq"`
+	SourceEventID   string          `json:"source_event_id,omitempty"`
+	SourceEventType string          `json:"source_event_type,omitempty"`
+	Type            string          `json:"type"`
+	Data            json.RawMessage `json:"data"`
+}
+
+// writeEventsJSON prints one JSON object per event. Each event is encoded in
+// full before it is written, so a mid-stream failure leaves only complete
+// lines behind. Token chunks are kept as separate events: the consumer is a
+// program that wants the history as recorded, not a merged message.
+func writeEventsJSON(w io.Writer, stream *godo.HostedAgentSessionStream, pretty bool) error {
+	for stream.Next() {
+		ev := stream.Current()
+		if ev.Kind == godo.HostedAgentEventKindStreamState {
+			continue
+		}
+		out := logEventJSON{
+			EventID:         ev.EventID,
+			RunID:           ev.RunID,
+			SessionID:       ev.SessionID,
+			Seq:             ev.Seq,
+			SourceEventID:   ev.SourceEventID,
+			SourceEventType: ev.SourceEventType,
+			Type:            string(ev.Kind),
+			Data:            ev.Payload,
+		}
+		// godo leaves the time zero when the frame had none; null says so
+		// instead of inventing year 1.
+		if !ev.At.Time.IsZero() {
+			ts := ev.At.Time.UTC().Format(time.RFC3339Nano)
+			out.Timestamp = &ts
+		}
+		if len(out.Data) == 0 {
+			out.Data = json.RawMessage("null")
+		}
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		if pretty {
+			enc.SetIndent("", "  ")
+		}
+		if err := enc.Encode(out); err != nil {
+			return err
+		}
+		if _, err := w.Write(buf.Bytes()); err != nil {
+			return err
+		}
+	}
 	return stream.Err()
 }
 
@@ -7785,15 +8105,24 @@ func attachDownloadFromArgs(c *CmdConfig, svc do.HostedAgentsService, sessionID 
 	if len(positional) == 2 {
 		localFile = positional[1]
 	} else {
-		// Workspace paths are POSIX (remote Linux sandbox) regardless of the
-		// host OS running doctl, so use path.Base rather than filepath.Base.
-		base := path.Base(strings.TrimSuffix(workspacePath, "/"))
-		if base == "" || base == "." || base == "/" {
-			return fmt.Errorf("usage: /download <workspace-path> <local-file> [--archive]  (couldn't infer a local filename from %q)", workspacePath)
+		name, err := inferLocalNameFromWorkspacePath(workspacePath)
+		if err != nil {
+			return fmt.Errorf("usage: /download <workspace-path> <local-file> [--archive]  (%v)", err)
 		}
-		localFile = base
+		localFile = name
 	}
 	return runWorkspaceDownload(c, svc, sessionID, workspacePath, localFile, archive)
+}
+
+// inferLocalNameFromWorkspacePath derives the `/download` default local name,
+// rejecting anything that is not a single host-local filename.
+func inferLocalNameFromWorkspacePath(workspacePath string) (string, error) {
+	base := path.Base(strings.TrimSuffix(workspacePath, "/"))
+	if base == "" || base == "." || base == ".." || base == "/" ||
+		!filepath.IsLocal(base) || filepath.Base(base) != base {
+		return "", fmt.Errorf("couldn't infer a safe local filename from %q", workspacePath)
+	}
+	return base, nil
 }
 
 // listPendingHITLs renders the current HITL queue. The head is marked with
@@ -8384,6 +8713,21 @@ func hitlOutcomeLabel(code int32) string {
 // before color codes are applied so columns stay aligned in the terminal.
 func cardRow(label, value string) string {
 	return cardRowWidth(label, value, 8)
+}
+
+// startProxyCardBody is the start-proxy listening card (sans border).
+// proxyPassword is printed bare for OPENCODE_SERVER_PASSWORD — never quoted
+// and never embedded in Connect (argv exposure).
+func startProxyCardBody(sessionRef, listenURL, connectCmd, proxyPassword string) string {
+	var body strings.Builder
+	fmt.Fprintf(&body, "%s\n\n", boldColor("Proxy listening", colSuccess))
+	body.WriteString(cardRow("Session", sessionRef))
+	body.WriteString(cardRow("Listen", listenURL))
+	if proxyPassword != "" {
+		body.WriteString(cardRow("Password", proxyPassword))
+	}
+	body.WriteString(cardRow("Connect", connectCmd))
+	return body.String()
 }
 
 // cardRowWidth is cardRow with an explicit label column, for a card whose

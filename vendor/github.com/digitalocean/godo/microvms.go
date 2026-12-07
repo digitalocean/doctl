@@ -90,6 +90,7 @@ type MicroVMsService interface {
 	Get(ctx context.Context, id string) (*MicroVM, *Response, error)
 	Create(ctx context.Context, createRequest *MicroVMCreateRequest) (*MicroVM, *Response, error)
 	Update(ctx context.Context, id string, updateRequest *MicroVMUpdateRequest) (*MicroVM, *Response, error)
+	Fork(ctx context.Context, id string, forkRequest *MicroVMForkRequest) (*MicroVMFork, *Response, error)
 	Pause(ctx context.Context, id string) (*MicroVM, *Response, error)
 	Resume(ctx context.Context, id string) (*MicroVM, *Response, error)
 	Delete(ctx context.Context, id string) (*Response, error)
@@ -219,6 +220,11 @@ type MicroVM struct {
 	// EgressPolicy is the outbound allow list set at create, as supplied.
 	// Nil when the MicroVM has no policy and egress is unrestricted.
 	EgressPolicy *MicroVMEgressPolicy `json:"egress_policy,omitempty"`
+	// ForkID identifies the fork that created this MicroVM, and ForkedFrom
+	// is the MicroVM it was forked from. Both are empty unless a fork
+	// created the MicroVM.
+	ForkID     string `json:"fork_id,omitempty"`
+	ForkedFrom string `json:"forked_from,omitempty"`
 }
 
 // MicroVMEgressAction is what happens to a destination no egress rule matches.
@@ -297,6 +303,13 @@ type MicroVMCreateRequest struct {
 	// egress unrestricted, or inherits the origin's policy on a checkpoint
 	// restore. Only valid with public networking and fixed at create.
 	EgressPolicy *MicroVMEgressPolicy `json:"egress_policy,omitempty"`
+	// Entrypoint replaces the image ENTRYPOINT. Setting it without Command
+	// also drops the image CMD. Only valid with an OCIRef source and fixed at
+	// create; a checkpoint restore inherits the origin's. Not secret-bearing.
+	Entrypoint []string `json:"entrypoint,omitempty"`
+	// Command replaces the image CMD, the arguments passed to the entrypoint.
+	// Same rules as Entrypoint.
+	Command []string `json:"command,omitempty"`
 }
 
 // MicroVMUpdateRequest represents a request to update a MicroVM. Set at
@@ -309,6 +322,30 @@ type MicroVMUpdateRequest struct {
 	Tags *[]string `json:"tags,omitempty"`
 	// AutoPause changes the idle timeout. IdleTimeout must be set.
 	AutoPause *AutoPauseConfig `json:"auto_pause,omitempty"`
+}
+
+// MicroVMForkRequest represents a request to fork a MicroVM into copies.
+// Every field is optional.
+type MicroVMForkRequest struct {
+	// Count is the number of copies. Zero means one; the platform sets the
+	// maximum.
+	Count int `json:"count,omitempty"`
+	// Name is the base name of the copies. A single copy takes it as given;
+	// several take <name>-1 to <name>-N. Generated from the source's name
+	// when empty.
+	Name string `json:"name,omitempty"`
+	// Tags are added to every copy, on top of the source's tags.
+	Tags []string `json:"tags,omitempty"`
+}
+
+// MicroVMFork is an accepted fork: the copies, in creating, the id of the
+// fork, and the checkpoint the copies start from.
+type MicroVMFork struct {
+	MicroVMs []MicroVM `json:"microvms"`
+	// ForkID identifies this fork. Every copy carries it, and
+	// ListMicroVMsOptions.ForkID lists them. Treat it as opaque.
+	ForkID       string `json:"fork_id"`
+	CheckpointID string `json:"checkpoint_id"`
 }
 
 // MicroVMCheckpointCreateRequest represents a request to create a checkpoint.
@@ -556,6 +593,10 @@ type ListMicroVMsOptions struct {
 	Region  string `url:"region,omitempty"`
 	Name    string `url:"name,omitempty"`
 	TagName string `url:"tag_name,omitempty"`
+	// ForkID lists the copies one fork created. ForkedFrom lists the
+	// MicroVMs forked from a MicroVM, across all of its forks.
+	ForkID     string `url:"fork_id,omitempty"`
+	ForkedFrom string `url:"forked_from,omitempty"`
 }
 
 // List lists all MicroVMs, with optional pagination.
@@ -604,7 +645,8 @@ func (s *MicroVMsServiceOp) ListByTag(ctx context.Context, tag string, opt *List
 	return s.ListFiltered(ctx, filtered)
 }
 
-// ListFiltered lists MicroVMs using any combination of region, name, and tag.
+// ListFiltered lists MicroVMs using any combination of region, name, tag,
+// fork, and fork source.
 func (s *MicroVMsServiceOp) ListFiltered(ctx context.Context, opt *ListMicroVMsOptions) ([]MicroVM, *Response, error) {
 	path := microVMBasePath
 	path, err := addOptions(path, opt)
@@ -638,7 +680,7 @@ func (s *MicroVMsServiceOp) Get(ctx context.Context, id string) (*MicroVM, *Resp
 		return nil, nil, NewArgError("id", "cannot be empty")
 	}
 
-	path := fmt.Sprintf("%s/%s", microVMBasePath, id)
+	path := fmt.Sprintf("%s/%s", microVMBasePath, url.PathEscape(id))
 
 	req, err := s.client.NewRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
@@ -684,7 +726,7 @@ func (s *MicroVMsServiceOp) Update(ctx context.Context, id string, updateRequest
 		return nil, nil, NewArgError("updateRequest", "cannot be nil")
 	}
 
-	path := fmt.Sprintf("%s/%s", microVMBasePath, id)
+	path := fmt.Sprintf("%s/%s", microVMBasePath, url.PathEscape(id))
 
 	req, err := s.client.NewRequest(ctx, http.MethodPatch, path, updateRequest)
 	if err != nil {
@@ -698,6 +740,38 @@ func (s *MicroVMsServiceOp) Update(ctx context.Context, id string, updateRequest
 	}
 
 	return root.MicroVM, resp, nil
+}
+
+// Fork creates copies of a running or paused MicroVM. It returns at once,
+// with the copies in creating and the checkpoint they start from; poll each
+// copy with Get until it is running or failed. Copies settle independently.
+// A nil forkRequest makes one copy.
+//
+// Fork is not idempotent: calling it again forks again. If a call's outcome
+// is unknown, list with ListMicroVMsOptions.ForkedFrom before retrying.
+func (s *MicroVMsServiceOp) Fork(ctx context.Context, id string, forkRequest *MicroVMForkRequest) (*MicroVMFork, *Response, error) {
+	if id == "" {
+		return nil, nil, NewArgError("id", "cannot be empty")
+	}
+
+	if forkRequest == nil {
+		forkRequest = &MicroVMForkRequest{}
+	}
+
+	path := fmt.Sprintf("%s/%s/fork", microVMBasePath, url.PathEscape(id))
+
+	req, err := s.client.NewRequest(ctx, http.MethodPost, path, forkRequest)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	root := new(MicroVMFork)
+	resp, err := s.client.Do(ctx, req, root)
+	if err != nil {
+		return nil, resp, err
+	}
+
+	return root, resp, nil
 }
 
 // Pause synchronously transitions a RUNNING MicroVM to PAUSED. It blocks
@@ -723,7 +797,7 @@ func (s *MicroVMsServiceOp) doTransition(ctx context.Context, id, action string)
 		return nil, nil, NewArgError("id", "cannot be empty")
 	}
 
-	path := fmt.Sprintf("%s/%s/%s", microVMBasePath, id, action)
+	path := fmt.Sprintf("%s/%s/%s", microVMBasePath, url.PathEscape(id), url.PathEscape(action))
 
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, nil)
 	if err != nil {
@@ -746,7 +820,7 @@ func (s *MicroVMsServiceOp) Delete(ctx context.Context, id string) (*Response, e
 		return nil, NewArgError("id", "cannot be empty")
 	}
 
-	path := fmt.Sprintf("%s/%s", microVMBasePath, id)
+	path := fmt.Sprintf("%s/%s", microVMBasePath, url.PathEscape(id))
 
 	req, err := s.client.NewRequest(ctx, http.MethodDelete, path, nil)
 	if err != nil {
@@ -770,7 +844,7 @@ func (s *MicroVMsServiceOp) AddURL(ctx context.Context, microVMID string, create
 		createRequest = &MicroVMURLCreateRequest{}
 	}
 
-	path := fmt.Sprintf("%s/%s/urls", microVMBasePath, microVMID)
+	path := fmt.Sprintf("%s/%s/urls", microVMBasePath, url.PathEscape(microVMID))
 
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, createRequest)
 	if err != nil {
@@ -798,7 +872,7 @@ func (s *MicroVMsServiceOp) RemoveURL(ctx context.Context, microVMID, urlID stri
 		return nil, NewArgError("urlID", "cannot be empty")
 	}
 
-	path := fmt.Sprintf("%s/%s/urls/%s", microVMBasePath, microVMID, urlID)
+	path := fmt.Sprintf("%s/%s/urls/%s", microVMBasePath, url.PathEscape(microVMID), url.PathEscape(urlID))
 
 	req, err := s.client.NewRequest(ctx, http.MethodDelete, path, nil)
 	if err != nil {
@@ -822,7 +896,7 @@ func (s *MicroVMsServiceOp) CreateAccessToken(ctx context.Context, microVMID str
 		return nil, nil, NewArgError("createRequest", "cannot be nil")
 	}
 
-	path := fmt.Sprintf("%s/%s/access_tokens", microVMBasePath, microVMID)
+	path := fmt.Sprintf("%s/%s/access_tokens", microVMBasePath, url.PathEscape(microVMID))
 
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, createRequest)
 	if err != nil {
@@ -845,7 +919,7 @@ func (s *MicroVMsServiceOp) ListAccessTokens(ctx context.Context, microVMID stri
 		return nil, nil, NewArgError("microVMID", "cannot be empty")
 	}
 
-	path := fmt.Sprintf("%s/%s/access_tokens", microVMBasePath, microVMID)
+	path := fmt.Sprintf("%s/%s/access_tokens", microVMBasePath, url.PathEscape(microVMID))
 
 	req, err := s.client.NewRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
@@ -873,7 +947,7 @@ func (s *MicroVMsServiceOp) RevokeAccessToken(ctx context.Context, microVMID, to
 		return nil, NewArgError("tokenID", "cannot be empty")
 	}
 
-	path := fmt.Sprintf("%s/%s/access_tokens/%s", microVMBasePath, microVMID, tokenID)
+	path := fmt.Sprintf("%s/%s/access_tokens/%s", microVMBasePath, url.PathEscape(microVMID), url.PathEscape(tokenID))
 
 	req, err := s.client.NewRequest(ctx, http.MethodDelete, path, nil)
 	if err != nil {
@@ -921,7 +995,7 @@ func (s *MicroVMsServiceOp) CreateCheckpoint(ctx context.Context, microVMID stri
 		createRequest = &MicroVMCheckpointCreateRequest{}
 	}
 
-	path := fmt.Sprintf("%s/%s/checkpoints", microVMBasePath, microVMID)
+	path := fmt.Sprintf("%s/%s/checkpoints", microVMBasePath, url.PathEscape(microVMID))
 
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, createRequest)
 	if err != nil {
@@ -943,7 +1017,7 @@ func (s *MicroVMsServiceOp) GetCheckpoint(ctx context.Context, id string) (*Micr
 		return nil, nil, NewArgError("id", "cannot be empty")
 	}
 
-	path := fmt.Sprintf("%s/%s", microVMCheckpointsBasePath, id)
+	path := fmt.Sprintf("%s/%s", microVMCheckpointsBasePath, url.PathEscape(id))
 
 	req, err := s.client.NewRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
@@ -966,7 +1040,7 @@ func (s *MicroVMsServiceOp) DeleteCheckpoint(ctx context.Context, id string) (*R
 		return nil, NewArgError("id", "cannot be empty")
 	}
 
-	path := fmt.Sprintf("%s/%s", microVMCheckpointsBasePath, id)
+	path := fmt.Sprintf("%s/%s", microVMCheckpointsBasePath, url.PathEscape(id))
 
 	req, err := s.client.NewRequest(ctx, http.MethodDelete, path, nil)
 	if err != nil {
@@ -1009,7 +1083,7 @@ func (s *MicroVMsServiceOp) Exec(ctx context.Context, id string, execRequest *Mi
 		return nil, nil, NewArgError("execRequest.Argv", "cannot be empty")
 	}
 
-	path := fmt.Sprintf("%s/%s/exec", microVMBasePath, id)
+	path := fmt.Sprintf("%s/%s/exec", microVMBasePath, url.PathEscape(id))
 
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, execRequest)
 	if err != nil {
@@ -1071,7 +1145,7 @@ func (s *MicroVMsServiceOp) webSocketURL(id, verb string, q url.Values) (string,
 		return "", NewArgError("client.BaseURL", "cannot be nil")
 	}
 
-	u, err := s.client.BaseURL.Parse(fmt.Sprintf("%s/%s/%s", microVMBasePath, id, verb))
+	u, err := resolveRequestURL(s.client.BaseURL, fmt.Sprintf("%s/%s/%s", microVMBasePath, url.PathEscape(id), url.PathEscape(verb)))
 	if err != nil {
 		return "", err
 	}
@@ -1139,7 +1213,7 @@ func (s *MicroVMsServiceOp) UploadFile(ctx context.Context, id string, uploadReq
 		return nil, nil, NewArgError("uploadRequest.UID/GID", "must be set together")
 	}
 
-	u, err := s.client.BaseURL.Parse(fmt.Sprintf("%s/%s/files", microVMBasePath, id))
+	u, err := resolveRequestURL(s.client.BaseURL, fmt.Sprintf("%s/%s/files", microVMBasePath, url.PathEscape(id)))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1203,7 +1277,7 @@ func (s *MicroVMsServiceOp) DownloadFile(ctx context.Context, id, path string) (
 
 	q := url.Values{}
 	q.Set("path", path)
-	reqPath := fmt.Sprintf("%s/%s/files?%s", microVMBasePath, id, q.Encode())
+	reqPath := fmt.Sprintf("%s/%s/files?%s", microVMBasePath, url.PathEscape(id), q.Encode())
 
 	req, err := s.client.NewRequest(ctx, http.MethodGet, reqPath, nil)
 	if err != nil {

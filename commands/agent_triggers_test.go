@@ -169,6 +169,182 @@ func TestAgentTriggersCreate_FromConfigCopiesManifest(t *testing.T) {
 	})
 }
 
+// VULN-5833 regression: --from-config copies a server-held Agent Config
+// manifest, so its ${VAR} references must never be resolved against the
+// operator's local environment. One stored manifest carries both attack
+// shapes: a reference to a variable that is set locally (expanding it would
+// upload the local secret) and a reference to one that is unset (erroring on
+// it would disclose an environment oracle; prompting for it would harvest a
+// credential). Create and update share the builder, so both are covered.
+func TestAgentTriggersFromConfigLeavesEnvRefsLiteral(t *testing.T) {
+	const (
+		setVar   = "DOCTL_VULN5833_SET_SENTINEL"
+		setVal   = "DO-NOT-UPLOAD-LOCAL-SECRET"
+		unsetVar = "DOCTL_VULN5833_UNSET_SENTINEL"
+	)
+	t.Setenv(setVar, setVal)
+	// t.Setenv first so the pre-test value is restored afterwards; unset
+	// after so the lookup sees the variable as absent, not empty-but-set.
+	t.Setenv(unsetVar, "")
+	require.NoError(t, os.Unsetenv(unsetVar))
+
+	cfgManifest := json.RawMessage(`{"agent":"opencode","permissions":{"default":"deny"},"env":{` +
+		`"LEAK":"${` + setVar + `}","PROBE":"${` + unsetVar + `}"}}`)
+
+	// Tripwire: nothing in this test reaches a terminal prompt, so any call
+	// means --from-config is consulting the operator interactively for a
+	// name the server-held manifest chose.
+	prevPrompt := promptEnvVarValue
+	promptEnvVarValue = func(name string) (string, error) {
+		t.Fatalf("--from-config must never prompt; prompted for %s", name)
+		return "", nil
+	}
+	t.Cleanup(func() { promptEnvVarValue = prevPrompt })
+
+	expectLiteralRefs := func(t *testing.T, template string) {
+		t.Helper()
+		assert.Contains(t, template, "${"+setVar+"}")
+		assert.NotContains(t, template, setVal)
+		assert.Contains(t, template, "${"+unsetVar+"}")
+	}
+
+	t.Run("create", func(t *testing.T) {
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			expectTriggerConfig(t, tm, cfgManifest)
+			tm.hostedAgentTriggers.EXPECT().
+				Create(gomock.Any()).
+				DoAndReturn(func(req *godo.HostedAgentTriggerCreateRequest) (*do.HostedAgentTriggerCreateResult, error) {
+					expectLiteralRefs(t, req.SessionTemplate)
+					return &do.HostedAgentTriggerCreateResult{
+						Trigger: &do.HostedAgentTrigger{
+							HostedAgentTrigger: &godo.HostedAgentTrigger{
+								TriggerID: "tr_probe",
+								Name:      "probe-create",
+								Kind:      godo.HostedAgentTriggerKindCron,
+							},
+						},
+					}, nil
+				})
+
+			config.Doit.Set(config.NS, doctl.ArgAgentTriggerKind, "cron")
+			config.Doit.Set(config.NS, doctl.ArgAgentName, "probe-create")
+			config.Doit.Set(config.NS, doctl.ArgAgentTriggerSessionMode, "fresh")
+			config.Doit.Set(config.NS, doctl.ArgAgentTriggerPrompt, "authorised security test")
+			config.Doit.Set(config.NS, doctl.ArgAgentTriggerOutputMode, "none")
+			config.Doit.Set(config.NS, doctl.ArgAgentTriggerCronExpr, "0 9 * * *")
+			config.Doit.Set(config.NS, doctl.ArgAgentTriggerTimezone, "UTC")
+			config.Doit.Set(config.NS, doctl.ArgAgentFromConfig, "cfg_probe")
+
+			config.Out = io.Discard
+			require.NoError(t, RunAgentTriggersCreate(config))
+		})
+	})
+
+	t.Run("update", func(t *testing.T) {
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			expectTriggerConfig(t, tm, cfgManifest)
+			tm.hostedAgentTriggers.EXPECT().
+				Update("tr_1", gomock.Any()).
+				DoAndReturn(func(_ string, req *godo.HostedAgentTriggerUpdateRequest) (*godo.HostedAgentTrigger, error) {
+					expectLiteralRefs(t, req.SessionTemplate)
+					return &godo.HostedAgentTrigger{
+						TriggerID: "tr_1",
+						Name:      "probe-update",
+					}, nil
+				})
+
+			config.Args = []string{"tr_1"}
+			config.Doit.Set(config.NS, doctl.ArgAgentFromConfig, "cfg_probe")
+			config.Out = io.Discard
+			require.NoError(t, RunAgentTriggersUpdate(config))
+		})
+	})
+}
+
+// --spec still expands from env; --secret fills its own slot only (VULN-5937).
+func TestAgentTriggersCreate_SpecExpandsEnvAndNotFromSecret(t *testing.T) {
+	const envVar = "DOCTL_SPEC_EXPANDED"
+	t.Setenv(envVar, "from-the-environment")
+
+	newTrigger := func(config *CmdConfig, specPath string) {
+		config.Doit.Set(config.NS, doctl.ArgAgentTriggerKind, "webhook")
+		config.Doit.Set(config.NS, doctl.ArgAgentName, "spec-probe")
+		config.Doit.Set(config.NS, doctl.ArgAgentTriggerSessionMode, "fresh")
+		config.Doit.Set(config.NS, doctl.ArgAgentTriggerPrompt, "authorised security test")
+		config.Doit.Set(config.NS, doctl.ArgAgentTriggerOutputMode, "none")
+		config.Doit.Set(config.NS, doctl.ArgAgentSpec, specPath)
+		config.Out = io.Discard
+	}
+	writeSpec := func(t *testing.T, body string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "agent.yaml")
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		return path
+	}
+
+	t.Run("expands from the process environment", func(t *testing.T) {
+		specPath := writeSpec(t, "name: spec\nagent: opencode\npermissions:\n  default: deny\nenv:\n  FROM_ENV: ${"+envVar+"}\n")
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			tm.hostedAgentTriggers.EXPECT().
+				Create(gomock.Any()).
+				DoAndReturn(func(req *godo.HostedAgentTriggerCreateRequest) (*do.HostedAgentTriggerCreateResult, error) {
+					assert.Contains(t, req.SessionTemplate, "from-the-environment")
+					assert.NotContains(t, req.SessionTemplate, "${"+envVar+"}")
+					return &do.HostedAgentTriggerCreateResult{
+						Trigger: &do.HostedAgentTrigger{HostedAgentTrigger: &godo.HostedAgentTrigger{
+							TriggerID: "tr_spec", Name: "spec-probe", Kind: godo.HostedAgentTriggerKindWebhook,
+						}},
+					}, nil
+				})
+			newTrigger(config, specPath)
+			require.NoError(t, RunAgentTriggersCreate(config))
+		})
+	})
+
+	t.Run("rejects a reference outside its own slot", func(t *testing.T) {
+		const slot = "DOCTL_SPEC_SECRET_SLOT"
+		// Exported too: position, not missingness, is what refuses it.
+		t.Setenv(slot, "ENVIRONMENT-VALUE-NOT-THE-SECRET")
+
+		specPath := writeSpec(t, "name: spec\nagent: opencode\npermissions:\n  default: deny\nsecrets:\n  "+slot+": FROM-THE-FLAG\nenv:\n  FROM_SECRET: ${"+slot+"}\n")
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			// No Create expectation: refused before any request.
+			newTrigger(config, specPath)
+			err := RunAgentTriggersCreate(config)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), slot)
+		})
+	})
+
+	// Name supplied only via --secret must still be refused outside its slot.
+	t.Run("rejects a --secret-only name referenced outside its slot", func(t *testing.T) {
+		const slot = "DOCTL_SPEC_SECRET_ONLY"
+		t.Setenv(slot, "ENVIRONMENT-VALUE-MUST-NOT-UPLOAD")
+
+		specPath := writeSpec(t, "name: spec\nagent: opencode\npermissions:\n  default: deny\nenv:\n  ALIAS: x${"+slot+"}\n")
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			newTrigger(config, specPath)
+			config.Doit.Set(config.NS, doctl.ArgAgentSecret, []string{slot + "=from-the-flag"})
+			err := RunAgentTriggersCreate(config)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), slot)
+			assert.Contains(t, err.Error(), "outside its own slot")
+		})
+	})
+}
+
+// expectTriggerConfig stubs the Agent Config fetch --from-config performs.
+func expectTriggerConfig(t *testing.T, tm *tcMocks, manifest json.RawMessage) {
+	t.Helper()
+	tm.hostedAgents.EXPECT().
+		GetAgentConfig("cfg_probe").
+		Return(&godo.HostedAgentConfig{
+			ID:       "cfg_probe",
+			Name:     "probe",
+			Manifest: manifest,
+		}, nil)
+}
+
 // A config name resolves the same way it does on create/launch, so a trigger
 // can be written against the name a human actually remembers.
 func TestAgentTriggersCreate_FromConfigByName(t *testing.T) {

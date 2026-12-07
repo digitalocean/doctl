@@ -81,7 +81,10 @@ These four are equivalent:
 ` + agentCLI + ` create --spec agents.yaml
 ` + "```\n\n" + `With a manifest or ` + "`--harness`" + `, optionally pass ` + "`--gh-repo`" + ` and ` + "`--prompt`" + `. Example:
 ` + "```bash\n" + agentCLI + ` create --harness claude-code --gh-repo owner/repo --prompt "Review the README"
-` + "```\n\n" + `Flat manifests use a top-level ` + "`name`" + ` (or pass ` + "`--name`" + `, which writes that field). Minimal example:
+` + "```\n\n" + `With ` + "`--gh-repo`" + `, doctl clones the repository (shallow, over HTTPS) into ` + "`/workspace/<repo>`" + ` once the session is ready and before ` + "`--prompt`" + ` is sent, waiting up to 10 minutes. If the clone fails the command exits non-zero, the prompt is not sent and the session is left running. An existing clone of the same repository at ` + "`/workspace/<repo>`" + ` is reused; another repository there fails the command. A public repository needs nothing else. A private one needs GitHub connected (` + "`" + agentCLI + " auth github`" + `) and ` + "`" + githubTokenOptIn + "`" + `, which gives the session, and so the agent, your GitHub token as ` + "`GITHUB_TOKEN`" + `; the agent can also push with it, and an Agent Config saved from the session keeps the reference.
+` + "```\n\n" + `With the default ` + "`--permission ask`" + `, the run waits at the first tool call that needs approval; approve it with ` + "`" + agentCLI + ` approve` + "`" + `, or pass ` + "`--on-hitl approve`" + ` or ` + "`--permission allow`" + ` for an unattended run.
+
+Flat manifests use a top-level ` + "`name`" + ` (or pass ` + "`--name`" + `, which writes that field). Minimal example:
 ` + "```yaml\n" + `name: my-session
 harness: opencode
 ` + "```\n\n" + `**Egress** (optional). Omitting ` + "`egress`" + ` leaves destinations unrestricted. Exactly one form:
@@ -95,11 +98,11 @@ harness: opencode
   allow_hosts: [api.github.com]
   allow_ips: ["203.0.113.10"]
   vpc_uuid: <uuid>
-` + "```\n\n" + `${VAR} in a manifest is expanded from your environment (prompted in a terminal when missing). For ` + "`codex`" + ` and ` + "`codex-agentapi`" + `, doctl prompts for ` + "`$OPENAI_API_KEY`" + ` when unset.
+` + "```\n\n" + `${VAR} in a manifest is expanded from your environment (prompted in a terminal when missing). For ` + "`codex`" + ` and ` + "`codex-agentapi`" + `, doctl prompts for ` + "`$OPENAI_API_KEY`" + ` when unset; with ` + "`--harness codex --model`" + `, it does not, because the session runs on DigitalOcean Inference.
 
-**Secrets.** ` + "`--secret NAME=VALUE`" + ` fills a secret slot the manifest declares, overriding any value written in the file — so a checked-in ` + "`agents.yaml`" + ` can name the credentials it needs without carrying them. ` + "`NAME=@path`" + ` reads the value from a file and ` + "`NAME=-`" + ` from stdin, neither of which leaves it in shell history. Repeat the flag per secret. For ` + "`claude-code`" + `, ` + "`--secret ANTHROPIC_API_KEY=@path`" + ` (or ` + "`=-`" + `) is enough — the key need not also be in the process environment; the same holds for ` + "`minimax-code`" + ` and ` + "`MINIMAX_API_KEY`" + `. ` + "`NAME=-`" + ` cannot be combined with a manifest on stdin (` + "`--spec -`" + `). Not needed with ` + "`--from-config`" + `: that config captured its values when it was created, and keeps them server-side.
+**Secrets.** ` + "`--secret NAME=VALUE`" + ` fills a secret slot the manifest declares, overriding any value written in the file — so a checked-in ` + "`agents.yaml`" + ` can name the credentials it needs without carrying them. ` + "`NAME=@path`" + ` reads the value from a file and ` + "`NAME=-`" + ` from stdin, neither of which leaves it in shell history. Repeat the flag per secret. A ` + "`${NAME}`" + ` reference outside its own slot is refused — escape a literal with ` + "`$${NAME}`" + ` — so a secret value can never be copied into another field. For ` + "`claude-code`" + `, ` + "`--secret ANTHROPIC_API_KEY=@path`" + ` (or ` + "`=-`" + `) is enough — the key need not also be in the process environment; the same holds for ` + "`minimax-code`" + ` and ` + "`MINIMAX_API_KEY`" + `. ` + "`NAME=-`" + ` cannot be combined with a manifest on stdin (` + "`--spec -`" + `). Not needed with ` + "`--from-config`" + `: that config captured its values when it was created, and keeps them server-side.
 
-When the resolved manifest sets ` + "`HARNESS_INFERENCE_MODEL`" + ` without ` + "`HARNESS_INFERENCE_API_KEY`" + `, ` + "`OPENAI_API_KEY`" + `, or ` + "`ANTHROPIC_API_KEY`" + `, doctl asks harness-api to mint a DigitalOcean Inference key (` + "`manage_model_access_key`" + `). Supply one of those secrets to bring your own key instead.
+When the resolved manifest sets ` + "`HARNESS_INFERENCE_MODEL`" + ` without ` + "`HARNESS_INFERENCE_API_KEY`" + `, ` + "`OPENAI_API_KEY`" + `, or ` + "`ANTHROPIC_API_KEY`" + `, doctl asks the platform to issue a DigitalOcean Inference key for the session, and the session's model usage is billed to your DigitalOcean team. Supply one of those secrets to bring your own key instead. With ` + "`--harness claude-code`" + ` or ` + "`--harness codex`" + `, ` + "`--model`" + ` selects DigitalOcean Inference, billed to your team, and leaves the vendor key slot out; pass ` + "`--secret ANTHROPIC_API_KEY=...`" + ` (or ` + "`OPENAI_API_KEY`" + `) to use and be billed on your own vendor account. A key exported in your shell is ignored, so a ` + "`--model`" + ` session that used to run on an exported vendor key now runs on DigitalOcean Inference.
 
 **Inspect before creating.** ` + "`--dry-run`" + ` prints the fully-resolved manifest — name applied, ` + "`${VAR}`" + ` expanded, secret values redacted — and exits without calling the API. That makes a working ` + "`--harness`" + ` invocation reusable, with no file ever touching disk:
 ` + "```bash\n" + agentCLI + ` create --harness claude-code --gh-repo owner/repo --dry-run \
@@ -109,10 +112,10 @@ When the resolved manifest sets ` + "`HARNESS_INFERENCE_MODEL`" + ` without ` + 
   --on-hitl approve --interactive=false
 ` + "```\n\n" + `From another shell, poll with ` + "`show <session> -o json`" + `, move files with ` + "`upload`" + ` / ` + "`download`" + `, and tear down with ` + "`remove`" + ` (also ` + "`destroy`" + ` / ` + "`rm`" + `).
 
-**Surviving a low balance.** When a team's prepayment balance runs out, running sessions are paused. ` + "`--resume-on-topoff`" + ` opts this session in to being resumed automatically once the balance is topped off, so an unattended run picks up where it stopped instead of waiting for someone to notice:
+**Surviving a prepayment-gate pause.** When a team's prepayment and credit no longer cover its usage, running sessions are paused. ` + "`--resume-on-topoff`" + ` opts this session in to being resumed automatically once funds are added, so an unattended run picks up where it stopped instead of waiting for someone to notice:
 ` + "```bash\n" + agentCLI + ` create --spec agents.yaml --prompt "Fix the failing test" \
   --on-hitl approve --resume-on-topoff
-` + "```\n\n" + `It is off by default and is spending consent, so it is deliberately narrow: per-session (never inherited from an Agent Config, and never by a fork) and honoured only for a session paused for low balance whose last run had not finished. A session you paused yourself, or one that idled out, stays paused. It is not an ` + "`agents.yaml`" + ` field — pass the flag on each create, or change it later with ` + "`" + agentCLI + " update <session> --resume-on-topoff[=false]`" + `.
+` + "```\n\n" + `It is off by default and is spending consent, so it is deliberately narrow: per-session (never inherited from an Agent Config, and never by a fork) and honoured only for a session paused by the prepayment gate whose last run had not finished. A session you paused yourself, or one that idled out, stays paused. It is not an ` + "`agents.yaml`" + ` field — pass the flag on each create, or change it later with ` + "`" + agentCLI + " update <session> --resume-on-topoff[=false]`" + `.
 
 **Keeping files between sessions.** ` + "`--workspace <id>`" + ` gives a new session a persistent workspace made with ` + "`" + agentCLI + " workspace create`" + `, so the ` + "`/workspace`" + ` folder starts with what the last session saved. It works only with ` + "`--from-config`" + `: save the manifest as an Agent Config first with ` + "`" + agentCLI + " config create`" + `, then create the session from it. It is not an ` + "`agents.yaml`" + ` field, so pass it on each create. A workspace is held by one session at a time, so a new session can ask for it only once the previous one has been removed and its files are saved.
 ` + "```bash\n" + agentCLI + ` config create --spec agents.yaml --name reviewer
@@ -144,7 +147,10 @@ const agentsLaunchHelpMD = `Open an interactive chat on a session, creating it f
 ` + agentCLI + ` launch agents.yaml
 ` + agentCLI + ` launch --harness opencode --gh-repo owner/repo --prompt "Review the README"
 ` + agentCLI + ` launch --from-config reviewer --name my-session
-` + "```\n\n" + `**How the positional argument is read.** One rule: *does a readable file exist at that path?* If yes it is a manifest and a new session is created; if no it is treated as a session name or ID. An argument that is neither reports both possibilities. Naming a creation flag settles it without consulting the filesystem.
+` + "```\n\n" + `With ` + "`--gh-repo`" + `, the repository is cloned into ` + "`/workspace/<repo>`" + ` once the session is ready and before ` + "`--prompt`" + ` is sent; a private repository also needs GitHub connected (` + "`" + agentCLI + " auth github`" + `) and ` + "`" + githubTokenOptIn + "`" + `, which gives the agent your GitHub token as ` + "`GITHUB_TOKEN`" + `.
+` + "```\n\n" + `With the default ` + "`--permission ask`" + `, the run waits at the first tool call that needs approval; approve it in the chat. ` + "`launch`" + ` cannot auto-approve, so for an unattended run use ` + "`create --on-hitl approve`" + ` or ` + "`--permission allow`" + `.
+
+**How the positional argument is read.** One rule: *does a readable file exist at that path?* If yes it is a manifest and a new session is created; if no it is treated as a session name or ID. An argument that is neither reports both possibilities. Naming a creation flag settles it without consulting the filesystem.
 
 Type messages and press Enter. Ctrl-C cancels the turn in progress and leaves the session ready for the next message; so does Esc on an empty prompt (Esc with text typed clears the text first). Agents that cannot cancel a turn say so. Ctrl-D detaches without removing the session, and so does Ctrl-C when no turn is running or once a cancel has been sent — reattach later, or run ` + "`" + agentCLI + " remove`" + ` to tear it down. If the connection drops, doctl reconnects automatically. For OpenAI sandbox sessions, doctl prompts for ` + "`$OPENAI_API_KEY`" + ` when it is unset.
 
@@ -156,7 +162,17 @@ const agentsListHelpMD = `List sessions visible to your team. Filter with ` + "`
 
 const agentsShowHelpMD = `Print details for one session. Pass the session ID or name.`
 
-const agentsLogsHelpMD = `Replay the session's event history, then exit. Very old or long histories may show only recent events.`
+const agentsLogsHelpMD = `Replay the session's event history, then exit.
+
+With ` + "`-o json`" + `, prints newline-delimited JSON, one object per line, so the history can be read as data (for example with ` + "`jq`" + `). Token chunks are not merged. ` + "`--pretty`" + ` implies ` + "`-o json`" + ` and indents each object, so its output is not one object per line. An empty history prints nothing on stdout.
+
+Each object holds a subset of the API's event fields: ` + "`event_id`" + `, ` + "`run_id`" + `, ` + "`session_id`" + `, ` + "`timestamp`" + `, ` + "`seq`" + `, ` + "`source_event_id`" + `, ` + "`source_event_type`" + `, ` + "`type`" + ` and ` + "`data`" + `. It leaves out ` + "`tenant_id`" + `, ` + "`config_id`" + ` and ` + "`trace_parent`" + `. Empty ` + "`session_id`" + `, ` + "`source_event_id`" + ` and ` + "`source_event_type`" + ` are omitted, and a missing ` + "`timestamp`" + ` or ` + "`data`" + ` prints as ` + "`null`" + `.
+
+With ` + "`-o json`" + `, an error before the first event prints doctl's standard ` + "`errors`" + ` object on stdout. An error after the first event goes to stderr, so stdout holds only events.
+
+Very old or long histories may show only recent events. When older events are dropped, the output has no marker.
+
+JSON output includes the full prompt, tool arguments and log fields, which text output leaves out.`
 
 const agentsApproveHelpMD = `Resolve a pending approval without attaching: ` + "`approve`" + `, ` + "`reject`" + `, or ` + "`defer`" + `. For an MCP elicitation that asks for values (a data form), pass ` + "`--content`" + ` with a JSON object matching what it requested — a plain ` + "`approve`" + ` with no ` + "`--content`" + ` is only correct for a yes/no approval or an OAuth link, not a form.`
 
@@ -176,7 +192,7 @@ Nothing running is not an error: the command says so and exits 0, so it is safe 
 
 const agentsUpdateHelpMD = `Change a session that already exists. Only what you pass is changed; everything else is left alone. Two kinds of change, which cannot be combined in one call.
 
-**Live config** (` + "`--spec`" + `, alias ` + "`--file`" + `): send a partial manifest holding only the sections to change, ` + "`tools`, `env`, `secrets`, `egress` and `permissions`" + `. Sections you leave out are untouched. ` + "`tools`" + ` is the full replacement list, but only Action Gateway (` + "`do.actions`" + `) entries can change: include the session's custom MCP servers exactly as they are, because adding, removing or changing one needs a new session; on a session without custom MCP servers, ` + "`tools: []`" + ` detaches every Action Gateway tool. ` + "`env`" + ` and ` + "`secrets`" + ` are full sets: a key you leave out is removed, and a secret is a string to set or rotate, or ` + "`{}`" + ` to keep its current value. The model is set in ` + "`env`" + ` (see **Model** below); a top-level ` + "`model`" + ` section is rejected.
+**Live config** (` + "`--spec`" + `, alias ` + "`--file`" + `): send a partial manifest holding only the sections to change, ` + "`tools`, `env`, `secrets`, `egress`, `permissions` and `skills`" + `. Sections you leave out are untouched. ` + "`tools`" + ` is the full replacement list. Action Gateway (` + "`do.actions`" + `) entries can change. A custom MCP server can be added, modified or removed only where the session allows it (` + "`mutability.custom_tools`" + ` in the API's session JSON, false for every agent until its update is supported); otherwise the update is refused with a 409 and the change needs a new session. Include the session's other custom MCP servers exactly as they are. A custom MCP server change restarts the agent when it alters the agent's environment (an allowlist-only edit does not). A server with ` + "`auth`" + ` that is added, moved to another URL or given another secret slot must carry its credential: set the secret's value in ` + "`secrets`" + `, or use a URL-bound secret whose ` + "`url`" + ` covers the server's URL (host, path prefix, default port), or the update is a 400. On a session without custom MCP servers, ` + "`tools: []`" + ` detaches every Action Gateway tool. ` + "`env`" + ` and ` + "`secrets`" + ` are full sets: a key you leave out is removed, and a secret is a string to set or rotate, or ` + "`{}`" + ` to keep its current value. The model is set in ` + "`env`" + ` (see **Model** below); a top-level ` + "`model`" + ` section is rejected.
 ` + "```bash\n" + agentCLI + ` update my-session --spec tools.yaml
 ` + agentCLI + ` update my-session --file - < tools.yaml
 ` + "```\n\n" + `**URL-bound secrets.** The egress proxy sends a URL-bound secret only to requests that match its ` + "`url`" + `; the agent never receives the value. In ` + "`secrets`" + `, set a new value as a string to rotate one (its ` + "`url`" + ` and ` + "`scheme`" + ` stay the same); set ` + "`{value, url, scheme}`" + ` to move one; set ` + "`{value, url}`" + ` to add one (` + "`scheme`" + ` defaults to ` + "`bearer`" + `); set ` + "`{url}`" + ` to bind an existing plain secret to a URL with its current value; set ` + "`{}`" + ` to keep one; or leave one out to remove it. Moving a secret to a new host or path, or to ` + "`scheme: raw`" + `, requires ` + "`value`" + `. The ` + "`url`" + ` must use ` + "`https://`" + ` and an exact hostname, with an optional path and no port, query or fragment. A URL-bound secret cannot be changed back to a plain secret.
@@ -209,15 +225,23 @@ secrets:
       match: {command: "rm -rf *"}
       action: deny
 ` + "```\n\n```bash\n" + agentCLI + ` update my-session --spec permissions.yaml
-` + "```\n\n" + `**OAuth connection.** An OAuth secret that names a provider connection with ` + "`actor`" + ` can switch to another connection of the same provider while the session runs. In ` + "`secrets`" + `, set it to ` + "`{source: oauth, provider, actor}`" + ` with the new connection's ` + "`user_id`" + ` as ` + "`actor`" + ` (run ` + "`" + agentCLI + " connections list`" + ` to see them), and keep every other secret as ` + "`{}`" + `. The new connection must be active, and yours or shared with your team; switching back to the connection the agent config names doesn't need that. The agent restarts, and its next ` + "`git`" + ` operation uses the new connection. Sending the connection the secret already uses changes nothing. The switch applies to this session only: new sessions from the same config start on the config's connection, and a rollback or fork uses the connection the session had when the checkpoint was taken. Action Gateway (` + "`do.actions`" + `) tools keep using the connection Action Gateway picks for the session, so ` + "`git`" + ` and those tools can act as different accounts. A token the agent already read stays valid with the provider until the old connection is revoked. Adding or removing an OAuth secret, changing its provider, or switching one that has no ` + "`actor`" + ` needs a new session. Your team must be enrolled in OAuth connection switching.
+` + "```\n\n" + `**OAuth connection.** An OAuth secret that names a provider connection with ` + "`actor`" + ` can switch to another connection of the same provider while the session runs. In ` + "`secrets`" + `, set it to ` + "`{source: oauth, provider, actor}`" + ` with the new connection's ` + "`user_id`" + ` as ` + "`actor`" + ` (run ` + "`" + agentCLI + " connections list`" + ` to see them), and keep every other secret as ` + "`{}`" + `. The new connection must be active and owned by you; another team member's connection is refused, even when it's active. Switching back to the connection the agent config names doesn't need that. The agent restarts, and its next ` + "`git`" + ` operation uses the new connection. Sending the connection the secret already uses changes nothing. The switch applies to this session only: new sessions from the same config start on the config's connection, and a rollback or fork uses the connection the session had when the checkpoint was taken. Action Gateway (` + "`do.actions`" + `) tools keep using the connection Action Gateway picks for the session, so ` + "`git`" + ` and those tools can act as different accounts. A token the agent already read stays valid with the provider until the old connection is revoked. Adding or removing an OAuth secret, changing its provider, or switching one that has no ` + "`actor`" + ` needs a new session. Your team must be enrolled in OAuth connection switching.
 ` + "```yaml\n" + `secrets:
   GITHUB_TOKEN:
     source: oauth
     provider: github
     actor: github2
-` + "```\n\n" + `The change is applied while the session runs. A tools, URL-bound secret, egress or permissions change usually takes seconds; an env or plain secret change, or an OAuth connection switch, restarts the agent and can take about two minutes. doctl waits until it finishes (` + "`--wait-timeout`" + `), or returns at once with ` + "`--no-wait`" + ` or ` + "`-o json`" + `. If the update fails the server reverts to the previous config and doctl exits with an error saying so. Your team must be enrolled in the config-update feature, and a spec with a ` + "`permissions`" + ` section, even an unchanged one, also needs permission updates enabled for your team. The session status must be ` + "`SESSION_STATUS_READY`" + `, ` + "`SESSION_STATUS_DETACHED`" + ` or ` + "`SESSION_STATUS_PAUSED`" + ` (a paused session is resumed for the update and paused again, unless it was paused for zero balance), with no turn running and no approval pending. Any other status, including provisioning or already updating, is refused.
+` + "```\n\n" + `**Skills.** ` + "`skills`" + ` is the full list of inline skills, written as at create (` + "`name`" + `, ` + "`description`" + `, ` + "`instructions`" + `, and optionally ` + "`license`" + `, ` + "`metadata`" + ` and ` + "`allowed_tools`" + `), so a skill you leave out is removed. ` + "`skills: []`" + ` removes every skill, ` + "`skills: null`" + ` is rejected, and the list is checked with the same rules and limits as at create. The same skills in another order are not a change. The agent reloads its skills without a restart, so the conversation continues. Only ` + "`claude-code`" + `, ` + "`codex`" + ` and ` + "`opencode`" + ` sessions take skills; any other agent, or a session created before live updates were tracked, is refused. If the agent refuses the new skills (for example, a skill named like one the session's repository already ships), the update fails with ` + "`update_failed`" + ` and the session keeps its previous skills: rename the skill and send the update again. Only an agent that cannot reload skills on a running session fails with ` + "`requires_new_session`" + `. When the same update also changes ` + "`permissions`" + `, the failure cannot say which of the two the agent refused; send them as separate updates to find out.
+` + "```yaml\n" + `skills:
+  - name: release-checklist
+    description: Use when preparing a release.
+    instructions: |
+      1. Bump the version.
+      2. Tag the release.
+` + "```\n\n```bash\n" + agentCLI + ` update my-session --spec skills.yaml
+` + "```\n\n" + `The change is applied while the session runs. An Action Gateway tool, URL-bound secret, egress, permissions or skills change usually takes seconds; an env or plain secret change, a custom MCP server change, or an OAuth connection switch, restarts the agent and can take about two minutes. doctl waits until it finishes (` + "`--wait-timeout`" + `), or returns at once with ` + "`--no-wait`" + ` or ` + "`-o json`" + `. If the update fails the server reverts to the previous config and doctl exits with an error saying so. Your team must be enrolled in the config-update feature, and a spec with a ` + "`permissions`" + ` section, even an unchanged one, also needs permission updates enabled for your team; likewise a spec with a ` + "`skills`" + ` section, even an unchanged one, needs skills updates enabled for your team. The session status must be ` + "`SESSION_STATUS_READY`" + `, ` + "`SESSION_STATUS_DETACHED`" + ` or ` + "`SESSION_STATUS_PAUSED`" + ` (a paused session is resumed for the update and paused again, unless the prepayment gate paused it), with no turn running and no approval pending. Any other status, including provisioning or already updating, is refused.
 
-**Session setting** (` + "`--resume-on-topoff`" + `): the consent to be resumed automatically after a low-balance pause:
+**Session setting** (` + "`--resume-on-topoff`" + `): the consent to be resumed automatically after the prepayment gate pauses the session:
 ` + "```bash\n" + agentCLI + ` update my-session --resume-on-topoff
 ` + agentCLI + ` update my-session --resume-on-topoff=false
 ` + "```\n\n" + `Note the ` + "`=`" + `: boolean flags take a value only when it is attached, so ` + "`--resume-on-topoff false`" + ` would set the flag to true and leave ` + "`false`" + ` behind as an argument.
@@ -230,7 +254,7 @@ const agentsUploadHelpMD = `Copy a local file into the session workspace at ` + 
 
 Use ` + "`--archive`" + ` when uploading an uncompressed tar to extract at the destination. Maximum size 50 GiB.`
 
-const agentsDownloadHelpMD = `Copy a file from the session workspace to a local path (` + "`--save-to`" + `).
+const agentsDownloadHelpMD = `Copy a file from the session workspace to a local path (` + "`--save-to`" + `, or ` + "`--local-file`" + ` as on ` + "`upload`" + `).
 
 Use ` + "`--archive`" + ` to download a directory as a tar archive. Maximum size 50 GiB.`
 
@@ -268,8 +292,14 @@ Typical flow:
 
 # terminal 2 — connect Codex to the proxy
 codex --remote ws://127.0.0.1:1144
-` + "```\n\n" + `With ` + "`--type opencode`" + `, use the Connect line the proxy prints (includes a one-time ` + "`--password`" + `; ` + "`--continue`" + ` resumes prior turns):
-` + "```bash\n" + `opencode attach http://127.0.0.1:1144 --password <printed-secret> --continue
+` + "```\n\n" + `With ` + "`--type opencode`" + `, the proxy prints a one-time Password. Set ` + "`OPENCODE_SERVER_PASSWORD`" + ` to that value (unset any existing ` + "`OPENCODE_SERVER_PASSWORD`" + ` / ` + "`OPENCODE_PASSWORD`" + ` first), then attach. Prefer the env var over ` + "`--password`" + ` on the command line — other local users can often read process argv. ` + "`--continue`" + ` resumes prior turns:
+` + "```bash\n" + `# bash/zsh
+export OPENCODE_SERVER_PASSWORD='<printed-secret>'
+opencode attach http://127.0.0.1:1144 --continue
+
+# PowerShell
+$env:OPENCODE_SERVER_PASSWORD='<printed-secret>'
+opencode attach http://127.0.0.1:1144 --continue
 ` + "```\n\n" + `The opencode bridge is tested against opencode ` + opencode.TestedVersion + `; other versions usually work, and the proxy logs any request it does not recognize.
 
 Only one of ` + "`launch`" + ` and ` + "`start-proxy`" + ` can stream the same session from one machine at a time.
@@ -306,7 +336,7 @@ const agentsConfigListSessionsHelpMD = `List sessions started from a config. Fil
 
 const agentsConfigStartSessionHelpMD = `Start a new session from a config ID. ` + "`--name`" + ` is required and must be unique among active sessions.
 
-` + "`--resume-on-topoff`" + ` opts the new session in to being resumed automatically after a low-balance pause, once the team's prepayment balance is topped off. It is per-session rather than config-scoped, so the config never confers it and one shared config cannot enrol every session started from it — pass the flag on each start, or change it afterwards with ` + "`" + agentCLI + " update <session> --resume-on-topoff[=false]`" + `.`
+` + "`--resume-on-topoff`" + ` opts the new session in to being resumed automatically once funds are added after the prepayment gate pauses it. It is per-session rather than config-scoped, so the config never confers it and one shared config cannot enrol every session started from it — pass the flag on each start, or change it afterwards with ` + "`" + agentCLI + " update <session> --resume-on-topoff[=false]`" + `.`
 
 const agentsExecHelpMD = `Run one command in a session's sandbox and print its output.
 
@@ -401,11 +431,11 @@ const agentsTriggersCreateHelpMD = `Create a webhook or cron trigger.
 
 Webhook: optional ` + "`--provider`" + ` (github|gitlab|custom). Cron: requires ` + "`--cron-expr`" + ` and ` + "`--timezone`" + `. Set ` + "`--output-mode`" + ` to none, email, or slack for run-result delivery.
 
-**` + "`--from-config`" + ` copies, it does not link.** The config's manifest is read once, now, and stored on the trigger — replacing or editing the config later does not change triggers already created from it. A config's stored secret values are never returned to a client, so supply them again here with ` + "`--secret NAME=VALUE`" + ` (also ` + "`NAME=@path`" + ` / ` + "`NAME=-`" + `, repeatable), which works with ` + "`--spec`" + ` too.`
+**` + "`--from-config`" + ` copies, it does not link.** The config's manifest is read once, now, and stored on the trigger — replacing or editing the config later does not change triggers already created from it. Unlike ` + "`--spec`" + `, ` + "`${VAR}`" + ` references are left as stored and are not resolved from the local environment. A config's stored secret values are never returned to a client, so supply them again here with ` + "`--secret NAME=VALUE`" + ` (also ` + "`NAME=@path`" + ` / ` + "`NAME=-`" + `, repeatable), which works with ` + "`--spec`" + ` too. A value supplied this way lands in its slot only; a ` + "`${VAR}`" + ` reference to a declared secret outside its own slot is refused (escape a literal with ` + "`$${VAR}`" + `).`
 
 const agentsTriggersUpdateHelpMD = `Update a trigger. Only flags you pass are changed. Kind and webhook provider cannot be changed.
 
-` + "`--spec`" + ` or ` + "`--from-config`" + ` replaces the session template for fresh triggers, with the same copy-not-link caveat as ` + "`create`" + `: re-supply any secret values with ` + "`--secret`" + `.`
+` + "`--spec`" + ` or ` + "`--from-config`" + ` replaces the session template for fresh triggers, with the same copy-not-link caveat as ` + "`create`" + ` (including that ` + "`--from-config`" + ` does not expand ` + "`${VAR}`" + ` from the local environment): re-supply any secret values with ` + "`--secret`" + `.`
 
 const agentsTriggersDeleteHelpMD = `Delete a trigger. Does not remove a bound reuse session.`
 

@@ -34,6 +34,26 @@ func harborTime(t *time.Time) string {
 	return t.UTC().Format(time.RFC3339)
 }
 
+// harborTaskCount is the Tasks column. A nil task list means the count is
+// unknown (the list endpoint omits tasks, and failed datasets have none),
+// which is not the same as a dataset that is known to contain zero tasks.
+func harborTaskCount(tasks []do.HarborDatasetTask) any {
+	if tasks == nil {
+		return "-"
+	}
+	return len(tasks)
+}
+
+// harborDatasetError is the Error column. Only a failed dataset has one.
+// Newlines are flattened so the message stays on that one row; JSON still
+// carries the error the server sent.
+func harborDatasetError(d do.HarborDataset) string {
+	if d.Status != do.HarborDatasetFailed {
+		return ""
+	}
+	return strings.Join(strings.Fields(d.Error), " ")
+}
+
 // harborJSON writes one object when single is set and there is exactly one
 // item, so commands about one resource print an object rather than an array.
 func harborJSON[T any](items []T, single bool, out io.Writer) error {
@@ -158,9 +178,9 @@ func (v *HarborDatasets) Cols() []string {
 	// table: the full digest is wider than a terminal, so it is left for
 	// --format Digest.
 	if v.Single {
-		return []string{"UUID", "Name", "Status", "CreatedAt", "Updated"}
+		return []string{"UUID", "Name", "Status", "CreatedAt", "Updated", "Error"}
 	}
-	return []string{"Name", "Status", "Tasks", "UUID", "CreatedAt"}
+	return []string{"Name", "Status", "Tasks", "UUID", "CreatedAt", "Error"}
 }
 
 func (v *HarborDatasets) ColMap() map[string]string {
@@ -174,6 +194,7 @@ func (v *HarborDatasets) ColMap() map[string]string {
 		"TaskCount":   "Task Count",
 		"CreatedAt":   "Created At",
 		"Updated":     "Updated",
+		"Error":       "Error",
 	}
 }
 
@@ -348,9 +369,10 @@ func (v *HarborDatasets) KV() []map[string]any {
 			"Digest":      d.Digest,
 			"Description": d.Description,
 			"Tasks":       strings.Join(names, ", "),
-			"TaskCount":   len(d.Tasks),
+			"TaskCount":   harborTaskCount(d.Tasks),
 			"CreatedAt":   harborTime(d.CreatedAt),
 			"Updated":     harborTime(updated),
+			"Error":       harborDatasetError(d),
 		})
 	}
 	return out

@@ -1114,6 +1114,14 @@ const (
 	// ArgAgentTriggerTimezone is the IANA timezone for kind=cron.
 	ArgAgentTriggerTimezone = "timezone"
 
+	// ArgAgentStrict makes manifest validation treat warnings as errors.
+	ArgAgentStrict = "strict"
+
+	// ArgAgentAllowUnknownFields downgrades the "did you mean" near-miss errors
+	// for unknown manifest fields to warnings, so a field newer than this doctl
+	// does not block the command.
+	ArgAgentAllowUnknownFields = "allow-unknown-fields"
+
 	// ArgAgentFromConfig names an existing Agent Config, by ID or by name, to
 	// create a session from. Spelled to sit beside --from-checkpoint rather
 	// than next to --name, where --config-id read as "the config's name".
@@ -1164,6 +1172,9 @@ const (
 	// ArgAgentHITLContent is a JSON object answering an MCP form elicitation's
 	// requestedSchema, passed to `agents approve` alongside the outcome.
 	ArgAgentHITLContent = "content"
+
+	// ArgAgentPretty indents each JSON event printed by `logs`.
+	ArgAgentPretty = "pretty"
 
 	// ArgAgentResumeOnTopoff opts a session in to automatic resumption when the
 	// team's prepayment balance is topped off after a low-balance pause. Set at

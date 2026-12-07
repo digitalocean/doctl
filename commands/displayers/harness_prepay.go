@@ -23,16 +23,12 @@ import (
 
 // HarnessPrepayBalance renders the team's prepayment balance and gate state.
 //
-// Config may be nil when the token could not read billing; the table then
-// reports the gate state as unknown rather than implying a healthy zero.
+// Config or Status may be nil when the API answered 200 without them; the
+// table then reports the gate state as unknown rather than implying a healthy
+// zero. A balance that could not be read at all is an error, not a table.
 type HarnessPrepayBalance struct {
 	Config *do.PrepaymentConfig
 	Status *do.PrepaymentStatus
-
-	// NoPermission records that the token lacks billing:read. It is a
-	// user-actionable state, not an error, so it is displayed rather than
-	// returned.
-	NoPermission bool
 }
 
 var _ Displayable = &HarnessPrepayBalance{}
@@ -46,12 +42,13 @@ func (b *HarnessPrepayBalance) JSON(out io.Writer) error {
 }
 
 func (b *HarnessPrepayBalance) Cols() []string {
-	return []string{"Balance", "MonthToDateBalance", "AutoTopOff", "Status"}
+	return []string{"Balance", "AvailableCredit", "MonthToDateBalance", "AutoTopOff", "Status"}
 }
 
 func (b *HarnessPrepayBalance) ColMap() map[string]string {
 	return map[string]string{
 		"Balance":            "Balance",
+		"AvailableCredit":    "Available Credit",
 		"MonthToDateBalance": "Month-to-date Balance",
 		"AutoTopOff":         "Auto Top-off",
 		"Status":             "Status",
@@ -61,6 +58,7 @@ func (b *HarnessPrepayBalance) ColMap() map[string]string {
 func (b *HarnessPrepayBalance) KV() []map[string]any {
 	return []map[string]any{{
 		"Balance":            b.balance(),
+		"AvailableCredit":    b.availableCredit(),
 		"MonthToDateBalance": b.monthToDate(),
 		"AutoTopOff":         b.autoTopOff(),
 		"Status":             b.status(),
@@ -72,6 +70,16 @@ func (b *HarnessPrepayBalance) balance() string {
 		return "unknown"
 	}
 	return prepayMoney(b.Status.Balance)
+}
+
+// availableCredit is billing's sum of inference, trial, and available
+// subscription credit. It is not the Control Panel's Inference & Agents
+// balance, which counts inference credit alone.
+func (b *HarnessPrepayBalance) availableCredit() string {
+	if b.Status == nil {
+		return "unknown"
+	}
+	return prepayMoney(b.Status.AvailableCredit)
 }
 
 func (b *HarnessPrepayBalance) monthToDate() string {
@@ -101,9 +109,6 @@ func (b *HarnessPrepayBalance) autoTopOff() string {
 }
 
 func (b *HarnessPrepayBalance) status() string {
-	if b.NoPermission {
-		return "unknown (token lacks billing:read)"
-	}
 	if b.Status == nil {
 		return "unknown"
 	}

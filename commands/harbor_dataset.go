@@ -26,6 +26,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -99,8 +100,8 @@ The dataset's name comes from `+"`--name`"+`, then from `+"`[dataset] name`"+` w
 		RunHarborDatasetList,
 		"list",
 		"List Harbor datasets",
-		"Lists your team's datasets. Task names are loaded for each ready dataset, so this is slower than the other list commands.\n\n"+
-			"The table shows Name, Status, Tasks, UUID, and Created At. Each task is on its own line, and a line separates datasets. Digest and Updated are left out of that table. Include them with `--format Name,Status,Tasks,UUID,Digest,Updated`. `--query` limits the list to names that contain the term.",
+		"Lists your team's datasets, newest first. Task names are loaded for each ready dataset, so this is slower than the other list commands. A failed dataset shows its error.\n\n"+
+			"The table shows Name, Status, Tasks, UUID, Created At, and Error. Each task is on its own line, and a line separates datasets. Digest and Updated are left out of that table. Include them with `--format Name,Status,Tasks,UUID,Digest,Updated`. `--query` limits the list to names that contain the term.",
 		Writer, aliasOpt("ls"),
 		displayerType(&displayers.HarborDatasets{}),
 		overrideCmdNS(harborDatasetNS),
@@ -116,7 +117,7 @@ The dataset's name comes from `+"`--name`"+`, then from `+"`[dataset] name`"+` w
 		RunHarborDatasetGet,
 		"get <dataset-name>",
 		"Retrieve a Harbor dataset",
-		"Retrieves a dataset. The text output is the dataset summary, then one row per task. `-o json` returns the dataset, including its tasks.",
+		"Retrieves a dataset. The text output is the dataset summary, then one row per task. A failed dataset shows its error, and any findings are listed after the dataset. `-o json` returns the dataset, including its tasks.",
 		Writer, aliasOpt("g"),
 		displayerType(&displayers.HarborDatasets{}),
 		overrideCmdNS(harborDatasetNS),
@@ -725,9 +726,10 @@ func RunHarborDatasetList(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
-	if err := fillHarborDatasetTasks(c.Harbor(), datasets); err != nil {
-		return err
-	}
+	// The list payload omits tasks, so names are filled in from each ready
+	// dataset. A failed lookup leaves that row unknown and the list continues.
+	fillHarborDatasetTasks(c, datasets)
+	sortHarborDatasetsNewestFirst(datasets)
 	if Output == "text" && c.UI.DataTTY {
 		format, err := c.Doit.GetString(c.NS, doctl.ArgFormat)
 		if err != nil {
@@ -742,27 +744,99 @@ func RunHarborDatasetList(c *CmdConfig) error {
 	return c.Display(&displayers.HarborDatasets{Datasets: datasets})
 }
 
-// fillHarborDatasetTasks loads task names for ready datasets. List omits them,
-// so each name is one Get. The Gets run together; eight at a time.
-func fillHarborDatasetTasks(svc do.HarborService, datasets []do.HarborDataset) error {
+// harborDatasetRecency is the time the list sorts on: created, then updated,
+// then published. A dataset with none of those is the oldest.
+func harborDatasetRecency(d do.HarborDataset) time.Time {
+	for _, t := range []*time.Time{d.CreatedAt, d.UpdatedAt, d.PublishedAt} {
+		if t != nil {
+			return *t
+		}
+	}
+	return time.Time{}
+}
+
+// sortHarborDatasetsNewestFirst orders datasets by harborDatasetRecency,
+// newest first. Equal times keep the name order, and a fully equal pair keeps
+// the order the server sent.
+func sortHarborDatasetsNewestFirst(datasets []do.HarborDataset) {
+	sort.SliceStable(datasets, func(i, j int) bool {
+		left, right := harborDatasetRecency(datasets[i]), harborDatasetRecency(datasets[j])
+		if !left.Equal(right) {
+			return left.After(right)
+		}
+		return datasets[i].Name < datasets[j].Name
+	})
+}
+
+// datasetLookup is one GetDataset result, shared by every row of that name.
+type datasetLookup struct {
+	dataset *do.HarborDataset
+	err     error
+}
+
+// fillHarborDatasetTasks copies tasks onto ready rows whose list entry did not
+// include them. One GetDataset call is made per name, up to eight at a time.
+// Rows that are not ready, and ready rows whose lookup fails or returns a
+// different version, stay without tasks so the table can show that the count
+// is unknown.
+func fillHarborDatasetTasks(c *CmdConfig, datasets []do.HarborDataset) {
+	var mu sync.Mutex
+	cache := make(map[string]datasetLookup)
 	g := new(errgroup.Group)
 	g.SetLimit(8)
+	seen := make(map[string]bool)
 	for i := range datasets {
-		if datasets[i].Status != do.HarborDatasetReady || datasets[i].Name == "" || len(datasets[i].Tasks) > 0 {
+		d := datasets[i]
+		if d.Tasks != nil || d.Status != do.HarborDatasetReady || seen[d.Name] {
 			continue
 		}
+		seen[d.Name] = true
+		name := d.Name
 		g.Go(func() error {
-			full, err := svc.GetDataset(datasets[i].Name)
-			if err != nil {
-				return err
-			}
-			if full != nil {
-				datasets[i].Tasks = full.Tasks
-			}
+			full, err := c.Harbor().GetDataset(name)
+			mu.Lock()
+			cache[name] = datasetLookup{dataset: full, err: err}
+			mu.Unlock()
 			return nil
 		})
 	}
-	return g.Wait()
+	_ = g.Wait()
+
+	warned := make(map[string]bool)
+	for i := range datasets {
+		d := &datasets[i]
+		if d.Tasks != nil || d.Status != do.HarborDatasetReady {
+			continue
+		}
+		lookup := cache[d.Name]
+		if lookup.err != nil || lookup.dataset == nil {
+			if !warned[d.Name] {
+				warned[d.Name] = true
+				msg := "empty response"
+				if lookup.err != nil {
+					msg = lookup.err.Error()
+				}
+				fmt.Fprintf(os.Stderr, "warning: could not count tasks for dataset %s: %s\n", d.Name, msg)
+			}
+			continue
+		}
+		full := lookup.dataset
+		// get is by name and returns one version. A row for a different
+		// version of that name must not inherit the other version's tasks.
+		if d.UUID != "" && full.UUID != "" && d.UUID != full.UUID {
+			key := d.Name + "\x00" + d.UUID
+			if !warned[key] {
+				warned[key] = true
+				fmt.Fprintf(os.Stderr, "warning: could not count tasks for dataset %s version %s: get returned version %s\n", d.Name, d.UUID, full.UUID)
+			}
+			continue
+		}
+		tasks := full.Tasks
+		if tasks == nil {
+			tasks = []do.HarborDatasetTask{}
+		}
+		d.Tasks = tasks
+	}
 }
 
 // RunHarborDatasetDownload downloads a dataset archive and unpacks it. The
@@ -870,7 +944,14 @@ func RunHarborDatasetGet(c *CmdConfig) error {
 	if err := c.Display(&displayers.HarborDatasets{Datasets: []do.HarborDataset{*ds}, Single: true}); err != nil {
 		return err
 	}
-	return displayHarborDatasetTasks(c, ds.Tasks)
+	if err := displayHarborDatasetTasks(c, ds.Tasks); err != nil {
+		return err
+	}
+	name := ds.Name
+	if name == "" {
+		name = c.Args[0]
+	}
+	return displayHarborDatasetFindings(c, name, ds.Findings)
 }
 
 // displayHarborDatasetTasks prints one row per task under the dataset summary.
