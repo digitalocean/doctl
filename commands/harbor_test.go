@@ -34,6 +34,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/digitalocean/doctl"
 	"github.com/digitalocean/doctl/commands/displayers"
 	"github.com/digitalocean/doctl/do"
@@ -847,6 +848,29 @@ func TestWriteHarborDatasetTable(t *testing.T) {
 		"╰─────────────┴───────────────────╯",
 		"",
 	}, "\n"), buf.String())
+}
+
+func TestWriteHarborDatasetTableWrapsError(t *testing.T) {
+	long := "tasks/task-6905333b74f22949d97ba9c8/task.toml: verifier.env.EVAL_API_KEY looks like a credential; tasks must not carry secrets, the platform supplies credentials at run time (and 1 more error)"
+	var buf bytes.Buffer
+	err := displayers.WriteHarborDatasetTable(&buf, []do.HarborDataset{
+		{Name: "fso785-scaleai-badkey", Status: "failed", Error: long},
+		{Name: "fso785-scaleai", Status: "ready", Tasks: []do.HarborDatasetTask{{Name: "task-6905333b74f22949d97ba9c8"}}},
+	}, false, "Name,Status,Error", ui.Env{DataTTY: true, DataWidth: 120})
+	require.NoError(t, err)
+	text := buf.String()
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	require.GreaterOrEqual(t, len(lines), 6)
+	width := ansi.StringWidth(lines[0])
+	for _, line := range lines {
+		assert.Equal(t, width, ansi.StringWidth(line), line)
+		assert.LessOrEqual(t, ansi.StringWidth(line), 120)
+	}
+	assert.NotContains(t, text, long, "the error continues on the next line instead of widening the row")
+	assert.Contains(t, text, "EVAL_API_KEY")
+	assert.Contains(t, text, "and 1 more error")
+	assert.Contains(t, text, "fso785-scaleai-badkey")
+	assert.Contains(t, text, "│ ready")
 }
 
 func TestHarborDatasetStatusColor(t *testing.T) {

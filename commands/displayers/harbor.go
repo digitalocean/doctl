@@ -44,9 +44,14 @@ func harborTaskCount(tasks []do.HarborDatasetTask) any {
 	return len(tasks)
 }
 
+// harborErrorColumnWidth is the widest a long error may be in the terminal
+// table. A longer message continues on the next line of the same row. A
+// shorter message keeps its own width.
+const harborErrorColumnWidth = 56
+
 // harborDatasetError is the Error column. Only a failed dataset has one.
-// Newlines are flattened so the message stays on that one row; JSON still
-// carries the error the server sent.
+// Newlines are flattened. The terminal table wraps a long message inside the
+// column. JSON still carries the error the server sent.
 func harborDatasetError(d do.HarborDataset) string {
 	if d.Status != do.HarborDatasetFailed {
 		return ""
@@ -238,6 +243,7 @@ func WriteHarborDatasetTable(out io.Writer, datasets []do.HarborDataset, noHeade
 			}
 		}
 	}
+	wrapHarborErrorColumn(blocks, widths, cols, headers, env.DataWidth)
 
 	var buf bytes.Buffer
 	r := newRenderer(&buf, env)
@@ -328,6 +334,57 @@ func harborListColumns(format string, item *HarborDatasets) ([]string, error) {
 		return item.Cols(), nil
 	}
 	return cols, nil
+}
+
+// wrapHarborErrorColumn folds a long error into the width left in the
+// terminal, and never wider than harborErrorColumnWidth. Other columns keep
+// the width of their text. A message that already fits is left on one line.
+func wrapHarborErrorColumn(blocks [][][]string, widths []int, cols, headers []string, maxWidth int) {
+	errCol := -1
+	for i, col := range cols {
+		if col == "Error" {
+			errCol = i
+			break
+		}
+	}
+	if errCol < 0 || errCol >= len(widths) {
+		return
+	}
+
+	limit := harborErrorColumnWidth
+	if maxWidth > 0 {
+		others := 0
+		for i, w := range widths {
+			if i != errCol {
+				others += w
+			}
+		}
+		if room := contentBudget(maxWidth, len(cols), true) - others; room < limit {
+			limit = room
+		}
+	}
+	floor := 1
+	if errCol < len(headers) {
+		floor = ansi.StringWidth(headers[errCol])
+	}
+	if limit < floor {
+		limit = floor
+	}
+	if widths[errCol] <= limit {
+		return
+	}
+	widths[errCol] = limit
+	for i := range blocks {
+		if errCol >= len(blocks[i]) {
+			continue
+		}
+		text := strings.TrimSpace(strings.Join(blocks[i][errCol], " "))
+		if text == "" {
+			blocks[i][errCol] = []string{""}
+			continue
+		}
+		blocks[i][errCol] = wrapValue(text, limit)
+	}
 }
 
 func harborDatasetLines(d do.HarborDataset, row map[string]any, cols []string, human bool) [][]string {
