@@ -1325,8 +1325,6 @@ const (
 	ArgHarborMaxRetries = "max-retries"
 	// ArgHarborIdempotencyKey makes a retried job submission return the original job.
 	ArgHarborIdempotencyKey = "idempotency-key"
-	// ArgHarborDryRun validates a job without starting it.
-	ArgHarborDryRun = "dry-run"
 	// ArgHarborJobConfig is a Harbor job file in YAML or JSON. -c is doctl's
 	// own config file, so the job file cannot use that flag.
 	ArgHarborJobConfig = "job-config"

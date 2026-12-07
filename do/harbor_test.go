@@ -77,7 +77,7 @@ func TestHarborServiceRequests(t *testing.T) {
 	assert.Equal(t, int64(42), link.SizeBytes)
 	require.NotNil(t, link.ExpiresAt)
 
-	assert.Equal(t, `POST /v1/eval-harness/jobs key-1 {"job_name":"nightly","datasets":[{"name":"ds","task_names":["t"]}],"agents":[{"name":"codex","model_name":"m"}],"n_attempts":3,"n_concurrent_trials":4,"retry":{"max_retries":1},"dry_run":false}`+"\n", got[0])
+	assert.Equal(t, `POST /v1/eval-harness/jobs key-1 {"job_name":"nightly","datasets":[{"name":"ds","task_names":["t"]}],"agents":[{"name":"codex","model_name":"m"}],"n_attempts":3,"n_concurrent_trials":4,"retry":{"max_retries":1}}`+"\n", got[0])
 }
 
 func TestHarborServiceListPaginates(t *testing.T) {

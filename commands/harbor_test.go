@@ -361,8 +361,6 @@ func TestBuildHarborJobRequestFromFile(t *testing.T) {
 job_name: nightly
 n_attempts: 3
 n_concurrent_trials: 2
-dry_run: true
-jobs_dir: jobs
 retry:
   max_retries: 0
 datasets:
@@ -387,8 +385,30 @@ agents:
 				Agents:            []do.HarborJobAgent{{Name: "claude-code", ModelName: "anthropic-claude-sonnet-4", Kwargs: map[string]any{"temperature": 0}}},
 				NAttempts:         3,
 				NConcurrentTrials: 2,
-				DryRun:            true,
 			}, req)
+		})
+	})
+
+	t.Run("dry_run in the job file is ignored", func(t *testing.T) {
+		path := writeJob(t, `
+dry_run: true
+jobs_dir: jobs
+datasets:
+  - name: bug-fixes
+agents:
+  - name: claude-code
+    model_name: anthropic-claude-sonnet-4
+`)
+		file, err := loadHarborJobFile(path)
+		require.NoError(t, err)
+		assert.Contains(t, file.ignored, "dry_run")
+		assert.Contains(t, file.ignored, "jobs_dir")
+
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			config.Doit.Set(config.NS, doctl.ArgHarborJobConfig, path)
+			req, _, err := buildHarborJobRequest(config)
+			require.NoError(t, err)
+			assert.Equal(t, "bug-fixes", req.Datasets[0].Name)
 		})
 	})
 
@@ -519,23 +539,6 @@ func TestRunHarborRun(t *testing.T) {
 		require.NoError(t, json.Unmarshal(buf.Bytes(), &got))
 		require.NotNil(t, got.CreatedAt)
 		assert.True(t, got.CreatedAt.Equal(created))
-	})
-
-	t.Run("a dry run does not invent a created time", func(t *testing.T) {
-		withHarborOutput(t, "json")
-		var buf bytes.Buffer
-		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-			tm.harbor.EXPECT().CreateJob(gomock.Any(), gomock.Any()).Return(&do.HarborJob{
-				Name: "preview", Status: "dry_run",
-			}, nil)
-			setRun(config)
-			config.Doit.Set(config.NS, doctl.ArgHarborDryRun, true)
-			config.Out = &buf
-			require.NoError(t, RunHarborRun(config))
-		})
-		var got do.HarborJob
-		require.NoError(t, json.Unmarshal(buf.Bytes(), &got))
-		assert.Nil(t, got.CreatedAt)
 	})
 
 }

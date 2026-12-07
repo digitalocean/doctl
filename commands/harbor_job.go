@@ -48,8 +48,6 @@ A job runs one dataset, named with `+"`-d`"+` or `+"`--dataset`"+`. To run only 
 
 The same job can come from a Harbor job file. `+"`-c`"+` is doctl's own config file, so pass the job file with `+"`--job-config`"+`. A flag replaces the matching field in the file. The file's dataset is a published name (`+"`datasets[].name`"+`), not a local folder. Local task paths and an `+"`environment`"+` block are not sent.
 
-Use `+"`--dry-run`"+` to validate a job without starting it.
-
 A retried submission with the same `+"`--idempotency-key`"+` returns the original job instead of starting another one, which makes the command safe to retry in CI. A new key is generated for every run by default.
 
 `+harborInteractiveHelp,
@@ -66,7 +64,6 @@ A retried submission with the same `+"`--idempotency-key`"+` returns the origina
 	AddIntFlag(cmd, doctl.ArgHarborMaxRetries, "", 1, "How many times an errored trial is retried")
 	AddStringFlag(cmd, doctl.ArgHarborName, "", "", "A name for the job")
 	AddStringFlag(cmd, doctl.ArgHarborIdempotencyKey, "", "", "A key that makes a retried submission return the original job (default: a new random key)")
-	AddBoolFlag(cmd, doctl.ArgHarborDryRun, "", false, "Validates the job and shows the trials it would run, without starting it")
 	AddStringFlag(cmd, doctl.ArgHarborJobConfig, "", "", "A Harbor job file in YAML or JSON. Flags replace the matching fields. -c is doctl's own config file and does not select this file")
 	cmd.Example = `The following example runs claude-code against one task of a dataset three times: ` +
 		"`doctl genai harbor run -d my-dataset -T fix-login-bug -a claude-code -m anthropic-claude-sonnet-4 --attempts 3`" + `
@@ -248,10 +245,6 @@ func buildHarborJobRequest(c *CmdConfig) (*do.HarborJobRequest, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	dryRun, err := c.Doit.GetBool(c.NS, doctl.ArgHarborDryRun)
-	if err != nil {
-		return nil, "", err
-	}
 	configPath, err := c.Doit.GetString(c.NS, doctl.ArgHarborJobConfig)
 	if err != nil {
 		return nil, "", err
@@ -275,7 +268,6 @@ func buildHarborJobRequest(c *CmdConfig) (*do.HarborJobRequest, string, error) {
 	attempts = harborChosenInt(c, doctl.ArgHarborAttempts, attempts, fileInt(file, func(f *harborJobFile) *int { return f.NAttempts }), 1)
 	concurrency = harborChosenInt(c, doctl.ArgHarborConcurrency, concurrency, fileInt(file, func(f *harborJobFile) *int { return f.NConcurrentTrials }), 4)
 	maxRetries = harborChosenInt(c, doctl.ArgHarborMaxRetries, maxRetries, fileRetry(file), 1)
-	dryRun = harborChosenBool(c, doctl.ArgHarborDryRun, dryRun, fileBool(file, func(f *harborJobFile) *bool { return f.DryRun }))
 
 	if dataset == "" {
 		if len(harborTrimAll(tasks)) > 0 {
@@ -340,7 +332,6 @@ func buildHarborJobRequest(c *CmdConfig) (*do.HarborJobRequest, string, error) {
 		NAttempts:         attempts,
 		NConcurrentTrials: concurrency,
 		Retry:             do.HarborJobRetry{MaxRetries: maxRetries},
-		DryRun:            dryRun,
 	}, key, nil
 }
 
@@ -424,16 +415,6 @@ func harborChosenInt(c *CmdConfig, key string, flagVal int, fileVal *int, fallba
 	return fallback
 }
 
-func harborChosenBool(c *CmdConfig, key string, flagVal bool, fileVal *bool) bool {
-	if harborFlagProvided(c, key) {
-		return flagVal
-	}
-	if fileVal != nil {
-		return *fileVal
-	}
-	return flagVal
-}
-
 func fileJobName(file *harborJobFile) string {
 	if file == nil {
 		return ""
@@ -442,13 +423,6 @@ func fileJobName(file *harborJobFile) string {
 }
 
 func fileInt(file *harborJobFile, pick func(*harborJobFile) *int) *int {
-	if file == nil {
-		return nil
-	}
-	return pick(file)
-}
-
-func fileBool(file *harborJobFile, pick func(*harborJobFile) *bool) *bool {
 	if file == nil {
 		return nil
 	}
