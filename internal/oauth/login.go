@@ -46,8 +46,9 @@ const DefaultLoginTimeout = 5 * time.Minute
 // the following OAuth consent before the local callback listener gives up.
 const DefaultSignupTimeout = 10 * time.Minute
 
-// OnboardingOrigin marks authorization requests as coming from doctl so the
-// control panel can attribute login and signup traffic.
+// OnboardingOrigin tags new accounts created through doctl signup. Consent
+// ignores this on /v1/oauth/authorize, so it must be a top-level query param
+// beside redirect_url on the registration page.
 const OnboardingOrigin = "doctl"
 
 // RedirectURIs are the redirect URIs the doctl OAuth application registers
@@ -213,7 +214,6 @@ func authorizationURL(opts LoginOptions, redirectURI, state, verifier string) st
 		"state":                 {state},
 		"code_challenge":        {codeChallengeS256(verifier)},
 		"code_challenge_method": {CodeChallengeMethodS256},
-		"onboarding_origin":     {OnboardingOrigin},
 	}
 	if scope := strings.TrimSpace(strings.Join(opts.Scopes, " ")); scope != "" {
 		query.Set("scope", scope)
@@ -225,6 +225,27 @@ func authorizationURL(opts LoginOptions, redirectURI, state, verifier string) st
 	}
 
 	return opts.Metadata.AuthorizationEndpoint + separator + query.Encode()
+}
+
+// WithOnboardingOrigin returns pageURL with redirect_url set to authURL and
+// onboarding_origin=doctl appended at the end of the query string.
+func WithOnboardingOrigin(pageURL, authURL string) string {
+	u, err := url.Parse(pageURL)
+	if err != nil {
+		return pageURL
+	}
+
+	query := u.Query()
+	query.Del("onboarding_origin")
+	query.Set("redirect_url", authURL)
+	encoded := query.Encode()
+	origin := "onboarding_origin=" + url.QueryEscape(OnboardingOrigin)
+	if encoded == "" {
+		u.RawQuery = origin
+	} else {
+		u.RawQuery = encoded + "&" + origin
+	}
+	return u.String()
 }
 
 type callbackResult struct {

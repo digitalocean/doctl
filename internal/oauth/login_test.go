@@ -56,7 +56,7 @@ func TestLogin(t *testing.T) {
 		assert.Equal(t, responseTypeCode, query.Get("response_type"))
 		assert.Equal(t, CodeChallengeMethodS256, query.Get("code_challenge_method"))
 		assert.Equal(t, "read write", query.Get("scope"))
-		assert.Equal(t, OnboardingOrigin, query.Get("onboarding_origin"))
+		assert.Empty(t, query.Get("onboarding_origin"), "onboarding_origin belongs on login/signup, not authorize")
 		assert.NotEmpty(t, query.Get("state"))
 		assert.Empty(t, query.Get("resource"), "resource indicators are not requested")
 
@@ -346,7 +346,20 @@ func TestLoginBrowserURLWrapsAuthorizeURL(t *testing.T) {
 	assert.Contains(t, opened, "https://cloud.example.com/registrations/new?redirect_url=")
 	assert.Contains(t, opened, url.QueryEscape(authorizeRedirect))
 	assert.Contains(t, authorizeRedirect, "client_id=client-id")
-	assert.Contains(t, authorizeRedirect, "onboarding_origin="+OnboardingOrigin)
+	assert.NotContains(t, authorizeRedirect, "onboarding_origin=")
+}
+
+func TestWithOnboardingOrigin(t *testing.T) {
+	authURL := "https://cloud.example.com/v1/oauth/authorize?client_id=abc&state=xyz"
+	got := WithOnboardingOrigin("https://cloud.example.com/login", authURL)
+	parsed, err := url.Parse(got)
+	require.NoError(t, err)
+
+	assert.Equal(t, "/login", parsed.Path)
+	assert.Equal(t, OnboardingOrigin, parsed.Query().Get("onboarding_origin"))
+	assert.Equal(t, authURL, parsed.Query().Get("redirect_url"))
+	assert.True(t, strings.HasSuffix(got, "&onboarding_origin="+OnboardingOrigin))
+	assert.Equal(t, "doctl", OnboardingOrigin)
 }
 
 func TestLoginOmitsAnEmptyScope(t *testing.T) {
@@ -367,7 +380,7 @@ func TestLoginOmitsAnEmptyScope(t *testing.T) {
 	// Sending no scope leaves the granted permissions up to the authorization
 	// screen rather than having doctl choose them.
 	assert.False(t, parsed.Query().Has("scope"))
-	assert.Equal(t, OnboardingOrigin, parsed.Query().Get("onboarding_origin"))
+	assert.False(t, parsed.Query().Has("onboarding_origin"))
 }
 
 func TestCodeVerifier(t *testing.T) {
