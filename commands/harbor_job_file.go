@@ -124,6 +124,9 @@ func harborJobFileProblems(top map[string]any) []string {
 	if on, ok := top["install_only"].(bool); ok && on {
 		problems = append(problems, "install_only: a managed job always runs the agent and the verifier")
 	}
+	if !harborYAMLBlank(top["dry_run"]) {
+		problems = append(problems, "dry_run is no longer supported; remove it to submit. A job file with dry_run is not submitted, so nothing is billed")
+	}
 	return problems
 }
 

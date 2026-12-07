@@ -139,6 +139,22 @@ The dataset's name comes from `+"`--name`"+`, then from `+"`[dataset] name`"+` w
 	cmdDownload.Example = "The following example unpacks a dataset into `./backend-bugs`: " +
 		"`doctl genai harbor dataset download backend-bugs`"
 
+	// pull shipped in v2.13.0 and is now download. It stays as a hidden,
+	// deprecated command so existing scripts keep working.
+	cmdPull := CmdBuilder(
+		cmd,
+		RunHarborDatasetDownload,
+		"pull <dataset-name>",
+		"Download a Harbor dataset",
+		"Same as `dataset download`. Kept for existing scripts.",
+		Writer,
+		displayerType(&displayers.HarborDatasetDownload{}),
+		overrideCmdNS(harborDatasetNS),
+	)
+	cmdPull.Deprecated = "use download instead"
+	AddStringFlag(cmdPull, doctl.ArgHarborOut, "", ".", "The folder to unpack the dataset into")
+	AddBoolFlag(cmdPull, doctl.ArgForce, doctl.ArgShortForce, false, "Replaces the dataset folder if it already exists")
+
 	cmdDelete := CmdBuilder(
 		cmd,
 		RunHarborDatasetDelete,

@@ -138,7 +138,7 @@ func TestHarborCommandTree(t *testing.T) {
 	root := GenAI()
 	for path, want := range map[string][]string{
 		"harbor":                {"dataset", "job", "run"},
-		"harbor dataset":        {"delete", "download", "get", "list", "publish", "upload"},
+		"harbor dataset":        {"delete", "download", "get", "list", "publish", "pull", "upload"},
 		"harbor dataset upload": {"get"},
 		"harbor job":            {"cancel", "delete", "download", "list"},
 	} {
@@ -157,6 +157,14 @@ func TestHarborCommandTree(t *testing.T) {
 	preview := harbor.PersistentFlags().Lookup(doctl.ArgHarborPreview)
 	require.NotNil(t, preview)
 	assert.True(t, preview.Hidden, "--preview stays hidden from customer help")
+
+	pull, _, err := root.Find([]string{"harbor", "dataset", "pull"})
+	require.NoError(t, err)
+	assert.NotEmpty(t, pull.Deprecated, "pull is kept only for scripts written against v2.13.0")
+	assert.Equal(t, "use download instead", pull.Deprecated)
+	download, _, err := root.Find([]string{"harbor", "dataset", "download"})
+	require.NoError(t, err)
+	assert.Equal(t, "dl", download.Aliases[0])
 
 	run, _, err := root.Find([]string{"harbor", "run"})
 	require.NoError(t, err)
@@ -390,26 +398,24 @@ agents:
 		})
 	})
 
-	t.Run("dry_run in the job file is ignored", func(t *testing.T) {
+	t.Run("dry_run in the job file is rejected, not submitted", func(t *testing.T) {
 		path := writeJob(t, `
 dry_run: true
-jobs_dir: jobs
 datasets:
   - name: bug-fixes
 agents:
   - name: claude-code
     model_name: anthropic-claude-sonnet-4
 `)
-		file, err := loadHarborJobFile(path)
-		require.NoError(t, err)
-		assert.Contains(t, file.ignored, "dry_run")
-		assert.Contains(t, file.ignored, "jobs_dir")
+		_, err := loadHarborJobFile(path)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "dry_run is no longer supported")
 
 		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 			config.Doit.Set(config.NS, doctl.ArgHarborJobConfig, path)
-			req, _, err := buildHarborJobRequest(config)
-			require.NoError(t, err)
-			assert.Equal(t, "bug-fixes", req.Datasets[0].Name)
+			_, _, err := buildHarborJobRequest(config)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "dry_run is no longer supported")
 		})
 	})
 
