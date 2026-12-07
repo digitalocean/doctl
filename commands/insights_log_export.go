@@ -14,7 +14,6 @@ limitations under the License.
 package commands
 
 import (
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -28,11 +27,6 @@ import (
 )
 
 const insightsLogExportMaxPerPage = 200
-
-// errInsightsLogExportDeliveryTestFailed is returned after a delivery test
-// response is displayed when Success is false, so scripts can rely on a
-// non-zero exit code.
-var errInsightsLogExportDeliveryTestFailed = errors.New("delivery test failed")
 
 var logExportDestinationRequestFlags = []string{
 	doctl.ArgInsightsName,
@@ -329,7 +323,9 @@ func RunInsightsLogExportDestinationTest(c *CmdConfig) error {
 		}
 	}
 	if result == nil || !result.Success {
-		return errInsightsLogExportDeliveryTestFailed
+		// Result was already printed (status line and/or JSON). Exit non-zero
+		// without emitting a second error envelope that would break -o json.
+		return ErrExitSilently
 	}
 	return nil
 }

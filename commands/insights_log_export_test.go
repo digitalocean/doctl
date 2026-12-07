@@ -280,7 +280,7 @@ func TestRunInsightsLogExportDestinationTestByUUID(t *testing.T) {
 		var out bytes.Buffer
 		config.Out = &out
 
-		require.ErrorIs(t, RunInsightsLogExportDestinationTest(config), errInsightsLogExportDeliveryTestFailed)
+		require.ErrorIs(t, RunInsightsLogExportDestinationTest(config), ErrExitSilently)
 		assert.Contains(t, out.String(), "Delivery test failed")
 		assert.Contains(t, out.String(), "ERROR_CODE_AUTHENTICATION_FAILED")
 		assert.Contains(t, out.String(), "unauthorized")
@@ -366,7 +366,7 @@ func TestRunInsightsLogExportDestinationTestConfigAPIError(t *testing.T) {
 
 		err := RunInsightsLogExportDestinationTest(config)
 		require.ErrorIs(t, err, apiErr)
-		assert.NotErrorIs(t, err, errInsightsLogExportDeliveryTestFailed)
+		assert.NotErrorIs(t, err, ErrExitSilently)
 	})
 }
 
