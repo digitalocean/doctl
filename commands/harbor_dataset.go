@@ -15,6 +15,7 @@ package commands
 
 import (
 	"archive/tar"
+	"bytes"
 	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
@@ -27,13 +28,16 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/digitalocean/doctl"
 	"github.com/digitalocean/doctl/commands/displayers"
 	"github.com/digitalocean/doctl/do"
+	"github.com/digitalocean/doctl/internal/ui"
 	"github.com/pelletier/go-toml/v2"
 	"github.com/spf13/cobra"
+	"golang.org/x/sync/errgroup"
 )
 
 const harborDatasetNS = harborNS + ".dataset"
@@ -45,7 +49,7 @@ func HarborDatasetCmd() *Command {
 			Use:     "dataset",
 			Aliases: []string{"datasets", "ds"},
 			Short:   "Display commands that manage Harbor datasets",
-			Long:    "The subcommands of `doctl genai harbor dataset` manage datasets: named lists of your team's tasks, for repeatable benchmark runs.",
+			Long:    "The subcommands of `doctl genai harbor dataset` manage datasets: named lists of your team's tasks, for repeatable benchmark runs.\n\n" + harborInteractiveHelp,
 		},
 	}
 
@@ -95,48 +99,51 @@ The dataset's name comes from `+"`--name`"+`, then from `+"`[dataset] name`"+` w
 		RunHarborDatasetList,
 		"list",
 		"List Harbor datasets",
-		"Lists your team's ready datasets with the number of tasks in each. `--query` limits the list to names that contain the term.",
+		"Lists your team's datasets. Task names are loaded for each ready dataset, so this is slower than the other list commands.\n\n"+
+			"The table shows Name, Status, Tasks, UUID, and Created At. Each task is on its own line, and a line separates datasets. Digest and Updated are left out of that table. Include them with `--format Name,Status,Tasks,UUID,Digest,Updated`. `--query` limits the list to names that contain the term.",
 		Writer, aliasOpt("ls"),
 		displayerType(&displayers.HarborDatasets{}),
 		overrideCmdNS(harborDatasetNS),
 	)
 	AddStringFlag(cmdList, doctl.ArgHarborQuery, "", "", "Only lists datasets whose name contains this term")
 	cmdList.Example = "The following example lists datasets whose name contains `bugs`: " +
-		"`doctl genai harbor dataset list --query bugs`"
+		"`doctl genai harbor dataset list --query bugs`\n\n" +
+		"The following example adds the digest and the updated time: " +
+		"`doctl genai harbor dataset list --format Name,Status,Tasks,UUID,Digest,Updated`"
 
 	cmdGet := CmdBuilder(
 		cmd,
 		RunHarborDatasetGet,
 		"get <dataset-name>",
 		"Retrieve a Harbor dataset",
-		"Retrieves a dataset's description and the names of its tasks.",
+		"Retrieves a dataset. The text output is the dataset summary, then one row per task. `-o json` returns the dataset, including its tasks.",
 		Writer, aliasOpt("g"),
 		displayerType(&displayers.HarborDatasets{}),
 		overrideCmdNS(harborDatasetNS),
 	)
 	cmdGet.Example = "The following example retrieves a dataset: `doctl genai harbor dataset get backend-bugs`"
 
-	cmdPull := CmdBuilder(
+	cmdDownload := CmdBuilder(
 		cmd,
-		RunHarborDatasetPull,
-		"pull <dataset-name>",
+		RunHarborDatasetDownload,
+		"download <dataset-name>",
 		"Download a Harbor dataset",
 		"Downloads the ready archive of a dataset and unpacks it into `<out>/<dataset-name>`. The archive is checked against the dataset's digest.",
-		Writer,
-		displayerType(&displayers.HarborPull{}),
+		Writer, aliasOpt("dl"),
+		displayerType(&displayers.HarborDatasetDownload{}),
 		overrideCmdNS(harborDatasetNS),
 	)
-	AddStringFlag(cmdPull, doctl.ArgHarborOut, "", ".", "The folder to unpack the dataset into")
-	AddBoolFlag(cmdPull, doctl.ArgForce, doctl.ArgShortForce, false, "Replaces the dataset folder if it already exists")
-	cmdPull.Example = "The following example unpacks a dataset into `./backend-bugs`: " +
-		"`doctl genai harbor dataset pull backend-bugs`"
+	AddStringFlag(cmdDownload, doctl.ArgHarborOut, "", ".", "The folder to unpack the dataset into")
+	AddBoolFlag(cmdDownload, doctl.ArgForce, doctl.ArgShortForce, false, "Replaces the dataset folder if it already exists")
+	cmdDownload.Example = "The following example unpacks a dataset into `./backend-bugs`: " +
+		"`doctl genai harbor dataset download backend-bugs`"
 
 	cmdDelete := CmdBuilder(
 		cmd,
 		RunHarborDatasetDelete,
 		"delete <dataset-name>",
 		"Delete a Harbor dataset",
-		"Deletes a dataset. Its tasks are not deleted.",
+		"Deletes a dataset. Its tasks are not deleted. "+harborConfirmHelp,
 		Writer, aliasOpt("rm"),
 		overrideCmdNS(harborDatasetNS),
 	)
@@ -480,7 +487,7 @@ func RunHarborDatasetPublish(c *CmdConfig) error {
 	if upload.UUID == "" {
 		upload.UUID = start.Upload.UUID
 	}
-	harborProgress("Upload %s. Check it later with `doctl genai harbor dataset upload get %s %s`.", upload.UUID, plan.Name, upload.UUID)
+	printHarborDatasetUpload(plan.Name, upload)
 	upload, err = waitForHarborDatasetUpload(c, plan.Name, upload, wait)
 	if err != nil {
 		return err
@@ -510,7 +517,7 @@ func waitForHarborDatasetUpload(c *CmdConfig, name string, upload *do.HarborData
 	started := time.Now()
 	deadline := started.Add(wait.Timeout)
 	var line harborStatusLine
-	defer line.finish()
+	defer line.clear()
 	for !do.HarborDatasetTerminal(upload.Status) {
 		line.show(harborDatasetWaitText(name, upload, time.Since(started)))
 		if wait.Timeout > 0 && !time.Now().Before(deadline) {
@@ -535,8 +542,91 @@ func harborUploadTimeout(name string, upload *do.HarborDatasetUpload, timeout ti
 	return fmt.Errorf("publish of %s did not finish within %s; upload %s is still %s. Check it with `doctl genai harbor dataset upload get %s %s`", name, timeout, upload.UUID, upload.Status, name, upload.UUID)
 }
 
+// printHarborDatasetUpload names the upload that validation is waiting on.
+// The progress line under it only carries the dataset name, so the UUID and
+// the time live here, where each one is labeled.
+func printHarborDatasetUpload(name string, upload *do.HarborDatasetUpload) {
+	started := time.Now()
+	if upload.CreatedAt != nil && !upload.CreatedAt.IsZero() {
+		started = upload.CreatedAt.UTC()
+	}
+	env := uiEnv()
+	env.DataTTY = env.ErrTTY
+	fmt.Fprint(uiEnv().ErrWriter(), harborDatasetUploadTable(name, upload.UUID, started, env))
+	harborProgress("Check it later with `doctl genai harbor dataset upload get %s %s`.", name, upload.UUID)
+}
+
+// harborDatasetUploadTable is the Name, UUID, and Time header for a publish.
+// Time is when the upload started, not how long validation has been running.
+func harborDatasetUploadTable(name, uuid string, started time.Time, env ui.Env) string {
+	var buf bytes.Buffer
+	_ = displayers.WriteTable(&buf,
+		[]string{"Name", "UUID", "Time"},
+		[][]string{{name, uuid, started.UTC().Format(time.RFC3339)}},
+		env,
+	)
+	return buf.String()
+}
+
+// startHarborDownloadProgress shows that a dataset download is in progress from
+// the moment the command starts waiting. On a terminal the line is cleared
+// before the result table, so the table is the only thing left. Calling stop
+// more than once is safe.
+func startHarborDownloadProgress(name string) func() {
+	if !uiEnv().ErrTTY {
+		harborProgress("Downloading %s", name)
+		return func() {}
+	}
+	started := time.Now()
+	var line harborStatusLine
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		line.show(harborDownloadText(name, 0))
+		for {
+			select {
+			case <-stop:
+				line.clear()
+				return
+			case <-tick.C:
+				line.show(harborDownloadText(name, time.Since(started)))
+			}
+		}
+	}()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			close(stop)
+			<-done
+		})
+	}
+}
+
+func harborDownloadText(name string, elapsed time.Duration) string {
+	return fmt.Sprintf("Downloading %s  %s  %s", name, harborProgressBar(elapsed), elapsed.Truncate(time.Second))
+}
+
 func harborDatasetWaitText(name string, upload *do.HarborDatasetUpload, elapsed time.Duration) string {
-	return fmt.Sprintf("%s    %s elapsed    upload %s", harborDatasetProgress(name, upload.Status), elapsed.Truncate(time.Second), upload.UUID)
+	return fmt.Sprintf("%s  %s  %s", harborDatasetProgress(name, upload.Status), harborProgressBar(elapsed), elapsed.Truncate(time.Second))
+}
+
+// harborProgressBar is an indeterminate bar. Validation has no completion
+// percentage, so a block slides along instead of filling toward a guess.
+func harborProgressBar(elapsed time.Duration) string {
+	const width = 20
+	const block = 5
+	cells := bytes.Repeat([]byte{'-'}, width)
+	pos := 0
+	if elapsed > 0 {
+		pos = int(elapsed/time.Second) % width
+	}
+	for i := 0; i < block; i++ {
+		cells[(pos+i)%width] = '='
+	}
+	return "[" + string(cells) + "]"
 }
 
 // harborStatusLine is the single progress line under a dataset publish. On a
@@ -568,6 +658,17 @@ func (l *harborStatusLine) finish() {
 		l.rewriting = false
 		l.last = ""
 	}
+}
+
+// clear erases the progress line. The following output, such as the job
+// table, is then the only thing on screen.
+func (l *harborStatusLine) clear() {
+	if !l.rewriting {
+		return
+	}
+	fmt.Fprint(uiEnv().ErrWriter(), "\r"+strings.Repeat(" ", len(l.last))+"\r")
+	l.rewriting = false
+	l.last = ""
 }
 
 // harborWaitPause waits for total, and on a terminal refreshes tick about once
@@ -624,12 +725,49 @@ func RunHarborDatasetList(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
+	if err := fillHarborDatasetTasks(c.Harbor(), datasets); err != nil {
+		return err
+	}
+	if Output == "text" && c.UI.DataTTY {
+		format, err := c.Doit.GetString(c.NS, doctl.ArgFormat)
+		if err != nil {
+			return err
+		}
+		noHeader, err := c.Doit.GetBool(c.NS, doctl.ArgNoHeader)
+		if err != nil {
+			return err
+		}
+		return displayers.WriteHarborDatasetTable(c.Out, datasets, noHeader, format, c.UI)
+	}
 	return c.Display(&displayers.HarborDatasets{Datasets: datasets})
 }
 
-// RunHarborDatasetPull downloads a dataset archive and unpacks it. The digest
-// is the SHA-256 of the .tar.gz bytes.
-func RunHarborDatasetPull(c *CmdConfig) error {
+// fillHarborDatasetTasks loads task names for ready datasets. List omits them,
+// so each name is one Get. The Gets run together; eight at a time.
+func fillHarborDatasetTasks(svc do.HarborService, datasets []do.HarborDataset) error {
+	g := new(errgroup.Group)
+	g.SetLimit(8)
+	for i := range datasets {
+		if datasets[i].Status != do.HarborDatasetReady || datasets[i].Name == "" || len(datasets[i].Tasks) > 0 {
+			continue
+		}
+		g.Go(func() error {
+			full, err := svc.GetDataset(datasets[i].Name)
+			if err != nil {
+				return err
+			}
+			if full != nil {
+				datasets[i].Tasks = full.Tasks
+			}
+			return nil
+		})
+	}
+	return g.Wait()
+}
+
+// RunHarborDatasetDownload downloads a dataset archive and unpacks it. The
+// digest is the SHA-256 of the .tar.gz bytes.
+func RunHarborDatasetDownload(c *CmdConfig) error {
 	if err := ensureOneArg(c); err != nil {
 		return err
 	}
@@ -653,6 +791,9 @@ func RunHarborDatasetPull(c *CmdConfig) error {
 		return err
 	}
 
+	stopProgress := startHarborDownloadProgress(name)
+	defer stopProgress()
+
 	svc := c.Harbor()
 	ds, err := svc.GetDataset(name)
 	if err != nil {
@@ -666,7 +807,7 @@ func RunHarborDatasetPull(c *CmdConfig) error {
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
 	}
-	staging, err := os.MkdirTemp(out, ".doctl-pull-*")
+	staging, err := os.MkdirTemp(out, ".doctl-download-*")
 	if err != nil {
 		return err
 	}
@@ -689,7 +830,8 @@ func RunHarborDatasetPull(c *CmdConfig) error {
 	if err := moveHarborDir(unpacked, dest); err != nil {
 		return err
 	}
-	return c.Display(&displayers.HarborPull{Result: &do.HarborPullResult{Name: name, Digest: ds.Digest, Path: dest, Files: len(sums)}})
+	stopProgress()
+	return c.Display(&displayers.HarborDatasetDownload{Result: &do.HarborDatasetDownloadResult{Name: name, Digest: ds.Digest, Path: dest, Files: len(sums)}})
 }
 
 // RunHarborDatasetUploadGet shows one in-progress or finished upload. dataset
@@ -725,7 +867,33 @@ func RunHarborDatasetGet(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
-	return c.Display(&displayers.HarborDatasets{Datasets: []do.HarborDataset{*ds}, Single: true})
+	if err := c.Display(&displayers.HarborDatasets{Datasets: []do.HarborDataset{*ds}, Single: true}); err != nil {
+		return err
+	}
+	return displayHarborDatasetTasks(c, ds.Tasks)
+}
+
+// displayHarborDatasetTasks prints one row per task under the dataset summary.
+// JSON already includes the tasks on the dataset object, and a chosen --format
+// applies to that summary, so neither gets a second table.
+func displayHarborDatasetTasks(c *CmdConfig, tasks []do.HarborDatasetTask) error {
+	if Output != "text" {
+		return nil
+	}
+	format, err := c.Doit.GetString(c.NS, doctl.ArgFormat)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(format) != "" {
+		return nil
+	}
+	noHeader, err := c.Doit.GetBool(c.NS, doctl.ArgNoHeader)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(c.Out)
+	fmt.Fprintln(c.Out, "Tasks")
+	return displayers.DisplayText(&displayers.HarborDatasetTasks{Tasks: tasks}, c.Out, noHeader, nil, c.UI)
 }
 
 // RunHarborDatasetDelete deletes a dataset.

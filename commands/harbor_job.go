@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/digitalocean/doctl"
 	"github.com/digitalocean/doctl/commands/displayers"
@@ -49,7 +50,9 @@ The same job can come from a Harbor job file. `+"`-c`"+` is doctl's own config f
 
 Use `+"`--dry-run`"+` to validate a job without starting it.
 
-A retried submission with the same `+"`--idempotency-key`"+` returns the original job instead of starting another one, which makes the command safe to retry in CI. A new key is generated for every run by default.`,
+A retried submission with the same `+"`--idempotency-key`"+` returns the original job instead of starting another one, which makes the command safe to retry in CI. A new key is generated for every run by default.
+
+`+harborInteractiveHelp,
 		Writer,
 		displayerType(&displayers.HarborJobs{}),
 		overrideCmdNS(harborNS),
@@ -79,7 +82,7 @@ func HarborJobCmd() *Command {
 			Use:     "job",
 			Aliases: []string{"jobs"},
 			Short:   "Display commands that inspect Harbor jobs",
-			Long:    "The subcommands of `doctl genai harbor job` list, cancel, delete, and download the results of jobs started with `doctl genai harbor run`.",
+			Long:    "The subcommands of `doctl genai harbor job` list, cancel, delete, and download the results of jobs started with `doctl genai harbor run`.\n\n" + harborInteractiveHelp,
 		},
 	}
 
@@ -109,7 +112,7 @@ func HarborJobCmd() *Command {
 		RunHarborJobCancel,
 		"cancel <job-uuid>",
 		"Cancel a Harbor job",
-		"Cancels a queued or running job. Trials that already finished keep their results.",
+		"Cancels a queued or running job. Trials that already finished keep their results. "+harborConfirmHelp,
 		Writer,
 		displayerType(&displayers.HarborJobs{}),
 		overrideCmdNS(harborJobNS),
@@ -123,7 +126,7 @@ func HarborJobCmd() *Command {
 		RunHarborJobDelete,
 		"delete <job-uuid>",
 		"Delete a Harbor job",
-		"Deletes a finished job and its stored results. A queued or running job must be cancelled first.",
+		"Deletes a finished job and its stored results. A queued or running job must be cancelled first. "+harborConfirmHelp,
 		Writer, aliasOpt("rm"),
 		overrideCmdNS(harborJobNS),
 	)
@@ -156,11 +159,56 @@ func RunHarborRun(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
+	stop := startHarborSubmitProgress()
 	job, err := c.Harbor().CreateJob(req, key)
+	stop()
 	if err != nil {
 		return err
 	}
+	// Submit does not return created_at. The job was just accepted, so the
+	// time of this response is the created time the table shows.
+	if job != nil && job.JobUUID != "" && (job.CreatedAt == nil || job.CreatedAt.IsZero()) {
+		now := time.Now().UTC()
+		job.CreatedAt = &now
+	}
 	return displayHarborJob(c, job)
+}
+
+// startHarborSubmitProgress shows that run is waiting on the API. On a
+// terminal the line is cleared when the call returns, so the job table is
+// what remains. Anywhere else one line is enough, and it stays in the log.
+func startHarborSubmitProgress() func() {
+	if !uiEnv().ErrTTY {
+		harborProgress("Submitting job")
+		return func() {}
+	}
+	started := time.Now()
+	var line harborStatusLine
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		line.show(harborSubmitText(0))
+		for {
+			select {
+			case <-stop:
+				line.clear()
+				return
+			case <-tick.C:
+				line.show(harborSubmitText(time.Since(started)))
+			}
+		}
+	}()
+	return func() {
+		close(stop)
+		<-done
+	}
+}
+
+func harborSubmitText(elapsed time.Duration) string {
+	return fmt.Sprintf("Submitting job  %s  %s", harborProgressBar(elapsed), elapsed.Truncate(time.Second))
 }
 
 func buildHarborJobRequest(c *CmdConfig) (*do.HarborJobRequest, string, error) {
