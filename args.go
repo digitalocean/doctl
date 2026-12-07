@@ -987,6 +987,10 @@ const (
 	// ArgAgentName is the name of the agent.
 	ArgAgentName = "name"
 
+	// ArgAgentKeepWarm exempts a session from idle auto-pause, or ends the
+	// exemption when set to false.
+	ArgAgentKeepWarm = "keep-warm"
+
 	// ArgAgentSpec is the path to an agent spec file.
 	ArgAgentSpec = "spec"
 
