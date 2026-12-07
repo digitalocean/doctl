@@ -241,12 +241,20 @@ secrets:
 ` + "```\n\n```bash\n" + agentCLI + ` update my-session --spec skills.yaml
 ` + "```\n\n" + `The change is applied while the session runs. An Action Gateway tool, URL-bound secret, egress, permissions or skills change usually takes seconds; an env or plain secret change, a custom MCP server change, or an OAuth connection switch, restarts the agent and can take about two minutes. doctl waits until it finishes (` + "`--wait-timeout`" + `), or returns at once with ` + "`--no-wait`" + ` or ` + "`-o json`" + `. If the update fails the server reverts to the previous config and doctl exits with an error saying so. Your team must be enrolled in the config-update feature, and a spec with a ` + "`permissions`" + ` section, even an unchanged one, also needs permission updates enabled for your team; likewise a spec with a ` + "`skills`" + ` section, even an unchanged one, needs skills updates enabled for your team. The session status must be ` + "`SESSION_STATUS_READY`" + `, ` + "`SESSION_STATUS_DETACHED`" + ` or ` + "`SESSION_STATUS_PAUSED`" + ` (a paused session is resumed for the update and paused again, unless the prepayment gate paused it), with no turn running and no approval pending. Any other status, including provisioning or already updating, is refused.
 
-**Session setting** (` + "`--resume-on-topoff`" + `): the consent to be resumed automatically after the prepayment gate pauses the session:
+**Session settings** (` + "`--resume-on-topoff`, `--name`, `--keep-warm`" + `): the session's own fields, changed at once and in any combination:
 ` + "```bash\n" + agentCLI + ` update my-session --resume-on-topoff
 ` + agentCLI + ` update my-session --resume-on-topoff=false
+` + agentCLI + ` update my-session --name my-refactor-session
+` + agentCLI + ` update my-session --keep-warm=false
 ` + "```\n\n" + `Note the ` + "`=`" + `: boolean flags take a value only when it is attached, so ` + "`--resume-on-topoff false`" + ` would set the flag to true and leave ` + "`false`" + ` behind as an argument.
 
-Two asymmetries are worth knowing. Revoking takes effect immediately for later top-offs, but granting it does **not** wake a session that is already paused — use ` + "`" + agentCLI + " resume`" + ` for that. And a session that has been destroyed or has failed cannot be updated at all.
+` + "`--resume-on-topoff`" + ` is the consent to be resumed automatically after the prepayment gate pauses the session. Revoking takes effect immediately for later top-offs, but granting it does **not** wake a session that is already paused — use ` + "`" + agentCLI + " resume`" + ` for that.
+
+` + "`--name`" + ` renames the session. Use 1-64 letters, digits, ` + "`-`, `.`" + ` and ` + "`_`" + `, starting and ending with a letter or digit, and never a UUID. The name has to be free among your team's live sessions, and the rename is immediate: the session answers to the new name right away and the old one stops resolving, so update any script that names it. The Agent Config the session came from keeps its own name, and so do the session's billing records.
+
+` + "`--keep-warm`" + ` decides whether the session is exempt from idle auto-pause, whatever its manifest or agent set at create. ` + "`--keep-warm=false`" + ` starts a full idle timeout from that moment, so the session pauses after that much inactivity. ` + "`--keep-warm`" + ` stops the next auto-pause but neither resumes a session that is already paused nor stops a pause already under way, and a session created with an idle timeout cannot be kept warm.
+
+Renaming a session and changing ` + "`--keep-warm`" + ` must be enabled for your team. A session that has been destroyed or has failed cannot be updated at all.
 
 ` + "`" + agentCLI + " launch <session> --resume-on-topoff`" + ` applies the same change on the way into the chat, so enrolling a session and opening it stay one command.`
 
