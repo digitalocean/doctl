@@ -147,9 +147,25 @@ func ensureManifestEnvVars(manifest []byte, lookup func(string) (string, bool)) 
 	return nil
 }
 
-// expandManifestEnvCollect resolves ${VAR} references after progressively
-// collecting any missing values from the developer when possible.
-func expandManifestEnvCollect(manifest []byte, lookup func(string) (string, bool)) ([]byte, error) {
+// manifestOrigin is where a manifest came from; server manifests are never
+// expanded (VULN-5833).
+type manifestOrigin int
+
+const (
+	manifestFromOperator manifestOrigin = iota // --spec, a local file, or stdin
+	manifestFromServer                         // read back from the API
+)
+
+// expandManifestEnvCollect resolves ${VAR} references, collecting missing
+// values interactively when possible. Server manifests are returned as stored.
+func expandManifestEnvCollect(manifest []byte, origin manifestOrigin, lookup func(string) (string, bool)) ([]byte, error) {
+	if origin == manifestFromServer {
+		return manifest, nil
+	}
+	// A declared secret is only ever written to its own slot.
+	if err := rejectSecretRefsOutsideSlots(manifest); err != nil {
+		return nil, err
+	}
 	if err := ensureManifestEnvVars(manifest, lookup); err != nil {
 		return nil, err
 	}

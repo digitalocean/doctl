@@ -261,6 +261,78 @@ func TestAgentTriggersFromConfigLeavesEnvRefsLiteral(t *testing.T) {
 	})
 }
 
+// --spec still expands from env; --secret fills its own slot only (VULN-5937).
+func TestAgentTriggersCreate_SpecExpandsEnvAndNotFromSecret(t *testing.T) {
+	const envVar = "DOCTL_SPEC_EXPANDED"
+	t.Setenv(envVar, "from-the-environment")
+
+	newTrigger := func(config *CmdConfig, specPath string) {
+		config.Doit.Set(config.NS, doctl.ArgAgentTriggerKind, "webhook")
+		config.Doit.Set(config.NS, doctl.ArgAgentName, "spec-probe")
+		config.Doit.Set(config.NS, doctl.ArgAgentTriggerSessionMode, "fresh")
+		config.Doit.Set(config.NS, doctl.ArgAgentTriggerPrompt, "authorised security test")
+		config.Doit.Set(config.NS, doctl.ArgAgentTriggerOutputMode, "none")
+		config.Doit.Set(config.NS, doctl.ArgAgentSpec, specPath)
+		config.Out = io.Discard
+	}
+	writeSpec := func(t *testing.T, body string) string {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "agent.yaml")
+		require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+		return path
+	}
+
+	t.Run("expands from the process environment", func(t *testing.T) {
+		specPath := writeSpec(t, "name: spec\nagent: opencode\npermissions:\n  default: deny\nenv:\n  FROM_ENV: ${"+envVar+"}\n")
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			tm.hostedAgentTriggers.EXPECT().
+				Create(gomock.Any()).
+				DoAndReturn(func(req *godo.HostedAgentTriggerCreateRequest) (*do.HostedAgentTriggerCreateResult, error) {
+					assert.Contains(t, req.SessionTemplate, "from-the-environment")
+					assert.NotContains(t, req.SessionTemplate, "${"+envVar+"}")
+					return &do.HostedAgentTriggerCreateResult{
+						Trigger: &do.HostedAgentTrigger{HostedAgentTrigger: &godo.HostedAgentTrigger{
+							TriggerID: "tr_spec", Name: "spec-probe", Kind: godo.HostedAgentTriggerKindWebhook,
+						}},
+					}, nil
+				})
+			newTrigger(config, specPath)
+			require.NoError(t, RunAgentTriggersCreate(config))
+		})
+	})
+
+	t.Run("rejects a reference outside its own slot", func(t *testing.T) {
+		const slot = "DOCTL_SPEC_SECRET_SLOT"
+		// Exported too: position, not missingness, is what refuses it.
+		t.Setenv(slot, "ENVIRONMENT-VALUE-NOT-THE-SECRET")
+
+		specPath := writeSpec(t, "name: spec\nagent: opencode\npermissions:\n  default: deny\nsecrets:\n  "+slot+": FROM-THE-FLAG\nenv:\n  FROM_SECRET: ${"+slot+"}\n")
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			// No Create expectation: refused before any request.
+			newTrigger(config, specPath)
+			err := RunAgentTriggersCreate(config)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), slot)
+		})
+	})
+
+	// Name supplied only via --secret must still be refused outside its slot.
+	t.Run("rejects a --secret-only name referenced outside its slot", func(t *testing.T) {
+		const slot = "DOCTL_SPEC_SECRET_ONLY"
+		t.Setenv(slot, "ENVIRONMENT-VALUE-MUST-NOT-UPLOAD")
+
+		specPath := writeSpec(t, "name: spec\nagent: opencode\npermissions:\n  default: deny\nenv:\n  ALIAS: x${"+slot+"}\n")
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			newTrigger(config, specPath)
+			config.Doit.Set(config.NS, doctl.ArgAgentSecret, []string{slot + "=from-the-flag"})
+			err := RunAgentTriggersCreate(config)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), slot)
+			assert.Contains(t, err.Error(), "outside its own slot")
+		})
+	})
+}
+
 // expectTriggerConfig stubs the Agent Config fetch --from-config performs.
 func expectTriggerConfig(t *testing.T, tm *tcMocks, manifest json.RawMessage) {
 	t.Helper()

@@ -763,6 +763,7 @@ func agentTriggerSessionTemplate(c *CmdConfig) ([]byte, error) {
 	}
 
 	var manifest []byte
+	origin := manifestFromOperator
 	if configRef != "" {
 		if err := rejectManifestFlagsWithFromConfig(c); err != nil {
 			return nil, err
@@ -778,16 +779,24 @@ func agentTriggerSessionTemplate(c *CmdConfig) ([]byte, error) {
 		if cfg == nil || len(bytes.TrimSpace(cfg.Manifest)) == 0 {
 			return nil, fmt.Errorf("agent config %s has no manifest to copy into this trigger", configRef)
 		}
-		// JSON/YAML both accepted; do not expand ${VAR} from local env.
+		// The shared step leaves a server-held manifest exactly as stored.
 		manifest = cfg.Manifest
+		origin = manifestFromServer
 	} else {
-		manifest, err = readManifest(os.Stdin, specPath)
+		manifest, err = readManifestBytes(os.Stdin, specPath)
 		if err != nil {
 			return nil, err
 		}
 	}
 
+	// Same order as config create: inject first so the slot rule sees --secret
+	// names, then expand (server-origin manifests stay as stored).
 	if manifest, err = injectManifestSecrets(manifest, secrets); err != nil {
+		return nil, err
+	}
+	manifest = dropEnvKeysCoveredBySecrets(manifest)
+	manifest, err = expandManifestEnvCollect(manifest, origin, os.LookupEnv)
+	if err != nil {
 		return nil, err
 	}
 	if err := rejectRedactedSecrets(manifest); err != nil {

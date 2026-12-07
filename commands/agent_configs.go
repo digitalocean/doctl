@@ -126,10 +126,8 @@ func RunAgentsConfigCreate(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
-	// Inject --secret before ${VAR} expansion so --secret ANTHROPIC_API_KEY=-
-	// satisfies a claude-code manifest that references ${ANTHROPIC_API_KEY},
-	// instead of still requiring the process environment (--dry-run used to
-	// hide this because it never expands).
+	// Inject first so the slot rule sees --secret names and the flag value
+	// replaces ${NAME} in its own slot.
 	raw, err := readManifestBytes(os.Stdin, specPath)
 	if err != nil {
 		return err
@@ -142,7 +140,7 @@ func RunAgentsConfigCreate(c *CmdConfig) error {
 	if err := rejectRedactedSecrets(raw); err != nil {
 		return err
 	}
-	manifest, err := expandManifestEnvCollect(raw, envLookupWithOverlay(secrets))
+	manifest, err := expandManifestEnv(raw)
 	if err != nil {
 		return err
 	}
