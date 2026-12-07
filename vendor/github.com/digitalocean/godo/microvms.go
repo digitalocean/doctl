@@ -144,6 +144,18 @@ type MicroVMSizeRequest struct {
 type MicroVMSource struct {
 	OCIRef       string `json:"oci_ref,omitempty"`
 	CheckpointID string `json:"checkpoint_id,omitempty"`
+	// RegistryCredential is the login for a private OCIRef image in a
+	// registry other than DigitalOcean Container Registry, such as Amazon
+	// ECR. Only valid with OCIRef. The API uses it for the one image pull
+	// during create and never returns it.
+	RegistryCredential *MicroVMRegistryCredential `json:"registry_credential,omitempty"`
+}
+
+// MicroVMRegistryCredential is a registry login. For Amazon ECR, Username is
+// "AWS" and Password is the output of `aws ecr get-login-password`.
+type MicroVMRegistryCredential struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
 }
 
 // MicroVMURL is one ingress URL attached to a MicroVM.
@@ -538,8 +550,14 @@ func (c MicroVMCheckpoint) String() string {
 	return Stringify(c)
 }
 
-// String returns a human-readable description of a MicroVMCreateRequest.
+// String returns a human-readable description of a MicroVMCreateRequest. It
+// does not include the registry password.
 func (r MicroVMCreateRequest) String() string {
+	if r.Source != nil && r.Source.RegistryCredential != nil {
+		src := *r.Source
+		src.RegistryCredential = &MicroVMRegistryCredential{Username: src.RegistryCredential.Username, Password: "REDACTED"}
+		r.Source = &src
+	}
 	return Stringify(r)
 }
 

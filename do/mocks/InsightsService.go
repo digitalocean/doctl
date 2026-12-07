@@ -71,6 +71,36 @@ func (mr *MockInsightsServiceMockRecorder) CreateDashboard(arg0 any) *gomock.Cal
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateDashboard", reflect.TypeOf((*MockInsightsService)(nil).CreateDashboard), arg0)
 }
 
+// CreateLogExportDestination mocks base method.
+func (m *MockInsightsService) CreateLogExportDestination(arg0 *godo.InsightsLogExportDestinationCreateRequest) (*godo.InsightsLogExportDestination, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CreateLogExportDestination", arg0)
+	ret0, _ := ret[0].(*godo.InsightsLogExportDestination)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CreateLogExportDestination indicates an expected call of CreateLogExportDestination.
+func (mr *MockInsightsServiceMockRecorder) CreateLogExportDestination(arg0 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateLogExportDestination", reflect.TypeOf((*MockInsightsService)(nil).CreateLogExportDestination), arg0)
+}
+
+// CreateLogExportPolicy mocks base method.
+func (m *MockInsightsService) CreateLogExportPolicy(arg0 *godo.InsightsLogExportPolicyCreateRequest) (*godo.InsightsLogExportPolicy, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CreateLogExportPolicy", arg0)
+	ret0, _ := ret[0].(*godo.InsightsLogExportPolicy)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CreateLogExportPolicy indicates an expected call of CreateLogExportPolicy.
+func (mr *MockInsightsServiceMockRecorder) CreateLogExportPolicy(arg0 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateLogExportPolicy", reflect.TypeOf((*MockInsightsService)(nil).CreateLogExportPolicy), arg0)
+}
+
 // CreateNotificationChannel mocks base method.
 func (m *MockInsightsService) CreateNotificationChannel(arg0 *godo.NotificationChannelRequest) (*godo.NotificationChannel, error) {
 	m.ctrl.T.Helper()
@@ -112,6 +142,34 @@ func (m *MockInsightsService) DeleteDashboard(arg0 string) error {
 func (mr *MockInsightsServiceMockRecorder) DeleteDashboard(arg0 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteDashboard", reflect.TypeOf((*MockInsightsService)(nil).DeleteDashboard), arg0)
+}
+
+// DeleteLogExportDestination mocks base method.
+func (m *MockInsightsService) DeleteLogExportDestination(arg0 string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteLogExportDestination", arg0)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteLogExportDestination indicates an expected call of DeleteLogExportDestination.
+func (mr *MockInsightsServiceMockRecorder) DeleteLogExportDestination(arg0 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteLogExportDestination", reflect.TypeOf((*MockInsightsService)(nil).DeleteLogExportDestination), arg0)
+}
+
+// DeleteLogExportPolicy mocks base method.
+func (m *MockInsightsService) DeleteLogExportPolicy(arg0 string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteLogExportPolicy", arg0)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteLogExportPolicy indicates an expected call of DeleteLogExportPolicy.
+func (mr *MockInsightsServiceMockRecorder) DeleteLogExportPolicy(arg0 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteLogExportPolicy", reflect.TypeOf((*MockInsightsService)(nil).DeleteLogExportPolicy), arg0)
 }
 
 // DeleteNotificationChannel mocks base method.
@@ -186,6 +244,36 @@ func (m *MockInsightsService) GetDashboardSchema() (json.RawMessage, error) {
 func (mr *MockInsightsServiceMockRecorder) GetDashboardSchema() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetDashboardSchema", reflect.TypeOf((*MockInsightsService)(nil).GetDashboardSchema))
+}
+
+// GetLogExportDestination mocks base method.
+func (m *MockInsightsService) GetLogExportDestination(arg0 string) (*godo.InsightsLogExportDestination, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetLogExportDestination", arg0)
+	ret0, _ := ret[0].(*godo.InsightsLogExportDestination)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetLogExportDestination indicates an expected call of GetLogExportDestination.
+func (mr *MockInsightsServiceMockRecorder) GetLogExportDestination(arg0 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetLogExportDestination", reflect.TypeOf((*MockInsightsService)(nil).GetLogExportDestination), arg0)
+}
+
+// GetLogExportPolicy mocks base method.
+func (m *MockInsightsService) GetLogExportPolicy(arg0 string) (*godo.InsightsLogExportPolicy, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetLogExportPolicy", arg0)
+	ret0, _ := ret[0].(*godo.InsightsLogExportPolicy)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetLogExportPolicy indicates an expected call of GetLogExportPolicy.
+func (mr *MockInsightsServiceMockRecorder) GetLogExportPolicy(arg0 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetLogExportPolicy", reflect.TypeOf((*MockInsightsService)(nil).GetLogExportPolicy), arg0)
 }
 
 // GetNotificationChannel mocks base method.
@@ -308,6 +396,36 @@ func (m *MockInsightsService) ListDashboards(arg0 *godo.DashboardListOptions) (*
 func (mr *MockInsightsServiceMockRecorder) ListDashboards(arg0 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListDashboards", reflect.TypeOf((*MockInsightsService)(nil).ListDashboards), arg0)
+}
+
+// ListLogExportDestinations mocks base method.
+func (m *MockInsightsService) ListLogExportDestinations(arg0 *godo.InsightsLogExportDestinationListOptions) (*godo.InsightsLogExportDestinationList, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListLogExportDestinations", arg0)
+	ret0, _ := ret[0].(*godo.InsightsLogExportDestinationList)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListLogExportDestinations indicates an expected call of ListLogExportDestinations.
+func (mr *MockInsightsServiceMockRecorder) ListLogExportDestinations(arg0 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListLogExportDestinations", reflect.TypeOf((*MockInsightsService)(nil).ListLogExportDestinations), arg0)
+}
+
+// ListLogExportPolicies mocks base method.
+func (m *MockInsightsService) ListLogExportPolicies(arg0 *godo.InsightsLogExportPolicyListOptions) (*godo.InsightsLogExportPolicyList, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListLogExportPolicies", arg0)
+	ret0, _ := ret[0].(*godo.InsightsLogExportPolicyList)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListLogExportPolicies indicates an expected call of ListLogExportPolicies.
+func (mr *MockInsightsServiceMockRecorder) ListLogExportPolicies(arg0 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListLogExportPolicies", reflect.TypeOf((*MockInsightsService)(nil).ListLogExportPolicies), arg0)
 }
 
 // ListNotificationChannels mocks base method.
@@ -491,6 +609,36 @@ func (mr *MockInsightsServiceMockRecorder) Series(arg0, arg1 any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Series", reflect.TypeOf((*MockInsightsService)(nil).Series), arg0, arg1)
 }
 
+// TestLogExportDestination mocks base method.
+func (m *MockInsightsService) TestLogExportDestination(arg0 string) (*godo.InsightsLogExportTestResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "TestLogExportDestination", arg0)
+	ret0, _ := ret[0].(*godo.InsightsLogExportTestResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// TestLogExportDestination indicates an expected call of TestLogExportDestination.
+func (mr *MockInsightsServiceMockRecorder) TestLogExportDestination(arg0 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "TestLogExportDestination", reflect.TypeOf((*MockInsightsService)(nil).TestLogExportDestination), arg0)
+}
+
+// TestLogExportDestinationConfig mocks base method.
+func (m *MockInsightsService) TestLogExportDestinationConfig(arg0 *godo.InsightsLogExportDestinationConfig) (*godo.InsightsLogExportTestResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "TestLogExportDestinationConfig", arg0)
+	ret0, _ := ret[0].(*godo.InsightsLogExportTestResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// TestLogExportDestinationConfig indicates an expected call of TestLogExportDestinationConfig.
+func (mr *MockInsightsServiceMockRecorder) TestLogExportDestinationConfig(arg0 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "TestLogExportDestinationConfig", reflect.TypeOf((*MockInsightsService)(nil).TestLogExportDestinationConfig), arg0)
+}
+
 // UpdateAlertRule mocks base method.
 func (m *MockInsightsService) UpdateAlertRule(arg0 string, arg1 *godo.AlertRuleRequest) (*godo.AlertRule, error) {
 	m.ctrl.T.Helper()
@@ -519,6 +667,36 @@ func (m *MockInsightsService) UpdateDashboard(arg0 string, arg1 *godo.DashboardR
 func (mr *MockInsightsServiceMockRecorder) UpdateDashboard(arg0, arg1 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateDashboard", reflect.TypeOf((*MockInsightsService)(nil).UpdateDashboard), arg0, arg1)
+}
+
+// UpdateLogExportDestination mocks base method.
+func (m *MockInsightsService) UpdateLogExportDestination(arg0 string, arg1 *godo.InsightsLogExportDestinationUpdateRequest) (*godo.InsightsLogExportDestination, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateLogExportDestination", arg0, arg1)
+	ret0, _ := ret[0].(*godo.InsightsLogExportDestination)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpdateLogExportDestination indicates an expected call of UpdateLogExportDestination.
+func (mr *MockInsightsServiceMockRecorder) UpdateLogExportDestination(arg0, arg1 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateLogExportDestination", reflect.TypeOf((*MockInsightsService)(nil).UpdateLogExportDestination), arg0, arg1)
+}
+
+// UpdateLogExportPolicy mocks base method.
+func (m *MockInsightsService) UpdateLogExportPolicy(arg0 string, arg1 *godo.InsightsLogExportPolicyUpdateRequest) (*godo.InsightsLogExportPolicy, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateLogExportPolicy", arg0, arg1)
+	ret0, _ := ret[0].(*godo.InsightsLogExportPolicy)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpdateLogExportPolicy indicates an expected call of UpdateLogExportPolicy.
+func (mr *MockInsightsServiceMockRecorder) UpdateLogExportPolicy(arg0, arg1 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateLogExportPolicy", reflect.TypeOf((*MockInsightsService)(nil).UpdateLogExportPolicy), arg0, arg1)
 }
 
 // UpdateNotificationChannel mocks base method.
