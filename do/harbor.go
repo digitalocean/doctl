@@ -116,8 +116,8 @@ func (r HarborLintReport) MarshalJSON() ([]byte, error) {
 	}{r.Passed, r.Findings})
 }
 
-// HarborPullResult is what doctl reports for a downloaded dataset.
-type HarborPullResult struct {
+// HarborDatasetDownloadResult is what doctl reports for a downloaded dataset.
+type HarborDatasetDownloadResult struct {
 	Name   string `json:"name"`
 	Digest string `json:"digest"`
 	Path   string `json:"path"`
@@ -276,7 +276,6 @@ type HarborJobRequest struct {
 	NAttempts         int                `json:"n_attempts"`
 	NConcurrentTrials int                `json:"n_concurrent_trials"`
 	Retry             HarborJobRetry     `json:"retry"`
-	DryRun            bool               `json:"dry_run"`
 }
 
 // HarborJob is a submitted job and its progress.

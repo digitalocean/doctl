@@ -53,7 +53,7 @@ func TestHarborDatasetErrorColumn(t *testing.T) {
 		},
 	}}
 
-	assert.Equal(t, []string{"Name", "Status", "Digest", "TaskCount", "Updated", "Error"}, item.Cols())
+	assert.Equal(t, []string{"Name", "Status", "Tasks", "UUID", "CreatedAt", "Error"}, item.Cols())
 	assert.Equal(t, "Error", item.ColMap()["Error"])
 
 	rows := item.KV()
@@ -65,7 +65,7 @@ func TestHarborDatasetErrorColumn(t *testing.T) {
 	text := out.String()
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
 	require.Len(t, lines, 3)
-	assert.Equal(t, []string{"Name", "Status", "Digest", "Tasks", "Updated", "Error"}, strings.Fields(lines[0]))
+	assert.Equal(t, []string{"Name", "Status", "Tasks", "UUID", "Created", "At", "Error"}, strings.Fields(lines[0]))
 	assert.Contains(t, lines[1], "broken")
 	assert.Contains(t, lines[1], "dataset.toml: name is required see dataset.toml:1")
 	assert.Contains(t, lines[2], "ready")
@@ -73,7 +73,7 @@ func TestHarborDatasetErrorColumn(t *testing.T) {
 	assert.NotContains(t, text, "not shown on a ready dataset")
 
 	item.Single = true
-	assert.Equal(t, []string{"Name", "Status", "Digest", "Tasks", "Updated", "Error"}, item.Cols())
+	assert.Equal(t, []string{"UUID", "Name", "Status", "CreatedAt", "Updated", "Error"}, item.Cols())
 }
 
 func TestHarborDatasetJSONIncludesErrorAndFindings(t *testing.T) {

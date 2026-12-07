@@ -14,13 +14,17 @@ limitations under the License.
 package displayers
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"github.com/digitalocean/doctl/do"
+	"github.com/digitalocean/doctl/internal/ui"
 )
 
 func harborTime(t *time.Time) string {
@@ -40,9 +44,14 @@ func harborTaskCount(tasks []do.HarborDatasetTask) any {
 	return len(tasks)
 }
 
+// harborErrorColumnWidth is the widest a long error may be in the terminal
+// table. A longer message continues on the next line of the same row. A
+// shorter message keeps its own width.
+const harborErrorColumnWidth = 56
+
 // harborDatasetError is the Error column. Only a failed dataset has one.
-// Newlines are flattened so the message stays on that one row; JSON still
-// carries the error the server sent.
+// Newlines are flattened. The terminal table wraps a long message inside the
+// column. JSON still carries the error the server sent.
 func harborDatasetError(d do.HarborDataset) string {
 	if d.Status != do.HarborDatasetFailed {
 		return ""
@@ -134,22 +143,22 @@ func (v *HarborLintFindings) KV() []map[string]any {
 	return out
 }
 
-// HarborPull displays a downloaded dataset.
-type HarborPull struct {
-	Result *do.HarborPullResult
+// HarborDatasetDownload displays a downloaded dataset.
+type HarborDatasetDownload struct {
+	Result *do.HarborDatasetDownloadResult
 }
 
-var _ Displayable = &HarborPull{}
+var _ Displayable = &HarborDatasetDownload{}
 
-func (v *HarborPull) JSON(out io.Writer) error { return writeJSON(v.Result, out) }
+func (v *HarborDatasetDownload) JSON(out io.Writer) error { return writeJSON(v.Result, out) }
 
-func (v *HarborPull) Cols() []string { return []string{"Name", "Digest", "Files", "Path"} }
+func (v *HarborDatasetDownload) Cols() []string { return []string{"Name", "Digest", "Files", "Path"} }
 
-func (v *HarborPull) ColMap() map[string]string {
+func (v *HarborDatasetDownload) ColMap() map[string]string {
 	return map[string]string{"Name": "Name", "Digest": "Digest", "Files": "Files", "Path": "Path"}
 }
 
-func (v *HarborPull) KV() []map[string]any {
+func (v *HarborDatasetDownload) KV() []map[string]any {
 	if v.Result == nil {
 		return nil
 	}
@@ -170,23 +179,233 @@ func (v *HarborDatasets) JSON(out io.Writer) error {
 }
 
 func (v *HarborDatasets) Cols() []string {
+	// One dataset is a card, and its tasks are a second table. A list stays a
+	// table: the full digest is wider than a terminal, so it is left for
+	// --format Digest.
 	if v.Single {
-		return []string{"Name", "Status", "Digest", "Tasks", "Updated", "Error"}
+		return []string{"UUID", "Name", "Status", "CreatedAt", "Updated", "Error"}
 	}
-	return []string{"Name", "Status", "Digest", "TaskCount", "Updated", "Error"}
+	return []string{"Name", "Status", "Tasks", "UUID", "CreatedAt", "Error"}
 }
 
 func (v *HarborDatasets) ColMap() map[string]string {
 	return map[string]string{
+		"UUID":        "UUID",
 		"Name":        "Name",
 		"Status":      "Status",
 		"Digest":      "Digest",
 		"Description": "Description",
 		"Tasks":       "Tasks",
-		"TaskCount":   "Tasks",
+		"TaskCount":   "Task Count",
+		"CreatedAt":   "Created At",
 		"Updated":     "Updated",
 		"Error":       "Error",
 	}
+}
+
+// WriteHarborDatasetTable draws the dataset list. On a terminal each task is
+// its own line and a rule separates datasets. A pipe stays one dataset to a
+// line, so a script can read a row at a time.
+func WriteHarborDatasetTable(out io.Writer, datasets []do.HarborDataset, noHeader bool, format string, env ui.Env) error {
+	item := &HarborDatasets{Datasets: datasets}
+	cols, err := harborListColumns(format, item)
+	if err != nil {
+		return err
+	}
+	if !env.DataTTY {
+		var include []string
+		if strings.TrimSpace(format) != "" {
+			include = cols
+		}
+		return DisplayText(item, out, noHeader, include, env)
+	}
+
+	kv := item.KV()
+	var headers []string
+	if !noHeader {
+		headers = make([]string, len(cols))
+		for i, col := range cols {
+			headers[i] = item.ColMap()[col]
+		}
+	}
+	blocks := make([][][]string, len(datasets))
+	widths := make([]int, len(cols))
+	for i, header := range headers {
+		widths[i] = ansi.StringWidth(header)
+	}
+	for i := range datasets {
+		blocks[i] = harborDatasetLines(datasets[i], kv[i], cols, true)
+		for col, lines := range blocks[i] {
+			for _, line := range lines {
+				if w := ansi.StringWidth(line); w > widths[col] {
+					widths[col] = w
+				}
+			}
+		}
+	}
+	wrapHarborErrorColumn(blocks, widths, cols, headers, env.DataWidth)
+
+	var buf bytes.Buffer
+	r := newRenderer(&buf, env)
+	frame := frameStyle(env)
+	vertical := r.vertical()
+	pad := strings.Repeat(" ", cellPad)
+	rule := func(left, join, right string) {
+		segments := make([]string, len(widths))
+		for i, w := range widths {
+			segments[i] = strings.Repeat(r.border.Top, w+2*cellPad)
+		}
+		buf.WriteString(env.Sprint(frame, left+strings.Join(segments, join)+right))
+		buf.WriteString("\n")
+	}
+	statusCol := -1
+	for i, col := range cols {
+		if col == "Status" {
+			statusCol = i
+		}
+	}
+	writeLine := func(lines [][]string, n int, paintStatus bool) {
+		buf.WriteString(vertical)
+		for col, width := range widths {
+			cell := ""
+			if n < len(lines[col]) {
+				cell = lines[col][n]
+			}
+			// Width is the plain text. Color is applied after, so the rules stay aligned.
+			fill := strings.Repeat(" ", width-ansi.StringWidth(cell))
+			shown := cell
+			if paintStatus && col == statusCol && cell != "" {
+				if tone, ok := ui.ToneFor(cell); ok {
+					shown = env.SprintTone(tone, cell)
+				}
+			}
+			buf.WriteString(pad + shown + fill + pad + vertical)
+		}
+		buf.WriteString("\n")
+	}
+
+	if len(widths) == 0 {
+		return nil
+	}
+	rule(r.border.TopLeft, r.border.MiddleTop, r.border.TopRight)
+	if headers != nil {
+		head := make([][]string, len(headers))
+		for i, header := range headers {
+			head[i] = []string{header}
+		}
+		writeLine(head, 0, false)
+		rule(r.border.MiddleLeft, r.border.Middle, r.border.MiddleRight)
+	}
+	for i, block := range blocks {
+		height := 1
+		for _, lines := range block {
+			if len(lines) > height {
+				height = len(lines)
+			}
+		}
+		for n := 0; n < height; n++ {
+			writeLine(block, n, true)
+		}
+		if i < len(blocks)-1 {
+			rule(r.border.MiddleLeft, r.border.Middle, r.border.MiddleRight)
+		}
+	}
+	rule(r.border.BottomLeft, r.border.MiddleBottom, r.border.BottomRight)
+	_, err = buf.WriteTo(out)
+	return err
+}
+
+func harborListColumns(format string, item *HarborDatasets) ([]string, error) {
+	format = strings.TrimSpace(format)
+	if format == "" {
+		return item.Cols(), nil
+	}
+	var cols []string
+	for _, col := range strings.Split(strings.Join(strings.Fields(format), ""), ",") {
+		if col == "" {
+			continue
+		}
+		if item.ColMap()[col] == "" {
+			return nil, fmt.Errorf("unknown column %q", col)
+		}
+		cols = append(cols, col)
+	}
+	if len(cols) == 0 {
+		return item.Cols(), nil
+	}
+	return cols, nil
+}
+
+// wrapHarborErrorColumn folds a long error into the width left in the
+// terminal, and never wider than harborErrorColumnWidth. Other columns keep
+// the width of their text. A message that already fits is left on one line.
+func wrapHarborErrorColumn(blocks [][][]string, widths []int, cols, headers []string, maxWidth int) {
+	errCol := -1
+	for i, col := range cols {
+		if col == "Error" {
+			errCol = i
+			break
+		}
+	}
+	if errCol < 0 || errCol >= len(widths) {
+		return
+	}
+
+	limit := harborErrorColumnWidth
+	if maxWidth > 0 {
+		others := 0
+		for i, w := range widths {
+			if i != errCol {
+				others += w
+			}
+		}
+		if room := contentBudget(maxWidth, len(cols), true) - others; room < limit {
+			limit = room
+		}
+	}
+	floor := 1
+	if errCol < len(headers) {
+		floor = ansi.StringWidth(headers[errCol])
+	}
+	if limit < floor {
+		limit = floor
+	}
+	if widths[errCol] <= limit {
+		return
+	}
+	widths[errCol] = limit
+	for i := range blocks {
+		if errCol >= len(blocks[i]) {
+			continue
+		}
+		text := strings.TrimSpace(strings.Join(blocks[i][errCol], " "))
+		if text == "" {
+			blocks[i][errCol] = []string{""}
+			continue
+		}
+		blocks[i][errCol] = wrapValue(text, limit)
+	}
+}
+
+func harborDatasetLines(d do.HarborDataset, row map[string]any, cols []string, human bool) [][]string {
+	lines := make([][]string, len(cols))
+	for i, col := range cols {
+		if col == "Tasks" {
+			names := make([]string, 0, len(d.Tasks))
+			for _, task := range d.Tasks {
+				if task.Name != "" {
+					names = append(names, task.Name)
+				}
+			}
+			if len(names) == 0 {
+				names = []string{""}
+			}
+			lines[i] = names
+			continue
+		}
+		lines[i] = []string{formatCell(row[col], human)}
+	}
+	return lines
 }
 
 func (v *HarborDatasets) KV() []map[string]any {
@@ -201,14 +420,51 @@ func (v *HarborDatasets) KV() []map[string]any {
 			updated = d.PublishedAt
 		}
 		out = append(out, map[string]any{
+			"UUID":        d.UUID,
 			"Name":        d.Name,
 			"Status":      d.Status,
 			"Digest":      d.Digest,
 			"Description": d.Description,
-			"Tasks":       strings.Join(names, ","),
+			"Tasks":       strings.Join(names, ", "),
 			"TaskCount":   harborTaskCount(d.Tasks),
+			"CreatedAt":   harborTime(d.CreatedAt),
 			"Updated":     harborTime(updated),
 			"Error":       harborDatasetError(d),
+		})
+	}
+	return out
+}
+
+// HarborDatasetTasks displays the tasks of one dataset, one row each.
+type HarborDatasetTasks struct {
+	Tasks []do.HarborDatasetTask
+}
+
+var _ Displayable = &HarborDatasetTasks{}
+
+func (v *HarborDatasetTasks) JSON(out io.Writer) error {
+	return writeJSON(v.Tasks, out)
+}
+
+func (v *HarborDatasetTasks) Cols() []string {
+	return []string{"Name", "Digest", "Size"}
+}
+
+func (v *HarborDatasetTasks) ColMap() map[string]string {
+	return map[string]string{
+		"Name":   "Name",
+		"Digest": "Digest",
+		"Size":   "Size",
+	}
+}
+
+func (v *HarborDatasetTasks) KV() []map[string]any {
+	out := make([]map[string]any, 0, len(v.Tasks))
+	for _, t := range v.Tasks {
+		out = append(out, map[string]any{
+			"Name":   t.Name,
+			"Digest": t.Digest,
+			"Size":   BytesToHumanReadableUnitBinary(uint64(t.SizeBytes)),
 		})
 	}
 	return out
