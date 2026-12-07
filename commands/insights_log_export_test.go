@@ -16,10 +16,13 @@ package commands
 import (
 	"bytes"
 	"errors"
+	"os"
 	"testing"
 
 	"github.com/digitalocean/doctl"
 	"github.com/digitalocean/godo"
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -83,8 +86,8 @@ func TestRunInsightsLogExportDestinationCreate(t *testing.T) {
 
 		config.Doit.Set(config.NS, doctl.ArgInsightsName, "Grafana Cloud")
 		config.Doit.Set(config.NS, doctl.ArgInsightsEndpoint, "https://otlp.example.com/otlp")
-		config.Doit.Set(config.NS, doctl.ArgInsightsHeader, map[string]string{"X-Scope-OrgID": "tenant-1"})
-		config.Doit.Set(config.NS, doctl.ArgInsightsHeaderSecret, map[string]string{"Authorization": "Bearer secret"})
+		config.Doit.Set(config.NS, doctl.ArgInsightsHeader, []string{"X-Scope-OrgID=tenant-1"})
+		config.Doit.Set(config.NS, doctl.ArgInsightsHeaderSecret, []string{"Authorization=Bearer secret"})
 		config.Doit.Set(config.NS, doctl.ArgInsightsEnabled, true)
 
 		require.NoError(t, RunInsightsLogExportDestinationCreate(config))
@@ -98,6 +101,15 @@ func TestRunInsightsLogExportDestinationCreateRequiresHTTPS(t *testing.T) {
 
 		err := RunInsightsLogExportDestinationCreate(config)
 		require.EqualError(t, err, "endpoint must be a valid HTTPS URL")
+	})
+}
+
+func TestRunInsightsLogExportDestinationCreateRequiresEndpoint(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, _ *tcMocks) {
+		config.Doit.Set(config.NS, doctl.ArgInsightsName, "Bad")
+
+		err := RunInsightsLogExportDestinationCreate(config)
+		require.EqualError(t, err, "--endpoint is required")
 	})
 }
 
@@ -152,7 +164,7 @@ func TestRunInsightsLogExportDestinationUpdateOverlaysWritableHeaders(t *testing
 
 		config.Args = []string{"dest-uuid"}
 		config.Doit.Set(config.NS, doctl.ArgInsightsName, "Grafana Cloud Prod")
-		config.Doit.Set(config.NS, doctl.ArgInsightsHeader, map[string]string{"X-Scope-OrgID": "tenant-2"})
+		config.Doit.Set(config.NS, doctl.ArgInsightsHeader, []string{"X-Scope-OrgID=tenant-2"})
 
 		require.NoError(t, RunInsightsLogExportDestinationUpdate(config))
 	})
@@ -285,13 +297,61 @@ func TestRunInsightsLogExportDestinationTestConfig(t *testing.T) {
 		}
 		tm.insights.EXPECT().TestLogExportDestinationConfig(request).Return(&godo.InsightsLogExportTestResult{Success: true}, nil)
 		config.Doit.Set(config.NS, doctl.ArgInsightsEndpoint, "https://otlp.example.com/otlp")
-		config.Doit.Set(config.NS, doctl.ArgInsightsHeaderSecret, map[string]string{"Authorization": "Bearer x"})
+		config.Doit.Set(config.NS, doctl.ArgInsightsHeaderSecret, []string{"Authorization=Bearer x"})
 		var out bytes.Buffer
 		config.Out = &out
 
 		require.NoError(t, RunInsightsLogExportDestinationTest(config))
 		assert.Contains(t, out.String(), "Delivery test succeeded")
 	})
+}
+
+func TestInsightsHeaderPairsToMap(t *testing.T) {
+	got, err := insightsHeaderPairsToMap([]string{"Authorization=Bearer a,b", "X-Scope-OrgID=tenant-1"}, "--header")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{
+		"Authorization": "Bearer a,b",
+		"X-Scope-OrgID": "tenant-1",
+	}, got)
+
+	_, err = insightsHeaderPairsToMap([]string{"no-equals"}, "--header")
+	require.Error(t, err)
+
+	_, err = insightsHeaderPairsToMap([]string{"Authorization=one", "authorization=two"}, "--header-secret")
+	require.Error(t, err)
+}
+
+func TestLogExportHeaderFlagsLiveConfigReadsStringArray(t *testing.T) {
+	// Reproduce the real CLI path: cobra StringArray + viper + LiveConfig.
+	// StringToString flags were silently empty through this stack.
+	parent := &Command{Command: &cobra.Command{Use: "destination"}}
+	cmd := &Command{Command: &cobra.Command{Use: "create"}}
+	parent.AddCommand(cmd)
+	AddStringArrayFlag(cmd, doctl.ArgInsightsHeader, "", nil, "header")
+	AddStringArrayFlag(cmd, doctl.ArgInsightsHeaderSecret, "", nil, "secret")
+
+	require.NoError(t, cmd.ParseFlags([]string{
+		"--header", "X-Team=obs,team",
+		"--header-secret", "Authorization=Bearer tok",
+	}))
+
+	prevArgs := os.Args
+	os.Args = []string{"doctl", "insights", "log-export", "destination", "create",
+		"--header", "X-Team=obs,team",
+		"--header-secret", "Authorization=Bearer tok"}
+	t.Cleanup(func() {
+		os.Args = prevArgs
+		viper.Set("destination.create."+doctl.ArgInsightsHeader, nil)
+		viper.Set("destination.create."+doctl.ArgInsightsHeaderSecret, nil)
+	})
+
+	cfg := &CmdConfig{NS: "destination.create", Doit: &doctl.LiveConfig{}}
+	headers, err := insightsLogExportHeadersFromFlags(cfg, nil)
+	require.NoError(t, err)
+	require.Equal(t, []godo.InsightsLogExportHeader{
+		{Name: "X-Team", Value: "obs,team"},
+		{Name: "Authorization", Value: "Bearer tok", Secret: true},
+	}, headers)
 }
 
 func TestRunInsightsLogExportDestinationTestConfigAPIError(t *testing.T) {
@@ -332,7 +392,7 @@ func TestValidateInsightsLogExportEndpoint(t *testing.T) {
 	require.Error(t, validateInsightsLogExportEndpoint("http://otlp.example.com/otlp"))
 	require.Error(t, validateInsightsLogExportEndpoint("https://user:pass@otlp.example.com/otlp"))
 	require.Error(t, validateInsightsLogExportEndpoint("https://otlp.example.com/v1/logs"))
-	require.Error(t, validateInsightsLogExportEndpoint(""))
+	require.EqualError(t, validateInsightsLogExportEndpoint(""), "--endpoint is required")
 }
 
 func TestRunInsightsLogExportPolicyCreate(t *testing.T) {

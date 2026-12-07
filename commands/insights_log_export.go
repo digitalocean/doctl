@@ -115,8 +115,8 @@ func InsightsLogExportDestination() *Command {
 		Writer, aliasOpt("t"), displayerType(&displayers.InsightsLogExportTestResult{}))
 	test.Args = cobra.MaximumNArgs(1)
 	AddStringFlag(test, doctl.ArgInsightsEndpoint, "", "", "HTTPS OTLP/HTTP base URL to test without saving a destination")
-	AddStringMapStringFlag(test, doctl.ArgInsightsHeader, "", nil, "Non-secret header in name=value form; repeat for multiple headers")
-	AddStringMapStringFlag(test, doctl.ArgInsightsHeaderSecret, "", nil, "Secret header in name=value form; repeat for multiple headers. Note: this value may be stored in shell history")
+	AddStringArrayFlag(test, doctl.ArgInsightsHeader, "", nil, "Non-secret header in name=value form; repeat for multiple headers. Commas in values are kept")
+	AddStringArrayFlag(test, doctl.ArgInsightsHeaderSecret, "", nil, "Secret header in name=value form; repeat for multiple headers. Commas in values are kept. Note: this value may be stored in shell history")
 
 	return cmd
 }
@@ -125,8 +125,8 @@ func addInsightsLogExportDestinationRequestFlags(cmd *Command) {
 	AddStringFlag(cmd, doctl.ArgInsightsName, "", "", "Destination name")
 	AddStringFlag(cmd, doctl.ArgInsightsEndpoint, "", "", "HTTPS OTLP/HTTP base URL; do not include /v1/logs or credentials")
 	AddBoolFlag(cmd, doctl.ArgInsightsEnabled, "", false, "Whether the destination is enabled; use --enabled=true or --enabled=false")
-	AddStringMapStringFlag(cmd, doctl.ArgInsightsHeader, "", nil, "Non-secret header in name=value form; repeat for multiple headers")
-	AddStringMapStringFlag(cmd, doctl.ArgInsightsHeaderSecret, "", nil, "Secret header in name=value form; repeat for multiple headers. On update, an empty value keeps the stored secret. Prefer --request-file - so the secret is not stored in shell history")
+	AddStringArrayFlag(cmd, doctl.ArgInsightsHeader, "", nil, "Non-secret header in name=value form; repeat for multiple headers. Commas in values are kept")
+	AddStringArrayFlag(cmd, doctl.ArgInsightsHeaderSecret, "", nil, "Secret header in name=value form; repeat for multiple headers. Commas in values are kept. On update, an empty value keeps the stored secret. Prefer --request-file - so the secret is not stored in shell history")
 	AddStringFlag(cmd, doctl.ArgInsightsRequestFile, "", "", "Path to a complete JSON or YAML request; use - for stdin (preferred for secrets)")
 }
 
@@ -321,8 +321,12 @@ func RunInsightsLogExportDestinationTest(c *CmdConfig) error {
 	if err := printInsightsLogExportTestResult(c, result); err != nil {
 		return err
 	}
-	if err := c.Display(&displayers.InsightsLogExportTestResult{Result: result}); err != nil {
-		return err
+	// In text mode the status line already carries Success/Error; skip the
+	// table so a failure is not printed three times (line + table + Error:).
+	if Output != "text" {
+		if err := c.Display(&displayers.InsightsLogExportTestResult{Result: result}); err != nil {
+			return err
+		}
 	}
 	if result == nil || !result.Success {
 		return errInsightsLogExportDeliveryTestFailed
@@ -769,21 +773,53 @@ func insightsLogExportSortDirection(c *CmdConfig) (string, error) {
 func insightsLogExportHeadersFromFlags(c *CmdConfig, base []godo.InsightsLogExportHeader) ([]godo.InsightsLogExportHeader, error) {
 	headers := append([]godo.InsightsLogExportHeader{}, base...)
 
+	// Use StringArray flags (not StringToString): LiveConfig.GetStringMapString
+	// reads StringToString via viper.GetStringSlice and silently returns empty
+	// maps in the real CLI, so --header / --header-secret were dropped.
 	var plain, secret map[string]string
-	var err error
 	if c.Doit.IsSet(doctl.ArgInsightsHeader) {
-		plain, err = c.Doit.GetStringMapString(c.NS, doctl.ArgInsightsHeader)
+		raw, err := getInsightsStringArray(c, doctl.ArgInsightsHeader)
+		if err != nil {
+			return nil, err
+		}
+		plain, err = insightsHeaderPairsToMap(raw, "--header")
 		if err != nil {
 			return nil, err
 		}
 	}
 	if c.Doit.IsSet(doctl.ArgInsightsHeaderSecret) {
-		secret, err = c.Doit.GetStringMapString(c.NS, doctl.ArgInsightsHeaderSecret)
+		raw, err := getInsightsStringArray(c, doctl.ArgInsightsHeaderSecret)
+		if err != nil {
+			return nil, err
+		}
+		secret, err = insightsHeaderPairsToMap(raw, "--header-secret")
 		if err != nil {
 			return nil, err
 		}
 	}
 	return overlayInsightsLogExportHeaders(headers, plain, secret)
+}
+
+func insightsHeaderPairsToMap(pairs []string, flag string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, pair := range pairs {
+		name, value, err := parseKeyValueLine(pair)
+		if err != nil {
+			return nil, fmt.Errorf("invalid %s %q: expected name=value", flag, pair)
+		}
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return nil, fmt.Errorf("invalid %s %q: header name cannot be empty", flag, pair)
+		}
+		key := strings.ToLower(name)
+		for existing := range out {
+			if strings.ToLower(existing) == key {
+				return nil, fmt.Errorf("duplicate %s name %q", flag, name)
+			}
+		}
+		out[name] = value
+	}
+	return out, nil
 }
 
 func overlayInsightsLogExportHeaders(base []godo.InsightsLogExportHeader, plain, secret map[string]string) ([]godo.InsightsLogExportHeader, error) {
@@ -850,7 +886,11 @@ func validateLogExportDestinationCreateRequest(request *godo.InsightsLogExportDe
 }
 
 func validateInsightsLogExportEndpoint(rawURL string) error {
-	parsed, err := url.ParseRequestURI(strings.TrimSpace(rawURL))
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" {
+		return fmt.Errorf("--endpoint is required")
+	}
+	parsed, err := url.ParseRequestURI(rawURL)
 	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
 		return fmt.Errorf("endpoint must be a valid HTTPS URL")
 	}
