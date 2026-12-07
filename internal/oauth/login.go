@@ -46,9 +46,9 @@ const DefaultLoginTimeout = 5 * time.Minute
 // the following OAuth consent before the local callback listener gives up.
 const DefaultSignupTimeout = 10 * time.Minute
 
-// OnboardingOrigin tags new accounts created through doctl signup. Consent
-// ignores this on /v1/oauth/authorize, so it must be a top-level query param
-// beside redirect_url on the registration page.
+// OnboardingOrigin tags new accounts created through doctl login or signup.
+// Consent ignores this on /v1/oauth/authorize, so it must be a top-level query
+// param beside redirect_url on the login or registration page.
 const OnboardingOrigin = "doctl"
 
 // RedirectURIs are the redirect URIs the doctl OAuth application registers

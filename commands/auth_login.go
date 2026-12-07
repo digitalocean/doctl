@@ -50,6 +50,11 @@ const (
 	// oauthHTTPTimeout bounds each individual call to the authorization
 	// server. It does not bound the wait for the user's browser.
 	oauthHTTPTimeout = 30 * time.Second
+
+	// digitalOceanLoginPath is the control-panel login page opened with
+	// onboarding_origin and redirect_url so new accounts can be tagged when
+	// the user signs up from the login flow.
+	digitalOceanLoginPath = "/login"
 )
 
 // oauthTokenState is the per-context OAuth session persisted in the config
@@ -135,14 +140,18 @@ func RunAuthLogin(c *CmdConfig) error {
 		template.Render(c.Out, `{{muted "Later commands will use it. To sign in to another context, cancel and run"}} {{highlight "doctl auth login --context <name>"}}{{nl}}{{nl}}`, nil)
 	}
 
+	loginPage := strings.TrimSuffix(metadata.Issuer, "/") + digitalOceanLoginPath
 	token, err := oauth.Login(ctx, oauth.LoginOptions{
-		Metadata:           metadata,
-		ClientID:           clientID,
-		Scopes:             strings.Fields(scopes),
-		Port:               port,
-		Timeout:            timeout,
-		HTTPClient:         httpClient,
-		NoBrowser:          noBrowser,
+		Metadata:   metadata,
+		ClientID:   clientID,
+		Scopes:     strings.Fields(scopes),
+		Port:       port,
+		Timeout:    timeout,
+		HTTPClient: httpClient,
+		NoBrowser:  noBrowser,
+		BrowserURL: func(authURL string) string {
+			return oauth.WithOnboardingOrigin(loginPage, authURL)
+		},
 		OnAuthorizationURL: authorizationURLPrinter(c, noBrowser, timeout),
 	})
 	if errors.Is(err, oauth.ErrInvalidClient) {

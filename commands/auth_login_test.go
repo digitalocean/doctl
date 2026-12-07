@@ -56,7 +56,10 @@ func TestRunAuthLogin(t *testing.T) {
 	assert.Empty(t, capturedOpts.Scopes, "without --scopes the authorization screen decides the permissions")
 	assert.Equal(t, "https://cloud.example.com/v1/oauth/token", capturedOpts.Metadata.TokenEndpoint)
 	assert.False(t, capturedOpts.NoBrowser)
-	assert.Nil(t, capturedOpts.BrowserURL)
+	require.NotNil(t, capturedOpts.BrowserURL)
+	authURL := "https://cloud.example.com/v1/oauth/authorize?client_id=test"
+	wrapped := capturedOpts.BrowserURL(authURL)
+	assert.Equal(t, oauth.WithOnboardingOrigin("https://cloud.example.com/login", authURL), wrapped)
 
 	state := loadOAuthTokenState(doctl.ArgDefaultContext)
 	require.NotNil(t, state)
