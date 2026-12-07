@@ -41,13 +41,16 @@ func TestSignupCommand(t *testing.T) {
 }
 
 func TestDigitalOceanSignupURLRedirectsToAuthorize(t *testing.T) {
-	authURL := "https://cloud.digitalocean.com/v1/oauth/authorize?client_id=abc&state=xyz"
+	authURL := "https://cloud.digitalocean.com/v1/oauth/authorize?client_id=abc&state=xyz&onboarding_origin=doctl"
 	parsed, err := url.Parse(digitalOceanSignupURL(authURL))
 	require.NoError(t, err)
 
 	assert.Equal(t, "/registrations/new", parsed.Path)
+	// onboarding_origin lives on the authorization URL (redirect_url), not on
+	// the registration page itself.
 	assert.Empty(t, parsed.Query().Get("onboarding_origin"))
 	assert.Equal(t, authURL, parsed.Query().Get("redirect_url"))
+	assert.Contains(t, parsed.Query().Get("redirect_url"), "onboarding_origin=doctl")
 }
 
 func TestRunSignupWaitsForOAuthAndSavesToken(t *testing.T) {
@@ -59,10 +62,14 @@ func TestRunSignupWaitsForOAuthAndSavesToken(t *testing.T) {
 	stubOAuthLogin(t, func(_ context.Context, opts oauth.LoginOptions) (*oauth.Token, error) {
 		capturedOpts = opts
 		require.NotNil(t, opts.BrowserURL)
-		wrapped := opts.BrowserURL("https://cloud.digitalocean.com/v1/oauth/authorize?client_id=test")
+		authURL := "https://cloud.digitalocean.com/v1/oauth/authorize?client_id=test&onboarding_origin=doctl"
+		wrapped := opts.BrowserURL(authURL)
 		assert.Contains(t, wrapped, digitalOceanSignupBaseURL)
-		assert.NotContains(t, wrapped, "onboarding_origin=")
-		assert.Contains(t, wrapped, url.QueryEscape("https://cloud.digitalocean.com/v1/oauth/authorize?client_id=test"))
+		assert.Contains(t, wrapped, url.QueryEscape(authURL))
+		redirectURL, err := url.Parse(wrapped)
+		require.NoError(t, err)
+		assert.Empty(t, redirectURL.Query().Get("onboarding_origin"))
+		assert.Contains(t, redirectURL.Query().Get("redirect_url"), "onboarding_origin=doctl")
 		if opts.OnAuthorizationURL != nil {
 			opts.OnAuthorizationURL(wrapped)
 		}
