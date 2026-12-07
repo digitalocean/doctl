@@ -56,6 +56,7 @@ func TestLogin(t *testing.T) {
 		assert.Equal(t, responseTypeCode, query.Get("response_type"))
 		assert.Equal(t, CodeChallengeMethodS256, query.Get("code_challenge_method"))
 		assert.Equal(t, "read write", query.Get("scope"))
+		assert.Equal(t, OnboardingOrigin, query.Get("onboarding_origin"))
 		assert.NotEmpty(t, query.Get("state"))
 		assert.Empty(t, query.Get("resource"), "resource indicators are not requested")
 
@@ -345,6 +346,7 @@ func TestLoginBrowserURLWrapsAuthorizeURL(t *testing.T) {
 	assert.Contains(t, opened, "https://cloud.example.com/registrations/new?redirect_url=")
 	assert.Contains(t, opened, url.QueryEscape(authorizeRedirect))
 	assert.Contains(t, authorizeRedirect, "client_id=client-id")
+	assert.Contains(t, authorizeRedirect, "onboarding_origin="+OnboardingOrigin)
 }
 
 func TestLoginOmitsAnEmptyScope(t *testing.T) {
@@ -365,6 +367,7 @@ func TestLoginOmitsAnEmptyScope(t *testing.T) {
 	// Sending no scope leaves the granted permissions up to the authorization
 	// screen rather than having doctl choose them.
 	assert.False(t, parsed.Query().Has("scope"))
+	assert.Equal(t, OnboardingOrigin, parsed.Query().Get("onboarding_origin"))
 }
 
 func TestCodeVerifier(t *testing.T) {
