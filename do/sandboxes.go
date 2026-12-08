@@ -67,6 +67,9 @@ type SandboxesService interface {
 	CreateSnapshot(sandboxID string, req *godo.SandboxSnapshotCreateRequest) (*SandboxSnapshot, error)
 	DeleteSnapshot(snapshotID string) error
 
+	// GetIngress returns the HTTPS preview URL of one of the sandbox's ingress ports, publishing it on the first call.
+	GetIngress(sandboxID string, port int64) (*godo.SandboxIngressURL, error)
+
 	ListWorkspaces(state godo.SandboxWorkspaceState, pageSize int) (SandboxWorkspaces, error)
 	GetWorkspace(workspaceID string) (*SandboxWorkspace, error)
 	CreateWorkspace(req *godo.SandboxWorkspaceCreateRequest) (*SandboxWorkspace, error)
@@ -439,6 +442,11 @@ func (s *sandboxesService) ListWorkspaces(state godo.SandboxWorkspaceState, page
 		}
 		opt.PageToken = page.NextPageToken
 	}
+}
+
+func (s *sandboxesService) GetIngress(sandboxID string, port int64) (*godo.SandboxIngressURL, error) {
+	u, _, err := s.client.Sandboxes.GetIngress(context.TODO(), sandboxID, port)
+	return u, err
 }
 
 func (s *sandboxesService) GetWorkspace(workspaceID string) (*SandboxWorkspace, error) {

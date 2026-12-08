@@ -66,7 +66,11 @@ func Sandbox() *Command {
 		"Start from a COMPLETE snapshot of your team. --size must match the snapshot's source sandbox and --env cannot be used")
 	AddStringFlag(cmdSandboxCreate, doctl.ArgSandboxWorkspaceID, "", "",
 		"Attach this persistent workspace, which must be available. Its files appear under /workspace and outlive the sandbox. "+
-			"Create one with `doctl sandbox workspace create`. Cannot be used with --restore-from-snapshot or --mount")
+			"Create one with doctl sandbox workspace create. Cannot be used with --restore-from-snapshot or --mount")
+	AddStringSliceFlag(cmdSandboxCreate, doctl.ArgSandboxIngressPort, "", nil,
+		"A sandbox port to publish as an HTTPS preview URL, 1024 to 65535. Repeatable or comma-separated, up to 5. "+
+			"Without it the sandbox publishes the default ports 8642, 8080, 9090, 8000 and 9000; a list replaces them. "+
+			"Fixed for the life of the sandbox. Get the URL with doctl sandbox ingress get")
 	AddStringArrayFlag(cmdSandboxCreate, doctl.ArgSandboxAllowHost, "", nil,
 		"A host the sandbox may reach, such as api.github.com or *.example.com. Repeatable. Turns on a default-deny proxy. Set at create time only")
 	AddStringArrayFlag(cmdSandboxCreate, doctl.ArgSandboxAllowIP, "", nil,
@@ -78,6 +82,7 @@ func Sandbox() *Command {
 	cmdSandboxCreate.Example = "The following example creates a sandbox from the default template and size: doctl sandbox create\n\n" +
 		"The following example mounts a Spaces bucket read-only: doctl sandbox create " +
 		"--mount \"path=/workspace/data;bucket=my-bucket;endpoint=https://nyc3.digitaloceanspaces.com;access-key=$KEY;secret-key=$SECRET;read-only=true\"\n\n" +
+		"The following example publishes ports 3000 and 5173 as preview URLs: doctl sandbox create --ingress-port 3000 --ingress-port 5173\n\n" +
 		"The following example attaches a persistent workspace: doctl sandbox create --workspace-id <workspace-id>\n\n" +
 		"The following example restores a sandbox from a snapshot: doctl sandbox create --restore-from-snapshot <snapshot-id>\n\n" +
 		"The following example lets a sandbox reach only two hosts: " +
@@ -144,6 +149,7 @@ func Sandbox() *Command {
 	addSandboxTemplateCmds(cmd)
 	addSandboxSnapshotCmds(cmd)
 	addSandboxWorkspaceCmds(cmd)
+	addSandboxIngressCmds(cmd)
 	addSandboxFilesCmds(cmd)
 
 	return cmd
@@ -186,6 +192,14 @@ func RunSandboxCreate(c *CmdConfig) error {
 		return err
 	}
 	workspaceID, err := c.Doit.GetString(c.NS, doctl.ArgSandboxWorkspaceID)
+	if err != nil {
+		return err
+	}
+	portFlags, err := c.Doit.GetStringSlice(c.NS, doctl.ArgSandboxIngressPort)
+	if err != nil {
+		return err
+	}
+	ingressPorts, err := parseSandboxIngressPorts(portFlags)
 	if err != nil {
 		return err
 	}
@@ -239,7 +253,7 @@ func RunSandboxCreate(c *CmdConfig) error {
 		network = &godo.SandboxNetwork{AllowHosts: hosts, AllowIPs: ips, VPCUUID: vpc, SubnetUUID: subnet}
 	}
 
-	req := &godo.SandboxCreateRequest{Template: template, SizeSlug: size, RestoreFromSnapshotID: restore, WorkspaceID: workspaceID, Mounts: mounts, Network: network}
+	req := &godo.SandboxCreateRequest{Template: template, SizeSlug: size, RestoreFromSnapshotID: restore, WorkspaceID: workspaceID, Mounts: mounts, Network: network, IngressPorts: ingressPorts}
 	if !allowInternet {
 		// Unset means unrestricted, so only the restricted case is sent.
 		req.AllowInternetAccess = &allowInternet

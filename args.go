@@ -657,6 +657,13 @@ const (
 	// ArgSandboxID filters `sandbox snapshot list` to the snapshots of one sandbox.
 	ArgSandboxID = "sandbox-id"
 
+	// ArgSandboxIngressPort publishes a sandbox port as a preview URL at create time.
+	ArgSandboxIngressPort = "ingress-port"
+	// ArgSandboxIngressWait makes `sandbox ingress get` wait until the URL serves requests.
+	ArgSandboxIngressWait = "wait"
+	// ArgSandboxPort is the sandbox port a command acts on.
+	ArgSandboxPort = "port"
+
 	// ArgSandboxWorkspaceID attaches a persistent workspace to a new sandbox.
 	ArgSandboxWorkspaceID = "workspace-id"
 
