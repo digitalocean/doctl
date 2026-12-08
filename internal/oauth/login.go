@@ -224,7 +224,9 @@ func authorizationURL(opts LoginOptions, redirectURI, state, verifier string) st
 		separator = "&"
 	}
 
-	return opts.Metadata.AuthorizationEndpoint + separator + query.Encode()
+	// Append onboarding_origin last so it stays at the end of the query string.
+	return opts.Metadata.AuthorizationEndpoint + separator + query.Encode() +
+		"&onboarding_origin=" + url.QueryEscape(OnboardingOrigin)
 }
 
 // WithOnboardingOrigin returns pageURL with redirect_url set to authURL and
