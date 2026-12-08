@@ -154,16 +154,26 @@ To create a different DigitalOcean account, first log out of the DigitalOcean co
 }
 
 // digitalOceanSignupURL returns the registration page with redirect_url set to
-// the live OAuth authorize URL. onboarding_origin lives on that authorize URL.
+// the live OAuth authorize URL and a top-level &onboarding_origin=doctl. The
+// origin is stripped from redirect_url so it is not duplicated and percent-
+// encoded inside that value.
 func digitalOceanSignupURL(authURL string) string {
 	u, err := url.Parse(digitalOceanSignupBaseURL)
 	if err != nil {
 		return digitalOceanSignupBaseURL
 	}
 
+	redirect := authURL
+	if parsedAuth, err := url.Parse(authURL); err == nil {
+		authQuery := parsedAuth.Query()
+		authQuery.Del("onboarding_origin")
+		parsedAuth.RawQuery = authQuery.Encode()
+		redirect = parsedAuth.String()
+	}
+
 	query := u.Query()
-	query.Set("redirect_url", authURL)
-	u.RawQuery = query.Encode()
+	query.Set("redirect_url", redirect)
+	u.RawQuery = query.Encode() + "&onboarding_origin=" + url.QueryEscape(oauth.OnboardingOrigin)
 	return u.String()
 }
 

@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"context"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/digitalocean/doctl"
@@ -42,15 +43,15 @@ func TestSignupCommand(t *testing.T) {
 
 func TestDigitalOceanSignupURLRedirectsToAuthorize(t *testing.T) {
 	authURL := "https://cloud.digitalocean.com/v1/oauth/authorize?client_id=abc&state=xyz&onboarding_origin=doctl"
-	parsed, err := url.Parse(digitalOceanSignupURL(authURL))
+	got := digitalOceanSignupURL(authURL)
+	parsed, err := url.Parse(got)
 	require.NoError(t, err)
 
 	assert.Equal(t, "/registrations/new", parsed.Path)
-	// onboarding_origin lives on the authorize URL (redirect_url), not as a
-	// second top-level query param on the registration page.
-	assert.Empty(t, parsed.Query().Get("onboarding_origin"))
-	assert.Equal(t, authURL, parsed.Query().Get("redirect_url"))
-	assert.Contains(t, parsed.Query().Get("redirect_url"), "onboarding_origin=doctl")
+	assert.Equal(t, oauth.OnboardingOrigin, parsed.Query().Get("onboarding_origin"))
+	assert.Equal(t, "https://cloud.digitalocean.com/v1/oauth/authorize?client_id=abc&state=xyz", parsed.Query().Get("redirect_url"))
+	assert.NotContains(t, parsed.Query().Get("redirect_url"), "onboarding_origin=")
+	assert.True(t, strings.HasSuffix(got, "&onboarding_origin="+oauth.OnboardingOrigin))
 }
 
 func TestRunSignupWaitsForOAuthAndSavesToken(t *testing.T) {
@@ -65,11 +66,11 @@ func TestRunSignupWaitsForOAuthAndSavesToken(t *testing.T) {
 		authURL := "https://cloud.digitalocean.com/v1/oauth/authorize?client_id=test&onboarding_origin=doctl"
 		wrapped := opts.BrowserURL(authURL)
 		assert.Contains(t, wrapped, digitalOceanSignupBaseURL)
-		assert.Contains(t, wrapped, url.QueryEscape(authURL))
+		assert.True(t, strings.HasSuffix(wrapped, "&onboarding_origin="+oauth.OnboardingOrigin))
 		redirectURL, err := url.Parse(wrapped)
 		require.NoError(t, err)
-		assert.Empty(t, redirectURL.Query().Get("onboarding_origin"))
-		assert.Contains(t, redirectURL.Query().Get("redirect_url"), "onboarding_origin=doctl")
+		assert.Equal(t, oauth.OnboardingOrigin, redirectURL.Query().Get("onboarding_origin"))
+		assert.Equal(t, "https://cloud.digitalocean.com/v1/oauth/authorize?client_id=test", redirectURL.Query().Get("redirect_url"))
 		if opts.OnAuthorizationURL != nil {
 			opts.OnAuthorizationURL(wrapped)
 		}
