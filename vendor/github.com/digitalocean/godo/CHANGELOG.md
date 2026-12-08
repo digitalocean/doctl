@@ -1,5 +1,57 @@
 # Change Log
 
+## [1.253.0] - 2026-12-08
+
+- #1205 - @pyadagiri-do - CON-14753: add MaxPodsPerNode to Kubernetes cluster create and get
+
+## [1.252.0] - 2026-12-07
+
+- #1271 - @mishraishika24-pixel - hosted agents: rename a session and toggle keep_warm in UpdateSession
+
+## [1.251.0] - 2026-12-07
+
+- #1267 - @kishlay-singh-DO - microvms: add registry credential to the create source
+
+## [1.250.0] - 2026-12-03
+
+- #1263 - @schakraborty-do - microvms: add entrypoint and command create overrides
+
+## [1.249.0] - 2026-12-01
+
+- #1221 - @anup-deka - Fix path injection
+
+## [1.248.0] - 2026-12-01
+
+- #1256 - @dmamidala-glitch - COBS-2050: add Insights log export client to godo
+
+## [1.247.0] - 2026-11-26
+
+- #1250 - @sanjaysingh916 - hosted agents: Changes.Skills and live skills updates in UpdateSessionConfig (MARSOHS-3133)
+- #1245 - @rak16 - microvms: add Fork and the fork_id and forked_from list filters (APICLI-5356)
+- #1251 - @mishraishika24-pixel - hosted agents: add Session.Mutability and document custom MCP server updates
+- #1248 - @BadhriDO - hosted agents: document switching a session's OAuth connection (MARSOHS-3106)
+
+## [1.246.0] - 2026-11-25
+
+- #1244 - @rishabhsingh-do - hosted agents: document and test live permissions updates in UpdateSessionConfig (MARSOHS-2938)
+- #1247 - @ldalbert - account: add is_trial to Account
+- #1243 - @RohithSangati - Append the detected AI agent to the User-Agent header
+- #1241 - @gane5hvarma - hosted agents: document URL-bound secret, egress and model session updates
+
+## [1.245.0] - 2026-11-23
+
+- #1240 - @kishlay-singh-DO - microvms: add PortForwardURL
+- #1218 - @jinyoungoh-public - Aidc 1782/add publicapi godo
+
+## [1.244.0] - 2026-11-19
+
+- #1237 - @hmooda-do - hosted agents: Document custom MCP servers and model/permissions rules for session updates
+- #1235 - @bbatha - action-gateway: add Tools.ListVersions
+
+## [1.243.0] - 2026-11-17
+
+- #1228 - @ldalbert - prepayment: add available_credit to PrepaymentStatus
+
 ## [1.242.0] - 2026-11-17
 
 - #1206 - @sdharavath - hosted agents: decode trigger pause reason and waiting execution fields (MARSOHS-2624)

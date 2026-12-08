@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/digitalocean/godo/internal/agents"
 	"github.com/google/go-querystring/query"
 	"github.com/hashicorp/go-retryablehttp"
 	"golang.org/x/oauth2"
@@ -21,10 +22,12 @@ import (
 )
 
 const (
-	libraryVersion = "1.242.0"
+	libraryVersion = "1.253.0"
 	defaultBaseURL = "https://api.digitalocean.com/"
 	userAgent      = "godo/" + libraryVersion
 	mediaType      = "application/json"
+
+	agentUserAgentToken = "Agent/"
 
 	headerRateLimit             = "RateLimit-Limit"
 	headerRateRemaining         = "RateLimit-Remaining"
@@ -109,6 +112,7 @@ type Client struct {
 	ActionGateway       *ActionGatewayService
 	HostedAgents        HostedAgentsService
 	HostedAgentTriggers HostedAgentTriggersService
+	ADS                 ADSService
 	DedicatedInference  DedicatedInferenceService
 	BatchInference      BatchInferenceService
 	Signals             SignalsService
@@ -317,7 +321,7 @@ func NewClient(httpClient *http.Client) *Client {
 
 	baseURL, _ := url.Parse(defaultBaseURL)
 
-	c := &Client{HTTPClient: httpClient, BaseURL: baseURL, UserAgent: userAgent}
+	c := &Client{HTTPClient: httpClient, BaseURL: baseURL, UserAgent: defaultUserAgent()}
 
 	c.Account = &AccountServiceOp{client: c}
 	c.Actions = &ActionsServiceOp{client: c}
@@ -375,6 +379,7 @@ func NewClient(httpClient *http.Client) *Client {
 	c.ActionGateway = newActionGatewayService(c)
 	c.HostedAgents = &HostedAgentsServiceOp{client: c}
 	c.HostedAgentTriggers = &HostedAgentTriggersServiceOp{client: c}
+	c.ADS = &ADSServiceOp{client: c}
 	c.DedicatedInference = &DedicatedInferenceServiceOp{client: c}
 	batchInferenceURL, _ := url.Parse(defaultBatchInferenceBaseURL)
 	c.BatchInference = &BatchInferenceServiceOp{client: c, baseURL: batchInferenceURL}
@@ -477,6 +482,15 @@ func SetBaseURL(bu string) ClientOpt {
 	}
 }
 
+// defaultUserAgent returns the library User-Agent, with an "Agent/<name>"
+// token appended when running inside a known AI agent environment.
+func defaultUserAgent() string {
+	if name := agents.Detect(); name != "" {
+		return userAgent + " " + agentUserAgentToken + name
+	}
+	return userAgent
+}
+
 // SetUserAgent is a client option for setting the user agent.
 func SetUserAgent(ua string) ClientOpt {
 	return func(c *Client) error {
@@ -521,7 +535,7 @@ func WithRetryAndBackoffs(retryConfig RetryConfig) ClientOpt {
 // BaseURL of the Client. Relative URLS should always be specified without a preceding slash. If specified, the
 // value pointed to by body is JSON encoded and included in as the request body.
 func (c *Client) NewRequest(ctx context.Context, method, urlStr string, body interface{}) (*http.Request, error) {
-	u, err := c.BaseURL.Parse(urlStr)
+	u, err := resolveRequestURL(c.BaseURL, urlStr)
 	if err != nil {
 		return nil, err
 	}
