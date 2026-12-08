@@ -235,6 +235,21 @@ func (mr *MockSandboxesServiceMockRecorder) GetFileInfo(sandboxID, path any) *go
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetFileInfo", reflect.TypeOf((*MockSandboxesService)(nil).GetFileInfo), sandboxID, path)
 }
 
+// GetIngress mocks base method.
+func (m *MockSandboxesService) GetIngress(sandboxID string, port int64) (*godo.SandboxIngressURL, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetIngress", sandboxID, port)
+	ret0, _ := ret[0].(*godo.SandboxIngressURL)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetIngress indicates an expected call of GetIngress.
+func (mr *MockSandboxesServiceMockRecorder) GetIngress(sandboxID, port any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetIngress", reflect.TypeOf((*MockSandboxesService)(nil).GetIngress), sandboxID, port)
+}
+
 // GetSnapshot mocks base method.
 func (m *MockSandboxesService) GetSnapshot(snapshotID string) (*do.SandboxSnapshot, error) {
 	m.ctrl.T.Helper()

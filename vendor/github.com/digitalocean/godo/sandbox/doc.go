@@ -19,6 +19,10 @@
 //	res, err := sb.Exec.RunShell(ctx, "cat /workspace/hello.txt", nil)
 //	fmt.Print(res.Stdout, res.ExitCode, res.OK)
 //
+//	preview, err := sb.GetPreviewURL(ctx, 8080)
+//	_ = preview.WaitUntilReady(ctx, nil)
+//	fmt.Println(preview.URL())
+//
 // A non-zero exit is not an error unless ExecOptions.Check is set: then Run and
 // RunShell return the result and a *CommandError. ExecOptions.Timeout sets the
 // timeout as a time.Duration. Go keeps sb.Exec.Run because Go cannot call a

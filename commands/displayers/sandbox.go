@@ -539,6 +539,53 @@ func FormatSandboxWorkspaceState(state godo.SandboxWorkspaceState) string {
 	return formatSandboxStatus(string(state), "WORKSPACE_STATE_")
 }
 
+// SandboxIngress displays sandbox preview URLs.
+type SandboxIngress struct {
+	URLs []godo.SandboxIngressURL
+}
+
+var _ Displayable = &SandboxIngress{}
+
+func (i *SandboxIngress) JSON(out io.Writer) error {
+	return writeJSON(i.URLs, out)
+}
+
+func (i *SandboxIngress) Cols() []string {
+	return []string{"ID", "SandboxID", "Port", "State", "URL", "Created"}
+}
+
+func (i *SandboxIngress) ColMap() map[string]string {
+	return map[string]string{
+		"ID":        "ID",
+		"SandboxID": "Sandbox ID",
+		"Port":      "Port",
+		"State":     "State",
+		"URL":       "URL",
+		"Created":   "Created At",
+	}
+}
+
+func (i *SandboxIngress) KV() []map[string]any {
+	out := make([]map[string]any, 0, len(i.URLs))
+	for _, u := range i.URLs {
+		out = append(out, map[string]any{
+			"ID":        u.ID,
+			"SandboxID": u.SandboxID,
+			"Port":      u.Port,
+			"State":     FormatSandboxIngressState(u.State),
+			"URL":       u.URL,
+			"Created":   formatSandboxFileTime(u.CreatedAt),
+		})
+	}
+	return out
+}
+
+// FormatSandboxIngressState shortens an API state such as
+// INGRESS_URL_STATE_READY to ready.
+func FormatSandboxIngressState(state godo.SandboxIngressURLState) string {
+	return formatSandboxStatus(string(state), "INGRESS_URL_STATE_")
+}
+
 // SandboxMetricRow is one E2B-shaped sandbox metrics sample.
 type SandboxMetricRow struct {
 	TimestampUnix int64     `json:"timestampUnix"`
