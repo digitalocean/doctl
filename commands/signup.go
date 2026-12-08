@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -111,7 +112,7 @@ func RunSignup(c *CmdConfig) error {
 		HTTPClient: httpClient,
 		NoBrowser:  noBrowser,
 		BrowserURL: func(authURL string) string {
-			return oauth.WithOnboardingOrigin(digitalOceanSignupBaseURL, authURL)
+			return digitalOceanSignupURL(authURL)
 		},
 		OnAuthorizationURL: signupURLPrinter(c, noBrowser, timeout),
 	})
@@ -150,6 +151,30 @@ func ensureNotSignedIn(cfg *configFile, currentContext string) error {
 To change the scopes or permissions of its token, run `+"`doctl auth login`"+`.
 
 To create a different DigitalOcean account, first log out of the DigitalOcean control panel in your browser, then run `+"`doctl signup --context <new-name>`"+` to save it in a new context.`, currentContext)
+}
+
+// digitalOceanSignupURL returns the registration page with redirect_url set to
+// the live OAuth authorize URL and a top-level &onboarding_origin=doctl. The
+// origin is stripped from redirect_url so it is not duplicated and percent-
+// encoded inside that value.
+func digitalOceanSignupURL(authURL string) string {
+	u, err := url.Parse(digitalOceanSignupBaseURL)
+	if err != nil {
+		return digitalOceanSignupBaseURL
+	}
+
+	redirect := authURL
+	if parsedAuth, err := url.Parse(authURL); err == nil {
+		authQuery := parsedAuth.Query()
+		authQuery.Del("onboarding_origin")
+		parsedAuth.RawQuery = authQuery.Encode()
+		redirect = parsedAuth.String()
+	}
+
+	query := u.Query()
+	query.Set("redirect_url", redirect)
+	u.RawQuery = query.Encode() + "&onboarding_origin=" + url.QueryEscape(oauth.OnboardingOrigin)
+	return u.String()
 }
 
 func signupURLPrinter(c *CmdConfig, noBrowser bool, timeout time.Duration) func(string) {
