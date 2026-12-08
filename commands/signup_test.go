@@ -42,14 +42,15 @@ func TestSignupCommand(t *testing.T) {
 }
 
 func TestDigitalOceanSignupURLRedirectsToAuthorize(t *testing.T) {
-	authURL := "https://cloud.digitalocean.com/v1/oauth/authorize?client_id=abc&state=xyz"
-	got := oauth.WithOnboardingOrigin(digitalOceanSignupBaseURL, authURL)
+	authURL := "https://cloud.digitalocean.com/v1/oauth/authorize?client_id=abc&state=xyz&onboarding_origin=doctl"
+	got := digitalOceanSignupURL(authURL)
 	parsed, err := url.Parse(got)
 	require.NoError(t, err)
 
 	assert.Equal(t, "/registrations/new", parsed.Path)
 	assert.Equal(t, oauth.OnboardingOrigin, parsed.Query().Get("onboarding_origin"))
-	assert.Equal(t, authURL, parsed.Query().Get("redirect_url"))
+	assert.Equal(t, "https://cloud.digitalocean.com/v1/oauth/authorize?client_id=abc&state=xyz", parsed.Query().Get("redirect_url"))
+	assert.NotContains(t, parsed.Query().Get("redirect_url"), "onboarding_origin=")
 	assert.True(t, strings.HasSuffix(got, "&onboarding_origin="+oauth.OnboardingOrigin))
 }
 
@@ -62,10 +63,14 @@ func TestRunSignupWaitsForOAuthAndSavesToken(t *testing.T) {
 	stubOAuthLogin(t, func(_ context.Context, opts oauth.LoginOptions) (*oauth.Token, error) {
 		capturedOpts = opts
 		require.NotNil(t, opts.BrowserURL)
-		authURL := "https://cloud.digitalocean.com/v1/oauth/authorize?client_id=test"
+		authURL := "https://cloud.digitalocean.com/v1/oauth/authorize?client_id=test&onboarding_origin=doctl"
 		wrapped := opts.BrowserURL(authURL)
-		assert.Equal(t, oauth.WithOnboardingOrigin(digitalOceanSignupBaseURL, authURL), wrapped)
+		assert.Contains(t, wrapped, digitalOceanSignupBaseURL)
 		assert.True(t, strings.HasSuffix(wrapped, "&onboarding_origin="+oauth.OnboardingOrigin))
+		redirectURL, err := url.Parse(wrapped)
+		require.NoError(t, err)
+		assert.Equal(t, oauth.OnboardingOrigin, redirectURL.Query().Get("onboarding_origin"))
+		assert.Equal(t, "https://cloud.digitalocean.com/v1/oauth/authorize?client_id=test", redirectURL.Query().Get("redirect_url"))
 		if opts.OnAuthorizationURL != nil {
 			opts.OnAuthorizationURL(wrapped)
 		}
