@@ -65,6 +65,10 @@ func TestToneFor(t *testing.T) {
 		// Multi-word, as activations report it.
 		{name: "activation success", value: "success", tone: ToneSuccess},
 		{name: "activation developer error", value: "developer error", tone: ToneError},
+		{name: "harbor dataset ready", value: "ready", tone: ToneSuccess},
+		{name: "harbor dataset failed", value: "failed", tone: ToneError},
+		{name: "harbor dataset validating", value: "validating", tone: TonePending},
+		{name: "harbor job partial", value: "partially_successful", tone: TonePending},
 
 		// Word matching does mean prose containing a state word is classified,
 		// which is why callers gate on the column carrying state at all.

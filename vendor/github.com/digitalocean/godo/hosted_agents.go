@@ -122,10 +122,10 @@ type HostedAgentsService interface {
 	ValidatePolicy(context.Context, []byte) (*HostedAgentPolicyValidationResult, *Response, error)
 	ListSessions(context.Context, *HostedAgentSessionListOptions) (*HostedAgentSessionsListResponse, *Response, error)
 	GetSession(context.Context, string) (*HostedAgentSession, *Response, error)
-	// UpdateSession patches session-scoped settings on an existing session and
-	// returns the updated snapshot. Never touches the agent manifest or config;
-	// use UpdateSessionConfig to change tools, env, secrets, permissions or
-	// skills.
+	// UpdateSession patches session-scoped settings on an existing session
+	// (resume_on_topoff, name, keep_warm) and returns the updated snapshot.
+	// Never touches the agent manifest or config; use UpdateSessionConfig to
+	// change tools, env, secrets, permissions or skills.
 	UpdateSession(context.Context, string, *HostedAgentSessionUpdateRequest) (*HostedAgentSession, *Response, error)
 	// UpdateSessionConfig patches the live configuration of a session (tools,
 	// env, secrets, permissions, skills) from a partial manifest YAML. The server
@@ -506,6 +506,10 @@ type HostedAgentSession struct {
 	// Always encoded, so a revoked consent reads as false rather than absent.
 	// The server omits it when false, which decodes to the same value.
 	ResumeOnTopoff bool `json:"resume_on_topoff"`
+	// KeepWarm reports that the session is exempt from idle auto-pause, from
+	// the manifest or the agent kind's default at create and from UpdateSession
+	// afterwards. A manual pause still applies. The server omits it when false.
+	KeepWarm bool `json:"keep_warm,omitempty"`
 	// Update is the latest config update (see UpdateSessionConfig), present
 	// once any update has been requested.
 	Update *HostedAgentSessionConfigUpdate `json:"update,omitempty"`
@@ -775,13 +779,27 @@ type HostedAgentSessionUpdateRequest struct {
 	// immediately for later sweeps; granting it does not by itself resume a
 	// session that is already paused.
 	ResumeOnTopoff *bool `json:"resume_on_topoff,omitempty"`
+	// Name renames the session. It is held to the same rules as at create (1-64
+	// characters of letters, digits, '-', '.' and '_', starting and ending with
+	// a letter or digit, never UUID-shaped) and must be unique among the team's
+	// live sessions, so a clash is a 409. It cannot be cleared: an empty string
+	// is a 400. The rename is immediate, so the old name stops resolving in
+	// ListSessions ?name= lookups, while the Agent Config the session came from
+	// keeps its own name.
+	Name *string `json:"name,omitempty"`
+	// KeepWarm turns the session's exemption from idle auto-pause on or off,
+	// replacing whatever the manifest or the agent kind set at create. Turning
+	// it off starts a full idle timeout from the time of the call; turning it
+	// on neither resumes a paused session nor stops a pause already under way.
+	// A session created with an idle timeout cannot be made warm (409).
+	KeepWarm *bool `json:"keep_warm,omitempty"`
 }
 
 // empty reports whether the request would serialize to {}, which the server
 // rejects with a 400. Checked client-side so a no-op call fails locally with a
 // useful message instead of spending a round-trip to earn a certain error.
 func (r *HostedAgentSessionUpdateRequest) empty() bool {
-	return r == nil || r.ResumeOnTopoff == nil
+	return r == nil || (r.ResumeOnTopoff == nil && r.Name == nil && r.KeepWarm == nil)
 }
 
 // HostedAgentManifestCreateOptions configures CreateSessionFromManifest.
@@ -1386,7 +1404,7 @@ func (s *HostedAgentsServiceOp) doCreateSession(ctx context.Context, req *http.R
 }
 
 func (s *HostedAgentsServiceOp) newCreateSessionPostRequest(ctx context.Context, path string, body io.Reader, contentType string) (*http.Request, error) {
-	u, err := s.client.BaseURL.Parse(path)
+	u, err := resolveRequestURL(s.client.BaseURL, path)
 	if err != nil {
 		return nil, err
 	}
@@ -1427,7 +1445,7 @@ func (s *HostedAgentsServiceOp) GetSession(ctx context.Context, sessionID string
 	if sessionID == "" {
 		return nil, nil, errors.New("hosted agents: session id is required")
 	}
-	path := fmt.Sprintf(hostedAgentSessionByIDPath, sessionID)
+	path := fmt.Sprintf(hostedAgentSessionByIDPath, url.PathEscape(sessionID))
 	req, err := s.client.NewRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, nil, err
@@ -1446,7 +1464,8 @@ func (s *HostedAgentsServiceOp) GetSession(ctx context.Context, sessionID string
 // UpdateSession patches session-scoped settings and returns the updated
 // session. Only the fields set on update are sent; the rest are left alone.
 // A session in a terminal state (destroyed, failed) cannot be patched and the
-// API answers 409.
+// API answers 409. Name and KeepWarm are enabled per team: a team that is not
+// enrolled gets 403, whether or not the session exists.
 func (s *HostedAgentsServiceOp) UpdateSession(ctx context.Context, sessionID string, update *HostedAgentSessionUpdateRequest) (*HostedAgentSession, *Response, error) {
 	if sessionID == "" {
 		return nil, nil, errors.New("hosted agents: session id is required")
@@ -1454,7 +1473,7 @@ func (s *HostedAgentsServiceOp) UpdateSession(ctx context.Context, sessionID str
 	if update.empty() {
 		return nil, nil, errors.New("hosted agents: update request must set at least one field")
 	}
-	path := fmt.Sprintf(hostedAgentSessionByIDPath, sessionID)
+	path := fmt.Sprintf(hostedAgentSessionByIDPath, url.PathEscape(sessionID))
 	req, err := s.client.NewRequest(ctx, http.MethodPatch, path, update)
 	if err != nil {
 		return nil, nil, err
@@ -1597,7 +1616,7 @@ func (s *HostedAgentsServiceOp) UpdateSessionConfig(ctx context.Context, session
 	if update == nil || update.ManifestYAML == "" {
 		return nil, nil, errors.New("hosted agents: manifest yaml is required")
 	}
-	path := fmt.Sprintf(hostedAgentSessionByIDPath, sessionID)
+	path := fmt.Sprintf(hostedAgentSessionByIDPath, url.PathEscape(sessionID))
 	req, err := s.client.NewRequest(ctx, http.MethodPatch, path, update)
 	if err != nil {
 		return nil, nil, err
@@ -1618,7 +1637,7 @@ func (s *HostedAgentsServiceOp) DestroySession(ctx context.Context, sessionID st
 	if sessionID == "" {
 		return nil, errors.New("hosted agents: session id is required")
 	}
-	path := fmt.Sprintf(hostedAgentSessionByIDPath, sessionID)
+	path := fmt.Sprintf(hostedAgentSessionByIDPath, url.PathEscape(sessionID))
 	req, err := s.client.NewRequest(ctx, http.MethodDelete, path, nil)
 	if err != nil {
 		return nil, err
@@ -1630,7 +1649,7 @@ func (s *HostedAgentsServiceOp) PauseSession(ctx context.Context, sessionID stri
 	if sessionID == "" {
 		return nil, errors.New("hosted agents: session id is required")
 	}
-	path := fmt.Sprintf(hostedAgentSessionPausePath, sessionID)
+	path := fmt.Sprintf(hostedAgentSessionPausePath, url.PathEscape(sessionID))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, struct{}{})
 	if err != nil {
 		return nil, err
@@ -1642,7 +1661,7 @@ func (s *HostedAgentsServiceOp) ResumeSession(ctx context.Context, sessionID str
 	if sessionID == "" {
 		return nil, errors.New("hosted agents: session id is required")
 	}
-	path := fmt.Sprintf(hostedAgentSessionResumePath, sessionID)
+	path := fmt.Sprintf(hostedAgentSessionResumePath, url.PathEscape(sessionID))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, struct{}{})
 	if err != nil {
 		return nil, err
@@ -1690,7 +1709,7 @@ func (s *HostedAgentsServiceOp) StreamSession(ctx context.Context, sessionID str
 		includeRaw = opt.IncludeRaw
 	}
 
-	path := fmt.Sprintf(hostedAgentSessionEventsPath, sessionID)
+	path := fmt.Sprintf(hostedAgentSessionEventsPath, url.PathEscape(sessionID))
 	q := url.Values{}
 	if replayOnly {
 		q.Set("replay_only", "true")
@@ -1745,7 +1764,7 @@ func (s *HostedAgentsServiceOp) SendInput(ctx context.Context, sessionID string,
 	if strings.TrimSpace(input.Text) == "" {
 		return nil, nil, errors.New("hosted agents: text is required")
 	}
-	path := fmt.Sprintf(hostedAgentSessionInputPath, sessionID)
+	path := fmt.Sprintf(hostedAgentSessionInputPath, url.PathEscape(sessionID))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, input)
 	if err != nil {
 		return nil, nil, err
@@ -1769,7 +1788,7 @@ func (s *HostedAgentsServiceOp) RelayRequest(ctx context.Context, sessionID stri
 	if body == nil || len(body.SourceRaw) == 0 {
 		return nil, nil, errors.New("hosted agents: source_raw is required")
 	}
-	path := fmt.Sprintf(hostedAgentSessionRequestPath, sessionID)
+	path := fmt.Sprintf(hostedAgentSessionRequestPath, url.PathEscape(sessionID))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, body)
 	if err != nil {
 		return nil, nil, err
@@ -1796,7 +1815,7 @@ func (s *HostedAgentsServiceOp) ResolveHITL(ctx context.Context, sessionID, requ
 	if body.Outcome == "" || body.Outcome == HostedAgentHITLOutcomeUnspecified {
 		return nil, errors.New("hosted agents: outcome is required")
 	}
-	path := fmt.Sprintf(hostedAgentSessionHITLPath, sessionID, requestID)
+	path := fmt.Sprintf(hostedAgentSessionHITLPath, url.PathEscape(sessionID), url.PathEscape(requestID))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, body)
 	if err != nil {
 		return nil, err
@@ -1811,7 +1830,7 @@ func (s *HostedAgentsServiceOp) StartProviderAuth(ctx context.Context, provider 
 	if provider == "" {
 		return nil, nil, errors.New("hosted agents: provider is required")
 	}
-	path := fmt.Sprintf(hostedAgentProviderAuthPath, provider)
+	path := fmt.Sprintf(hostedAgentProviderAuthPath, url.PathEscape(provider))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, struct{}{})
 	if err != nil {
 		return nil, nil, err
@@ -1834,7 +1853,7 @@ func (s *HostedAgentsServiceOp) PollProviderAuth(ctx context.Context, provider, 
 	if pollURL == "" {
 		return nil, nil, errors.New("hosted agents: poll url is required")
 	}
-	path := fmt.Sprintf(hostedAgentProviderAuthPollPath, provider)
+	path := fmt.Sprintf(hostedAgentProviderAuthPollPath, url.PathEscape(provider))
 	q := url.Values{}
 	q.Set("poll_url", pollURL)
 	path += "?" + q.Encode()
@@ -1855,7 +1874,7 @@ func (s *HostedAgentsServiceOp) ListConnections(ctx context.Context, provider st
 	if provider == "" {
 		return nil, nil, errors.New("hosted agents: provider is required")
 	}
-	path := fmt.Sprintf(hostedAgentProviderConnectionsPath, provider)
+	path := fmt.Sprintf(hostedAgentProviderConnectionsPath, url.PathEscape(provider))
 	path, err := addOptions(path, opt)
 	if err != nil {
 		return nil, nil, err
@@ -1880,7 +1899,7 @@ func (s *HostedAgentsServiceOp) CreateConnection(ctx context.Context, provider s
 	if body == nil || body.ActorID == "" {
 		return nil, nil, errors.New("hosted agents: actor is required")
 	}
-	path := fmt.Sprintf(hostedAgentProviderConnectionsPath, provider)
+	path := fmt.Sprintf(hostedAgentProviderConnectionsPath, url.PathEscape(provider))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, body)
 	if err != nil {
 		return nil, nil, err
@@ -1901,7 +1920,7 @@ func (s *HostedAgentsServiceOp) GetConnection(ctx context.Context, provider, id 
 	if id == "" {
 		return nil, nil, errors.New("hosted agents: connection id is required")
 	}
-	path := fmt.Sprintf(hostedAgentProviderConnectionByIDPath, provider, id)
+	path := fmt.Sprintf(hostedAgentProviderConnectionByIDPath, url.PathEscape(provider), url.PathEscape(id))
 	req, err := s.client.NewRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, nil, err
@@ -1922,7 +1941,7 @@ func (s *HostedAgentsServiceOp) DeleteConnection(ctx context.Context, provider, 
 	if id == "" {
 		return nil, nil, errors.New("hosted agents: connection id is required")
 	}
-	path := fmt.Sprintf(hostedAgentProviderConnectionByIDPath, provider, id)
+	path := fmt.Sprintf(hostedAgentProviderConnectionByIDPath, url.PathEscape(provider), url.PathEscape(id))
 	req, err := s.client.NewRequest(ctx, http.MethodDelete, path, nil)
 	if err != nil {
 		return nil, nil, err
@@ -1943,7 +1962,7 @@ func (s *HostedAgentsServiceOp) ReconnectConnection(ctx context.Context, provide
 	if id == "" {
 		return nil, nil, errors.New("hosted agents: connection id is required")
 	}
-	path := fmt.Sprintf(hostedAgentProviderConnectionReconnectPath, provider, id)
+	path := fmt.Sprintf(hostedAgentProviderConnectionReconnectPath, url.PathEscape(provider), url.PathEscape(id))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, struct{}{})
 	if err != nil {
 		return nil, nil, err
@@ -1967,7 +1986,7 @@ func (s *HostedAgentsServiceOp) ExecInSandbox(ctx context.Context, sessionID str
 	if len(body.Argv) == 0 {
 		return nil, nil, errors.New("hosted agents: argv is required")
 	}
-	path := fmt.Sprintf(hostedAgentSessionSandboxExecPath, sessionID)
+	path := fmt.Sprintf(hostedAgentSessionSandboxExecPath, url.PathEscape(sessionID))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, body)
 	if err != nil {
 		return nil, nil, err
@@ -2013,8 +2032,8 @@ func (s *HostedAgentsServiceOp) UploadWorkspace(ctx context.Context, sessionID s
 		return nil, nil, errors.New("hosted agents: body is required")
 	}
 
-	path := fmt.Sprintf(hostedAgentSessionWorkspaceUploadPath, sessionID)
-	u, err := s.client.BaseURL.Parse(path)
+	path := fmt.Sprintf(hostedAgentSessionWorkspaceUploadPath, url.PathEscape(sessionID))
+	u, err := resolveRequestURL(s.client.BaseURL, path)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -2059,7 +2078,7 @@ func (s *HostedAgentsServiceOp) DownloadWorkspace(ctx context.Context, sessionID
 		return nil, nil, errors.New("hosted agents: path is required")
 	}
 
-	path := fmt.Sprintf(hostedAgentSessionWorkspaceDownloadPath, sessionID)
+	path := fmt.Sprintf(hostedAgentSessionWorkspaceDownloadPath, url.PathEscape(sessionID))
 	q := url.Values{}
 	q.Set("path", input.Path)
 	if input.AsArchive {
@@ -2111,7 +2130,7 @@ func (s *HostedAgentsServiceOp) CreateWorkspaceTransfer(ctx context.Context, ses
 		return nil, nil, errors.New("hosted agents: path is required")
 	}
 
-	path := fmt.Sprintf(hostedAgentSessionWorkspaceTransfersPath, sessionID)
+	path := fmt.Sprintf(hostedAgentSessionWorkspaceTransfersPath, url.PathEscape(sessionID))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, input)
 	if err != nil {
 		return nil, nil, err
@@ -2146,7 +2165,7 @@ func (s *HostedAgentsServiceOp) CreateWorkspaceTransferPartUploadURLs(ctx contex
 		}
 	}
 
-	path := fmt.Sprintf(hostedAgentSessionWorkspaceTransferPartURLsPath, sessionID, transferID)
+	path := fmt.Sprintf(hostedAgentSessionWorkspaceTransferPartURLsPath, url.PathEscape(sessionID), url.PathEscape(transferID))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, input)
 	if err != nil {
 		return nil, nil, err
@@ -2172,7 +2191,7 @@ func (s *HostedAgentsServiceOp) CommitWorkspaceTransfer(ctx context.Context, ses
 		input = &HostedAgentWorkspaceTransferCommitRequest{}
 	}
 
-	path := fmt.Sprintf(hostedAgentSessionWorkspaceTransferCommitPath, sessionID, transferID)
+	path := fmt.Sprintf(hostedAgentSessionWorkspaceTransferCommitPath, url.PathEscape(sessionID), url.PathEscape(transferID))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, input)
 	if err != nil {
 		return nil, nil, err
@@ -2196,7 +2215,7 @@ func (s *HostedAgentsServiceOp) GetWorkspaceTransfer(ctx context.Context, sessio
 		return nil, nil, errors.New("hosted agents: transfer id is required")
 	}
 
-	path := fmt.Sprintf(hostedAgentSessionWorkspaceTransferByIDPath, sessionID, transferID)
+	path := fmt.Sprintf(hostedAgentSessionWorkspaceTransferByIDPath, url.PathEscape(sessionID), url.PathEscape(transferID))
 	req, err := s.client.NewRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return nil, nil, err
@@ -2221,7 +2240,7 @@ func (s *HostedAgentsServiceOp) CancelWorkspaceTransfer(ctx context.Context, ses
 		input = &HostedAgentWorkspaceTransferCancelRequest{}
 	}
 
-	path := fmt.Sprintf(hostedAgentSessionWorkspaceTransferCancelPath, sessionID, transferID)
+	path := fmt.Sprintf(hostedAgentSessionWorkspaceTransferCancelPath, url.PathEscape(sessionID), url.PathEscape(transferID))
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, input)
 	if err != nil {
 		return nil, nil, err

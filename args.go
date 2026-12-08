@@ -803,6 +803,27 @@ const (
 	// ArgInsightsPerPage is the page size for an Insights list operation.
 	ArgInsightsPerPage = "per-page"
 
+	// ArgInsightsEndpoint is an Insights log-export destination HTTPS endpoint.
+	ArgInsightsEndpoint = "endpoint"
+
+	// ArgInsightsEnabled filters or sets whether an Insights resource is enabled.
+	ArgInsightsEnabled = "enabled"
+
+	// ArgInsightsHeader is a non-secret log-export header in name=value form.
+	ArgInsightsHeader = "header"
+
+	// ArgInsightsHeaderSecret is a secret log-export header in name=value form.
+	ArgInsightsHeaderSecret = "header-secret"
+
+	// ArgInsightsDestinationUUID is a log-export destination UUID.
+	ArgInsightsDestinationUUID = "destination-uuid"
+
+	// ArgInsightsSort selects the field used to sort Insights list results.
+	ArgInsightsSort = "sort"
+
+	// ArgInsightsSortDirection selects the Insights list sort direction.
+	ArgInsightsSortDirection = "sort-direction"
+
 	// Security Args
 
 	// ArgSecurityScanResources are the resources to scan.
@@ -966,6 +987,10 @@ const (
 	// ArgAgentName is the name of the agent.
 	ArgAgentName = "name"
 
+	// ArgAgentKeepWarm exempts a session from idle auto-pause, or ends the
+	// exemption when set to false.
+	ArgAgentKeepWarm = "keep-warm"
+
 	// ArgAgentSpec is the path to an agent spec file.
 	ArgAgentSpec = "spec"
 
@@ -1113,6 +1138,14 @@ const (
 
 	// ArgAgentTriggerTimezone is the IANA timezone for kind=cron.
 	ArgAgentTriggerTimezone = "timezone"
+
+	// ArgAgentStrict makes manifest validation treat warnings as errors.
+	ArgAgentStrict = "strict"
+
+	// ArgAgentAllowUnknownFields downgrades the "did you mean" near-miss errors
+	// for unknown manifest fields to warnings, so a field newer than this doctl
+	// does not block the command.
+	ArgAgentAllowUnknownFields = "allow-unknown-fields"
 
 	// ArgAgentFromConfig names an existing Agent Config, by ID or by name, to
 	// create a session from. Spelled to sit beside --from-checkpoint rather
@@ -1317,8 +1350,6 @@ const (
 	ArgHarborMaxRetries = "max-retries"
 	// ArgHarborIdempotencyKey makes a retried job submission return the original job.
 	ArgHarborIdempotencyKey = "idempotency-key"
-	// ArgHarborDryRun validates a job without starting it.
-	ArgHarborDryRun = "dry-run"
 	// ArgHarborJobConfig is a Harbor job file in YAML or JSON. -c is doctl's
 	// own config file, so the job file cannot use that flag.
 	ArgHarborJobConfig = "job-config"

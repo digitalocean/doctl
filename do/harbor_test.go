@@ -77,7 +77,7 @@ func TestHarborServiceRequests(t *testing.T) {
 	assert.Equal(t, int64(42), link.SizeBytes)
 	require.NotNil(t, link.ExpiresAt)
 
-	assert.Equal(t, `POST /v1/eval-harness/jobs key-1 {"job_name":"nightly","datasets":[{"name":"ds","task_names":["t"]}],"agents":[{"name":"codex","model_name":"m"}],"n_attempts":3,"n_concurrent_trials":4,"retry":{"max_retries":1},"dry_run":false}`+"\n", got[0])
+	assert.Equal(t, `POST /v1/eval-harness/jobs key-1 {"job_name":"nightly","datasets":[{"name":"ds","task_names":["t"]}],"agents":[{"name":"codex","model_name":"m"}],"n_attempts":3,"n_concurrent_trials":4,"retry":{"max_retries":1}}`+"\n", got[0])
 }
 
 func TestHarborServiceListPaginates(t *testing.T) {
@@ -131,6 +131,38 @@ func TestHarborServiceListJobs(t *testing.T) {
 		"/v1/eval-harness/jobs?limit=100&status=successful",
 		"/v1/eval-harness/jobs?limit=100&page_token=next&status=successful",
 	}, uris)
+}
+
+func TestHarborDatasetDecodesErrorAndFindings(t *testing.T) {
+	const failed = `{"name":"broken","status":"failed","error":"dataset.toml: name is required","findings":[{"rule":"dataset-name","severity":"error","file":"dataset.toml","message":"name is required"}]}`
+	svc := newHarborTestService(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/eval-harness/datasets":
+			fmt.Fprintf(w, `{"datasets":[%s,{"name":"ready","status":"ready"}]}`, failed)
+		case "/v1/eval-harness/datasets/broken":
+			fmt.Fprintf(w, `{"dataset":%s}`, failed)
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	})
+
+	listed, err := svc.ListDatasets("")
+	require.NoError(t, err)
+	require.Len(t, listed, 2)
+	assert.Equal(t, "broken", listed[0].Name)
+	assert.Equal(t, "dataset.toml: name is required", listed[0].Error)
+	require.Len(t, listed[0].Findings, 1)
+	assert.Equal(t, "dataset-name", listed[0].Findings[0].Rule)
+	assert.Equal(t, "dataset.toml", listed[0].Findings[0].File)
+	assert.Equal(t, "name is required", listed[0].Findings[0].Message)
+	assert.Empty(t, listed[1].Error)
+	assert.Empty(t, listed[1].Findings)
+
+	got, err := svc.GetDataset("broken")
+	require.NoError(t, err)
+	assert.Equal(t, listed[0].Error, got.Error)
+	assert.Equal(t, listed[0].Findings, got.Findings)
 }
 
 func TestHarborServiceDatasetListAndArchive(t *testing.T) {

@@ -413,6 +413,27 @@ func TestRunAgentsCreate_DryRunExpandsEnv(t *testing.T) {
 	})
 }
 
+func TestRunAgentsCreate_DryRunRejectsSecretOutsideSlot(t *testing.T) {
+	const slot = "DOCTL_DRYRUN_SECRET_SLOT"
+	t.Setenv(slot, "ENVIRONMENT-VALUE")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "agents.yaml")
+	require.NoError(t, os.WriteFile(path,
+		[]byte("name: demo\nagent: opencode\npermissions:\n  default: deny\nenv:\n  ALIAS: ${"+slot+"}\n"), 0o644))
+
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Out = io.Discard
+		config.Args = []string{path}
+		config.Doit.Set(config.NS, doctl.ArgAgentSecret, []string{slot + "=from-the-flag"})
+		config.Doit.Set(config.NS, doctl.ArgAgentDryRun, true)
+
+		err := RunAgentsCreate(config)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), slot)
+		assert.Contains(t, err.Error(), "outside its own slot")
+	})
+}
+
 // The reason --dry-run exists: a working --harness invocation can be promoted
 // into a durable Agent Config without anyone hand-writing YAML, and without a
 // manifest ever touching disk. Redaction is what makes the pipe safe, so the
@@ -467,9 +488,56 @@ func TestDryRunOutputPipesIntoConfigCreate(t *testing.T) {
 	})
 }
 
-// The redacted placeholder is what makes the pipe safe, but it is also a
-// plausible-looking string, so forgetting --secret on the receiving end must not
-// quietly store "REDACTED" as the credential and fail later inside a sandbox.
+// --secret fills its own slot only; an env alias must not expand it (VULN-5937).
+func TestRunAgentsConfigCreate_SecretIsNotExpandedIntoEnvAlias(t *testing.T) {
+	const slot = "DOCTL_TEST_SCOPED_SLOT"
+	// Exported too: position, not missingness, is what refuses it.
+	t.Setenv(slot, "ENVIRONMENT-VALUE-NOT-THE-SECRET")
+
+	dir := t.TempDir()
+	specPath := filepath.Join(dir, "agents.yaml")
+	require.NoError(t, os.WriteFile(specPath, []byte(
+		"name: alias\nagent: opencode\npermissions:\n  default: deny\nenv:\n  OTHER_KEY: ${"+slot+"}\n"), 0o644))
+
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		// No CreateAgentConfig expectation: refused before any request.
+		config.Out = io.Discard
+		config.Doit.Set(config.NS, doctl.ArgAgentSpec, specPath)
+		config.Doit.Set(config.NS, doctl.ArgAgentName, "alias")
+		config.Doit.Set(config.NS, doctl.ArgAgentSecret, []string{slot + "=SCOPED-SECRET-DO-NOT-UPLOAD"})
+
+		err := RunAgentsConfigCreate(config)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), slot)
+	})
+}
+
+// The own-slot exception still works: `${NAME}` in its slot resolves from env.
+func TestRunAgentsConfigCreate_SecretSlotStillExpandsFromEnv(t *testing.T) {
+	const slot = "DOCTL_TEST_OWN_SLOT"
+	t.Setenv(slot, "sk-from-env")
+
+	dir := t.TempDir()
+	specPath := filepath.Join(dir, "agents.yaml")
+	require.NoError(t, os.WriteFile(specPath, []byte(
+		"name: own-slot\nagent: opencode\npermissions:\n  default: deny\nsecrets:\n  "+slot+": ${"+slot+"}\n"), 0o644))
+
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		tm.hostedAgents.EXPECT().
+			CreateAgentConfig(gomock.Any(), gomock.Any()).
+			DoAndReturn(func(req *godo.HostedAgentConfigCreateRequest, _ bool) (*godo.HostedAgentConfig, error) {
+				assert.Contains(t, req.ManifestYAML, slot+": sk-from-env")
+				assert.NotContains(t, req.ManifestYAML, "${"+slot+"}")
+				return &godo.HostedAgentConfig{ID: "cfg_own_slot", Name: "own-slot"}, nil
+			})
+		config.Out = io.Discard
+		config.Doit.Set(config.NS, doctl.ArgAgentSpec, specPath)
+		config.Doit.Set(config.NS, doctl.ArgAgentName, "own-slot")
+		require.NoError(t, RunAgentsConfigCreate(config))
+	})
+}
+
+// Forgetting --secret must not store the "REDACTED" placeholder as the credential.
 func TestRedactedSecretIsRejectedInsteadOfStored(t *testing.T) {
 	dir := t.TempDir()
 	specPath := filepath.Join(dir, "agents.yaml")

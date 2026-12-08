@@ -64,6 +64,8 @@ func AgentTriggers() *Command {
 	AddStringFlag(cmdCreate, doctl.ArgAgentSpec, "", "", "Path to agents.yaml manifest for session-mode=fresh (\"-\" reads stdin). ${VAR} references are resolved from the local environment at create time and stored expanded.")
 	AddStringFlag(cmdCreate, doctl.ArgAgentFromConfig, "", "", "Name or ID of an existing Agent Config to use as the session template for session-mode=fresh, instead of --spec. Its manifest is copied into this trigger as stored; ${VAR} references are not resolved from the local environment (unlike --spec).")
 	AddStringSliceFlag(cmdCreate, doctl.ArgAgentSecret, "", nil, agentSecretFlagDesc)
+	AddBoolFlag(cmdCreate, doctl.ArgAgentStrict, "", false, agentStrictFlagDesc)
+	AddBoolFlag(cmdCreate, doctl.ArgAgentAllowUnknownFields, "", false, agentAllowUnknownFlagDesc)
 	AddStringFlag(cmdCreate, doctl.ArgAgentTriggerBoundSessionID, "", "", "Paused session ID for session-mode=reuse")
 	cmdCreate.MarkFlagsMutuallyExclusive(doctl.ArgAgentSpec, doctl.ArgAgentFromConfig)
 	AddStringFlag(cmdCreate, doctl.ArgAgentTriggerProvider, "", "", "Webhook provider (github|gitlab|custom); default custom")
@@ -91,6 +93,8 @@ func AgentTriggers() *Command {
 	AddStringFlag(cmdUpdate, doctl.ArgAgentSpec, "", "", "Updated agents.yaml manifest for fresh triggers (\"-\" reads stdin). ${VAR} references are resolved from the local environment at update time and stored expanded.")
 	AddStringFlag(cmdUpdate, doctl.ArgAgentFromConfig, "", "", "Name or ID of an existing Agent Config whose manifest becomes this trigger's session template, instead of --spec. Copied as stored; ${VAR} references are not resolved from the local environment (unlike --spec).")
 	AddStringSliceFlag(cmdUpdate, doctl.ArgAgentSecret, "", nil, agentSecretFlagDesc)
+	AddBoolFlag(cmdUpdate, doctl.ArgAgentStrict, "", false, agentStrictFlagDesc)
+	AddBoolFlag(cmdUpdate, doctl.ArgAgentAllowUnknownFields, "", false, agentAllowUnknownFlagDesc)
 	AddStringFlag(cmdUpdate, doctl.ArgAgentTriggerBoundSessionID, "", "", "Updated bound session ID for reuse triggers")
 	cmdUpdate.MarkFlagsMutuallyExclusive(doctl.ArgAgentSpec, doctl.ArgAgentFromConfig)
 	AddStringFlag(cmdUpdate, doctl.ArgAgentTriggerCronExpr, "", "", "Updated cron expression")
@@ -672,6 +676,9 @@ func agentTriggerCreateRequest(c *CmdConfig) (*godo.HostedAgentTriggerCreateRequ
 		}
 		req.SessionTemplate = string(manifest)
 	case godo.HostedAgentTriggerSessionModeReuse:
+		if err := rejectManifestFlags(c, fmt.Sprintf("only applies to --%s=fresh; a reuse trigger has no manifest to check", doctl.ArgAgentTriggerSessionMode)); err != nil {
+			return nil, err
+		}
 		bound, err := c.Doit.GetString(c.NS, doctl.ArgAgentTriggerBoundSessionID)
 		if err != nil {
 			return nil, err
@@ -749,11 +756,18 @@ func agentTriggerSessionTemplate(c *CmdConfig) ([]byte, error) {
 		if len(secrets) > 0 {
 			return nil, fmt.Errorf("--%s needs a session template to inject into; pass --%s or --%s", doctl.ArgAgentSecret, doctl.ArgAgentSpec, doctl.ArgAgentFromConfig)
 		}
+		if err := rejectManifestFlags(c, fmt.Sprintf("needs a manifest to check; pass --%s", doctl.ArgAgentSpec)); err != nil {
+			return nil, err
+		}
 		return nil, nil
 	}
 
 	var manifest []byte
+	origin := manifestFromOperator
 	if configRef != "" {
+		if err := rejectManifestFlagsWithFromConfig(c); err != nil {
+			return nil, err
+		}
 		configID, err := resolveConfigRef(c.HostedAgents(), configRef)
 		if err != nil {
 			return nil, err
@@ -765,22 +779,37 @@ func agentTriggerSessionTemplate(c *CmdConfig) ([]byte, error) {
 		if cfg == nil || len(bytes.TrimSpace(cfg.Manifest)) == 0 {
 			return nil, fmt.Errorf("agent config %s has no manifest to copy into this trigger", configRef)
 		}
-		// JSON/YAML both accepted; do not expand ${VAR} from local env.
+		// The shared step leaves a server-held manifest exactly as stored.
 		manifest = cfg.Manifest
+		origin = manifestFromServer
 	} else {
-		manifest, err = readManifest(os.Stdin, specPath)
+		manifest, err = readManifestBytes(os.Stdin, specPath)
 		if err != nil {
 			return nil, err
 		}
 	}
 
+	// Same order as config create: inject first so the slot rule sees --secret
+	// names, then expand (server-origin manifests stay as stored).
 	if manifest, err = injectManifestSecrets(manifest, secrets); err != nil {
+		return nil, err
+	}
+	manifest = dropEnvKeysCoveredBySecrets(manifest)
+	manifest, err = expandManifestEnvCollect(manifest, origin, os.LookupEnv)
+	if err != nil {
 		return nil, err
 	}
 	if err := rejectRedactedSecrets(manifest); err != nil {
 		return nil, err
 	}
-	if err := reportAgentManifestValidation(validateAgentManifest(manifest)); err != nil {
+	// A --from-config manifest is the server's stored copy. Its field names
+	// came back from the server and the user cannot edit them, so the
+	// unknown-field pass is skipped.
+	v := validateAgentManifestOpts(manifest, configRef == "")
+	if err := applyManifestFlags(c, v); err != nil {
+		return nil, err
+	}
+	if err := reportAgentManifestValidation(v); err != nil {
 		return nil, err
 	}
 	return manifest, nil

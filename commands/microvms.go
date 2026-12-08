@@ -83,6 +83,11 @@ func MicroVM() *Command {
 		"Memory in MiB (required for `--oci-ref`; optional for `--checkpoint-id`)")
 	AddStringFlag(cmdMicroVMCreate, "oci-ref", "", "",
 		"OCI reference for the workload container (mutually exclusive with `--checkpoint-id`)")
+	AddStringFlag(cmdMicroVMCreate, "registry-credential", "", "",
+		"The login for a private `--oci-ref` image in a registry other than DigitalOcean Container Registry, in `USERNAME=PASSWORD` form. "+
+			"`USERNAME=-` reads the password from stdin and `USERNAME=@path` reads it from a file, so the password stays out of shell history "+
+			"(e.g. `aws ecr get-login-password | doctl compute microvm create ... --registry-credential AWS=-`). "+
+			"The login is used for the one image pull during create and is not stored after it. Only valid with `--oci-ref`.")
 	AddStringFlag(cmdMicroVMCreate, "checkpoint-id", "", "",
 		"Checkpoint UUID to restore (mutually exclusive with `--oci-ref`)")
 	AddStringFlag(cmdMicroVMCreate, "networking", "", "",
@@ -113,6 +118,12 @@ func MicroVM() *Command {
 		"What to do with a destination no `--egress-allow` rule matches: `deny` or `allow`. Defaults to `deny` when an egress policy is set")
 	AddBoolFlag(cmdMicroVMCreate, "ingress", "", true,
 		"Whether to create the MicroVM with a default public URL. Pass `--ingress=false` to create it without one; URLs can be added later with `doctl compute microvm url add`.")
+	AddStringArrayFlag(cmdMicroVMCreate, "entrypoint", "", []string{},
+		"Replace the image ENTRYPOINT, one argv element per flag (e.g. `--entrypoint /bin/sh --entrypoint=-c`). Commas are kept. "+
+			"Without `--command`, the image CMD is also dropped. Only valid with `--oci-ref`; fixed at create. Not for secrets: use `--env`.")
+	AddStringArrayFlag(cmdMicroVMCreate, "command", "", []string{},
+		"Replace the image CMD, the arguments passed to the entrypoint, one argv element per flag. Commas are kept. "+
+			"Only valid with `--oci-ref`; fixed at create. Not for secrets: use `--env`.")
 
 	cmdMicroVMUpdate := CmdBuilder(cmd, RunMicroVMUpdate, "update <microvm-id>",
 		"Update a MicroVM's name, tags, or auto-pause idle timeout",
@@ -415,6 +426,13 @@ func RunMicroVMCreate(c *CmdConfig) error {
 	if (ociRef == "") == (checkpointID == "") {
 		return fmt.Errorf("exactly one of --oci-ref or --checkpoint-id is required")
 	}
+	registryCredential, err := c.Doit.GetString(c.NS, "registry-credential")
+	if err != nil {
+		return err
+	}
+	if registryCredential != "" && ociRef == "" {
+		return fmt.Errorf("--registry-credential is only valid with --oci-ref; a checkpoint restore does not pull the image")
+	}
 
 	region, err := c.Doit.GetString(c.NS, doctl.ArgRegionSlug)
 	if err != nil {
@@ -480,8 +498,25 @@ func RunMicroVMCreate(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
+	entrypoint, err := getInsightsStringArray(c, "entrypoint")
+	if err != nil {
+		return err
+	}
+	command, err := getInsightsStringArray(c, "command")
+	if err != nil {
+		return err
+	}
+	if ociRef == "" && (len(entrypoint) > 0 || len(command) > 0) {
+		return fmt.Errorf("--entrypoint and --command are only valid with --oci-ref; a checkpoint restore keeps the origin's")
+	}
 
 	req := &godo.MicroVMCreateRequest{Name: name}
+	if len(entrypoint) > 0 {
+		req.Entrypoint = entrypoint
+	}
+	if len(command) > 0 {
+		req.Command = command
+	}
 	if ociRef != "" {
 		if region == "" {
 			return fmt.Errorf("--region is required when creating from --oci-ref")
@@ -492,6 +527,13 @@ func RunMicroVMCreate(c *CmdConfig) error {
 		req.Region = region
 		req.Size = &godo.MicroVMSizeRequest{CPU: uint32(cpu), Memory: uint32(memory)}
 		req.Source = &godo.MicroVMSource{OCIRef: ociRef}
+		if registryCredential != "" {
+			cred, err := parseRegistryCredential(registryCredential)
+			if err != nil {
+				return err
+			}
+			req.Source.RegistryCredential = cred
+		}
 	} else {
 		// Checkpoint restore: leave region/size/environment unset so the API
 		// inherits them (api-v2 C6), unless the caller overrides.
@@ -1277,6 +1319,24 @@ func parseEnvPairs(pairs []string) (map[string]string, error) {
 		out[key] = value
 	}
 	return out, nil
+}
+
+// parseRegistryCredential turns --registry-credential USERNAME=PASSWORD into a
+// registry login. The password can be "-" (stdin) or "@path" (a file). The
+// errors never include the flag value, because it holds the password.
+func parseRegistryCredential(s string) (*godo.MicroVMRegistryCredential, error) {
+	username, password, ok := strings.Cut(s, "=")
+	if !ok || username == "" {
+		return nil, fmt.Errorf("invalid --registry-credential value: expected USERNAME=PASSWORD")
+	}
+	password, err := resolveKeyValueInput(password)
+	if err != nil {
+		return nil, fmt.Errorf("--registry-credential: could not read the password: %w", err)
+	}
+	if password == "" {
+		return nil, fmt.Errorf("invalid --registry-credential value: the password is empty")
+	}
+	return &godo.MicroVMRegistryCredential{Username: username, Password: password}, nil
 }
 
 // buildEgressPolicy turns --egress-allow and --egress-default-action into an

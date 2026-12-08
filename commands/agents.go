@@ -517,6 +517,8 @@ func Agents() *Command {
 		agentsValidateHelpMD,
 		Writer, agentsNS()...)
 	AddStringFlag(cmdValidate, doctl.ArgAgentSpec, "f", "", `Path to an agent manifest in YAML or JSON (flat or legacy envelope), equivalently given as a positional argument or --file. Defaults to ./agents.yaml when present. Set to "-" to read from stdin.`)
+	AddBoolFlag(cmdValidate, doctl.ArgAgentStrict, "", false, agentStrictFlagDesc)
+	AddBoolFlag(cmdValidate, doctl.ArgAgentAllowUnknownFields, "", false, agentAllowUnknownFlagDesc)
 	acceptFileAliasFor(cmdValidate)
 	cmdValidate.Example = agentCLI + ` validate; ` + agentCLI + ` validate agent.yaml`
 
@@ -557,7 +559,7 @@ func Agents() *Command {
 	AddStringFlag(cmdList, doctl.ArgAgentStatus, "", "", "Filter by session status (e.g. SESSION_STATUS_READY, SESSION_STATUS_DESTROYED)")
 	AddStringFlag(cmdList, doctl.ArgAgentName, "", "", "Filter by session name")
 	AddStringFlag(cmdList, doctl.ArgAgentParentSessionID, "", "", "Filter to forked children of this parent session ID or name")
-	AddStringFlag(cmdList, doctl.ArgAgentPausedBy, "", "", "Filter to paused sessions with this pause reason (zero-balance, idle, manual). Implies --status SESSION_STATUS_PAUSED. The API has no pause-reason filter, so this is applied to each returned page: a page can come back empty while later pages still hold matches.")
+	AddStringFlag(cmdList, doctl.ArgAgentPausedBy, "", "", "Filter to paused sessions with this pause reason: zero-balance (paused by the prepayment gate), idle, or manual. Implies --status SESSION_STATUS_PAUSED. The API has no pause-reason filter, so this is applied to each returned page: a page can come back empty while later pages still hold matches.")
 	cmdList.Example = agentCLI + ` list --page-size 10 --status SESSION_STATUS_READY; ` + agentCLI + ` list --name demo-agent; ` + agentCLI + ` list --parent-session-id sess_abc123; ` + agentCLI + ` list --paused-by zero-balance`
 
 	CmdBuilder(cmd, RunAgentsShow, "show <session>",
@@ -611,12 +613,16 @@ func Agents() *Command {
 		Writer, agentsNS(
 			displayerType(&displayers.HostedAgentSession{}))...)
 	AddBoolFlag(cmdUpdate, doctl.ArgAgentResumeOnTopoff, "", false, agentResumeOnTopoffFlagDesc)
-	AddStringFlag(cmdUpdate, doctl.ArgAgentSpec, "f", "", `Path to a partial manifest (YAML) holding only the sections to change: tools, env, secrets, egress, permissions, skills. Absent sections are untouched; "tools" is the full replacement list, "env" and "secrets" are full sets (a key left out is removed), "egress" replaces allow_hosts and allow_ips (the VPC cannot change), "permissions" is the full policy (a rule left out is removed, {} removes the policy unless it holds a rule the agent can't change; what can change depends on the agent, see the command help), and "skills" is the full skill list ([] removes every skill; claude-code, codex and opencode only). Equivalently --file. Set to "-" to read from stdin. ${VAR} references are resolved from the local environment. Mutually exclusive with --resume-on-topoff.`)
+	AddStringFlag(cmdUpdate, doctl.ArgAgentName, "", "", agentRenameFlagDesc)
+	AddBoolFlag(cmdUpdate, doctl.ArgAgentKeepWarm, "", false, agentKeepWarmFlagDesc)
+	AddStringFlag(cmdUpdate, doctl.ArgAgentSpec, "f", "", `Path to a partial manifest (YAML) holding only the sections to change: tools, env, secrets, egress, permissions, skills. Absent sections are untouched; "tools" is the full replacement list, "env" and "secrets" are full sets (a key left out is removed), "egress" replaces allow_hosts and allow_ips (the VPC cannot change), "permissions" is the full policy (a rule left out is removed, {} removes the policy unless it holds a rule the agent can't change; what can change depends on the agent, see the command help), and "skills" is the full skill list ([] removes every skill; claude-code, codex and opencode only). Equivalently --file. Set to "-" to read from stdin. ${VAR} references are resolved from the local environment. Mutually exclusive with --resume-on-topoff, --name and --keep-warm.`)
 	acceptFileAliasFor(cmdUpdate)
 	AddIntFlag(cmdUpdate, doctl.ArgAgentWaitTimeout, "", 300, "Maximum seconds to wait for a config update to finish (0 uses the default). Only used with --spec. Ignored with -o json.")
 	AddBoolFlag(cmdUpdate, doctl.ArgAgentNoWait, "", false, "With --spec, return once the config update is accepted instead of waiting for it to finish. Implied by -o json.")
 	cmdUpdate.MarkFlagsMutuallyExclusive(doctl.ArgAgentSpec, doctl.ArgAgentResumeOnTopoff)
-	cmdUpdate.Example = agentCLI + ` update my-session --resume-on-topoff; ` + agentCLI + ` update sess_abc123 --resume-on-topoff=false; ` + agentCLI + ` update my-session --spec tools.yaml; ` + agentCLI + ` update my-session --file - < tools.yaml`
+	cmdUpdate.MarkFlagsMutuallyExclusive(doctl.ArgAgentSpec, doctl.ArgAgentName)
+	cmdUpdate.MarkFlagsMutuallyExclusive(doctl.ArgAgentSpec, doctl.ArgAgentKeepWarm)
+	cmdUpdate.Example = agentCLI + ` update my-session --resume-on-topoff; ` + agentCLI + ` update sess_abc123 --resume-on-topoff=false; ` + agentCLI + ` update my-session --name my-refactor-session; ` + agentCLI + ` update my-session --keep-warm=false; ` + agentCLI + ` update my-session --spec tools.yaml; ` + agentCLI + ` update my-session --file - < tools.yaml`
 
 	cmdUpload := CmdBuilder(cmd, RunAgentsUpload, "upload <session>",
 		"Upload a file into a session workspace",
@@ -635,6 +641,8 @@ func Agents() *Command {
 	AddStringFlag(cmdDownload, doctl.ArgAgentWorkspacePath, "", "", "Source path inside the workspace root (/workspace)", requiredOpt())
 	AddStringFlag(cmdDownload, doctl.ArgAgentSaveTo, "", "", "Local file path to write the download to", requiredOpt())
 	AddBoolFlag(cmdDownload, doctl.ArgAgentArchive, "", false, "Tar-stream the directory at the source path")
+	// upload names the local path --local-file; accept the same word here.
+	acceptFlagAlias(cmdDownload, doctl.ArgAgentLocalFile, doctl.ArgAgentSaveTo)
 	cmdDownload.Example = `doctl harness-runtime download sess_abc123 --workspace-path src/main.go --save-to ./main.go`
 
 	cmdExec := CmdBuilder(cmd, RunAgentsExec, "exec <session> -- <command> [args...]",
@@ -706,7 +714,7 @@ Where sessions have no public URL yet (the command says so), `+"`"+agentCLI+` po
 	cmdCanvas.Example = agentCLI + ` canvas my-session --open`
 
 	cmdBalance := CmdBuilder(cmd, RunAgentsBalance, "balance",
-		"Show your team's prepayment balance and gate status",
+		"Show your team's prepayment balance, credit, and prepay-flow status",
 		agentsBalanceHelpMD,
 		Writer, agentsNS(
 			displayerType(&displayers.HarnessPrepayBalance{}))...)
@@ -721,6 +729,7 @@ Where sessions have no public URL yet (the command says so), `+"`"+agentCLI+` po
 	cmd.AddCommand(AgentRegions())
 	cmd.AddCommand(AgentTemplates())
 	cmd.AddCommand(AgentFiles())
+	cmd.AddCommand(AgentMarketplace())
 
 	requireAgentSubcommand(cmd)
 	cmd.Command.SetHelpFunc(agentsStyledHelpFunc)
@@ -730,7 +739,7 @@ Where sessions have no public URL yet (the command says so), `+"`"+agentCLI+` po
 
 // agentSecretFlagDesc is shared by every command that injects tenant secrets
 // into a manifest, so the grammar is documented identically everywhere.
-const agentSecretFlagDesc = "Tenant secret as NAME=VALUE, injected into the manifest's secret slots (overriding a value declared in the file). " +
+const agentSecretFlagDesc = "Tenant secret as NAME=VALUE, injected into the manifest's secret slots only; a ${NAME} reference outside its own slot is refused. " +
 	"Repeatable. NAME=@path reads the value from a file and NAME=- reads it from stdin, so a credential need not appear in shell history or in checked-in YAML."
 
 // addAgentCreationFlags registers the flags that describe *what session to
@@ -746,7 +755,7 @@ func addAgentCreationFlags(cmd *Command) {
 	AddStringFlag(cmd, doctl.ArgAgentSpec, "f", "", `Path to an agent manifest in YAML or JSON, equivalently given as a positional argument or --file. Defaults to ./agents.yaml when present. Prefer flat format (top-level name + harness), e.g. "name: my-session\nharness: opencode"; agent is the original name of harness and still works. Legacy apiVersion/kind/metadata/spec envelopes still work. Set to "-" to read from stdin. ${VAR} references are resolved from the local environment. Mutually exclusive with --harness and --from-config.`)
 	acceptFileAliasFor(cmd)
 	AddStringFlag(cmd, doctl.ArgAgentFromConfig, "", "", "Name or ID of an existing Agent Config to create the session from. Requires --name. Mutually exclusive with --harness and --spec.")
-	AddStringFlag(cmd, doctl.ArgAgentRepo, "", "", "GitHub repository to clone into the workspace (https://github.com/org/repo or org/repo). Only with --harness or --spec.")
+	AddStringFlag(cmd, doctl.ArgAgentRepo, "", "", "GitHub repository (https://github.com/org/repo or org/repo). Cloned into /workspace/<repo> once the session is ready, before --prompt is sent. Public repositories need nothing else. A private repository needs GitHub connected (doctl harness-runtime auth github) and "+githubTokenOptIn+", which gives the session, and so the agent, your GitHub token as GITHUB_TOKEN; the agent can also push with it. Only with --harness or --spec.")
 	AddStringFlag(cmd, doctl.ArgAgentTriggerPrompt, "", "", "Initial prompt to send once the session is ready")
 	AddStringFlag(cmd, doctl.ArgAgentName, "", "", "Name for the new session. On flat manifests sets top-level name; on legacy envelopes sets metadata.name. If omitted, the server auto-generates a name. Must be unique among your team's active sessions. Required with --from-config.")
 	AddStringSliceFlag(cmd, doctl.ArgAgentSecret, "", nil, agentSecretFlagDesc)
@@ -756,7 +765,15 @@ func addAgentCreationFlags(cmd *Command) {
 	AddIntFlag(cmd, doctl.ArgAgentWaitTimeout, "", 300, "Maximum seconds to wait for the session to become ready (0 uses the default). Ignored with -o json unless --prompt is also set.")
 	AddBoolFlag(cmd, doctl.ArgAgentResumeOnTopoff, "", false, agentResumeOnTopoffFlagDesc)
 	AddStringFlag(cmd, doctl.ArgAgentWorkspace, "", "", agentWorkspaceFlagDesc)
+	AddBoolFlag(cmd, doctl.ArgAgentStrict, "", false, agentStrictFlagDesc)
+	AddBoolFlag(cmd, doctl.ArgAgentAllowUnknownFields, "", false, agentAllowUnknownFlagDesc)
 }
+
+// agentStrictFlagDesc is the one description of --strict for every command that
+// validates a manifest.
+const agentAllowUnknownFlagDesc = "Report unknown manifest fields that look like a misspelling as warnings instead of errors, for a field newer than this doctl. Not valid with --strict or --from-config."
+
+const agentStrictFlagDesc = "Treat manifest warnings (including unknown fields) as errors. Not valid with --from-config."
 
 // defaultHarnessPermission is the tool-permission default written onto a
 // --harness manifest, and the default of --permission. It is ask, which is
@@ -811,9 +828,21 @@ const agentWorkspaceFlagDesc = "ID of a persistent workspace to keep this sessio
 // one place, because it is spending consent: every command that offers it —
 // create, config start-session, launch, update — has to describe the same
 // scope and the same way to revoke it.
-const agentResumeOnTopoffFlagDesc = "Let DigitalOcean resume this session automatically once your team's prepayment balance is topped off after a low-balance pause. " +
+const agentResumeOnTopoffFlagDesc = "Let DigitalOcean resume this session automatically once funds are added after the prepayment gate pauses it. " +
 	"Off by default and per-session (never inherited from an Agent Config or by a fork). Revoke it with --resume-on-topoff=false. " +
-	"Only a session paused for low balance whose last run was unfinished is resumed; one you paused yourself, or that idled out, stays paused."
+	"Only a session paused by the prepayment gate whose last run was unfinished is resumed; one you paused yourself, or that idled out, stays paused."
+
+// agentRenameFlagDesc documents --name on update, which is a rename rather
+// than the create flag's "name the new session".
+const agentRenameFlagDesc = "Rename the session. 1-64 letters, digits, '-', '.' and '_', starting and ending with a letter or digit, and never a UUID. " +
+	"Must be unique among your team's live sessions, and the old name stops resolving at once. " +
+	"The Agent Config the session came from keeps its own name."
+
+// agentKeepWarmFlagDesc documents the idle auto-pause exemption, which is set
+// in the manifest at create and changed here afterwards.
+const agentKeepWarmFlagDesc = "Keep this session out of idle auto-pause, whatever its manifest or agent set at create. End the exemption with --keep-warm=false, " +
+	"which starts a full idle timeout from now. Turning it on neither resumes a paused session (use '" + agentCLI + " resume') nor stops a pause already under way. " +
+	"A session created with an idle timeout cannot be kept warm."
 
 func markAgentCreationSourcesExclusive(cmd *Command) {
 	cmd.MarkFlagsMutuallyExclusive(doctl.ArgAgentHarness, doctl.ArgAgentSpec)
@@ -1082,6 +1111,13 @@ func resolveAgentCreationSource(c *CmdConfig) (*agentCreationSource, error) {
 	if configRef != "" && repo != "" {
 		return nil, fmt.Errorf("--%s cannot be used with --%s; put the repo in the Agent Config instead", doctl.ArgAgentRepo, doctl.ArgAgentFromConfig)
 	}
+	// Validate before anything is created: the name ends up in a clone URL and
+	// a path inside the sandbox.
+	if repo != "" {
+		if repo, err = normalizeHarnessRepoRef(repo); err != nil {
+			return nil, err
+		}
+	}
 	if configRef != "" && len(secrets) > 0 {
 		return nil, fmt.Errorf("--%s cannot be used with --%s; an Agent Config already holds its secret values, captured when the config was created", doctl.ArgAgentSecret, doctl.ArgAgentFromConfig)
 	}
@@ -1157,6 +1193,9 @@ func resolveAgentCreationSource(c *CmdConfig) (*agentCreationSource, error) {
 	}
 
 	if configRef != "" {
+		if err := rejectManifestFlagsWithFromConfig(c); err != nil {
+			return nil, err
+		}
 		if name == "" {
 			return nil, fmt.Errorf("--%s is required when creating from --%s", doctl.ArgAgentName, doctl.ArgAgentFromConfig)
 		}
@@ -1217,7 +1256,43 @@ func resolveAgentCreationSource(c *CmdConfig) (*agentCreationSource, error) {
 				bareSandboxAgent, flag, flag, agentCLI)
 		}
 	}
+
+	// The one place unknown manifest fields are reported for dry-run, create and
+	// launch. It runs on the raw manifest (before ${VAR} expansion) and before
+	// any API call or side effect (GitHub connect, OpenAI environment setup),
+	// and it is the only run: checkExpandedManifest, which runs the rest of the
+	// validator after expansion, skips this pass so nothing is reported twice.
+	strict, allowUnknown, err := agentManifestStrictness(c)
+	if err != nil {
+		return nil, err
+	}
+	earlyWarnings, err := earlyUnknownKeyCheck(raw, strict, allowUnknown)
+	printAgentManifestWarnings(os.Stderr, earlyWarnings)
+	if err != nil {
+		return nil, err
+	}
 	return src, nil
+}
+
+// rejectManifestFlagsWithFromConfig fails when --strict or
+// --allow-unknown-fields is given with --from-config. The config's stored
+// manifest was validated when the config was created, and the user cannot edit
+// it, so neither flag has anything to act on.
+func rejectManifestFlagsWithFromConfig(c *CmdConfig) error {
+	return rejectManifestFlags(c, fmt.Sprintf("cannot be used with --%s; an Agent Config's manifest was validated when the config was created", doctl.ArgAgentFromConfig))
+}
+
+// rejectManifestFlags fails when --strict or --allow-unknown-fields is given
+// where there is no manifest for it to check, so the flag is never silently
+// ignored. An explicit --flag=false asks for nothing and passes. why completes
+// the message after "--<flag> ".
+func rejectManifestFlags(c *CmdConfig, why string) error {
+	for _, flag := range []string{doctl.ArgAgentStrict, doctl.ArgAgentAllowUnknownFields} {
+		if on, _ := c.Doit.GetBool(c.NS, flag); on {
+			return fmt.Errorf("--%s %s", flag, why)
+		}
+	}
+	return nil
 }
 
 // noteIgnoredVendorKey says, once, that a vendor key exported in the shell is
@@ -1275,8 +1350,11 @@ func agentSourcesExclusiveErr() error {
 // `launch` differ only in what they do with the session afterwards.
 func createAgentSession(c *CmdConfig, src *agentCreationSource, prog *creationProgress) (*do.HostedAgentSession, error) {
 	if src.repo != "" {
-		if err := maybeOfferGitHubAuth(c); err != nil {
-			return nil, err
+		warnPromptBeforeClone(src)
+		if manifestSecretValues(src.manifest)[githubTokenSecret] == githubOAuthRef {
+			if err := ensureGitHubConnected(c); err != nil {
+				return nil, err
+			}
 		}
 	}
 	sess, err := createAgentSessionIn(c, src, prog)
@@ -1422,6 +1500,10 @@ func RunAgentsCreate(c *CmdConfig) error {
 	}
 
 	if dryRun {
+		if src.repo != "" {
+			_, dest := repoClonePaths(src.repo)
+			fmt.Fprintf(execStderr, "Would clone %s into %s once the session is ready.\n", src.repo, dest)
+		}
 		return printResolvedManifest(c, src)
 	}
 	if err := refuseUnattendedAsk(c, src, onHITL); err != nil {
@@ -1456,24 +1538,16 @@ func RunAgentsCreate(c *CmdConfig) error {
 	// which silently dropped --prompt (the session was READY, the prompt never
 	// sent). Keep the no-wait shortcut when there is nothing to deliver;
 	// otherwise wait and send, then print the row.
-	if agentStructuredOutput(c) && src.prompt == "" && onHITL == "" {
+	if agentStructuredOutput(c) && src.prompt == "" && onHITL == "" && src.repo == "" {
 		return c.Display(&displayers.HostedAgentSession{Sessions: []do.HostedAgentSession{*sess}, Single: true})
 	}
 
-	readyAt := creationClock()
-	sess, err = waitForAgentSessionReady(c, sess, prog)
+	// Wait, clone --gh-repo, then send --prompt: the order is shared with launch.
+	sess, started, err := finishSessionStart(c, sess, src, prog)
 	if err != nil {
 		return err
 	}
-	timings.Ready = creationClock().Sub(readyAt)
-
-	promptAt := creationClock()
-	if err := sendInitialPrompt(c, sess.SessionID, src); err != nil {
-		return err
-	}
-	if src.prompt != "" {
-		timings.Prompt = creationClock().Sub(promptAt)
-	}
+	timings.Ready, timings.Clone, timings.Prompt = started.Ready, started.Clone, started.Prompt
 
 	if onHITL != "" {
 		return watchSessionHeadless(c, sess.SessionID, onHITL)
@@ -1513,6 +1587,9 @@ func printResolvedManifest(c *CmdConfig, src *agentCreationSource) error {
 	// print a manifest that exists to carry it somewhere else. So an unset
 	// reference stays a ${VAR} placeholder and is reported on stderr, which
 	// keeps a typo visible without corrupting the YAML on stdout.
+	if err := rejectSecretRefsOutsideSlots(src.manifest); err != nil {
+		return err
+	}
 	var unbound []string
 	seen := map[string]bool{}
 	secrets := resolvedManifestSecretValues(src.manifest)
@@ -1553,6 +1630,10 @@ func printResolvedManifest(c *CmdConfig, src *agentCreationSource) error {
 	if src.resumeOnTopoff {
 		notice("--%s is sent as a request parameter, not written into the manifest, so it does not appear below and does not survive being piped elsewhere; pass it again on the command that creates the session",
 			doctl.ArgAgentResumeOnTopoff)
+	}
+
+	if err := checkExpandedManifest(c, manifest); err != nil {
+		return err
 	}
 
 	out := redactManifestSecrets(manifest)
@@ -1769,11 +1850,20 @@ func readManifest(stdin io.Reader, path string) ([]byte, error) {
 // file (apps, dedicated-inference); --file and -f exist because kubectl,
 // compose and planoai trained that muscle memory.
 func acceptFileAliasFor(cmd *Command) {
-	cmd.Flags().SetNormalizeFunc(func(_ *pflag.FlagSet, name string) pflag.NormalizedName {
-		if name == "file" {
-			name = doctl.ArgAgentSpec
+	acceptFlagAlias(cmd, "file", doctl.ArgAgentSpec)
+}
+
+// acceptFlagAlias makes --alias a second spelling of --canonical on cmd. The
+// alias is not registered, so help output and required-flag checks only ever
+// see the canonical flag. A flag set has one normalize function, so each call
+// wraps the previous one and a command can take several aliases.
+func acceptFlagAlias(cmd *Command, alias, canonical string) {
+	prev := cmd.Flags().GetNormalizeFunc()
+	cmd.Flags().SetNormalizeFunc(func(f *pflag.FlagSet, name string) pflag.NormalizedName {
+		if name == alias {
+			name = canonical
 		}
-		return pflag.NormalizedName(name)
+		return prev(f, name)
 	})
 }
 
@@ -1936,7 +2026,7 @@ var manifestEnvRef = regexp.MustCompile(`\$?\$\{[A-Za-z_][A-Za-z0-9_]*\}`)
 // escapes to a literal ${VAR}. Missing variables are collected interactively
 // when stdin/stdout are a TTY; otherwise they error with a clear instruction.
 func expandManifestEnv(manifest []byte) ([]byte, error) {
-	return expandManifestEnvCollect(manifest, os.LookupEnv)
+	return expandManifestEnvCollect(manifest, manifestFromOperator, os.LookupEnv)
 }
 
 func envLookupWithOverlay(overlay map[string]string) func(string) (string, bool) {
@@ -2427,15 +2517,20 @@ func RunAgentsUpdate(c *CmdConfig) error {
 	if err := rejectBoolFlagValueAsArg(c, doctl.ArgAgentResumeOnTopoff); err != nil {
 		return err
 	}
+	if err := rejectBoolFlagValueAsArg(c, doctl.ArgAgentKeepWarm); err != nil {
+		return err
+	}
 	sessionID, err := sessionIDArg(c)
 	if err != nil {
 		return err
 	}
 
 	if agentFlagChanged(c, doctl.ArgAgentSpec) {
-		if agentFlagChanged(c, doctl.ArgAgentResumeOnTopoff) {
-			return fmt.Errorf("--%s and --%s cannot be combined; run them as two updates",
-				doctl.ArgAgentSpec, doctl.ArgAgentResumeOnTopoff)
+		for _, setting := range []string{doctl.ArgAgentResumeOnTopoff, doctl.ArgAgentName, doctl.ArgAgentKeepWarm} {
+			if agentFlagChanged(c, setting) {
+				return fmt.Errorf("--%s and --%s cannot be combined; run them as two updates",
+					doctl.ArgAgentSpec, setting)
+			}
 		}
 		return runAgentsUpdateConfig(c, sessionID)
 	}
@@ -2465,6 +2560,18 @@ func RunAgentsUpdate(c *CmdConfig) error {
 			printAgentSuccess(c.Out, fmt.Sprintf("Session %s will resume automatically after a balance top-off", displaySessionRef(sess)))
 		} else {
 			printAgentSuccess(c.Out, fmt.Sprintf("Session %s will no longer resume automatically after a balance top-off", displaySessionRef(sess)))
+		}
+	}
+	if update.Name != nil {
+		printAgentSuccess(c.Out, fmt.Sprintf("Session renamed to %s", *update.Name))
+	}
+	// Same reason as the top-off line: the card says nothing about an
+	// exemption that was just turned off.
+	if update.KeepWarm != nil {
+		if *update.KeepWarm {
+			printAgentSuccess(c.Out, fmt.Sprintf("Session %s is exempt from idle auto-pause", displaySessionRef(sess)))
+		} else {
+			printAgentSuccess(c.Out, fmt.Sprintf("Session %s pauses again after its idle timeout", displaySessionRef(sess)))
 		}
 	}
 	printSessionShowCard(c.Out, sess)
@@ -2559,11 +2666,26 @@ func agentSessionUpdateRequest(c *CmdConfig) (*godo.HostedAgentSessionUpdateRequ
 		}
 		update.ResumeOnTopoff = &resumeOnTopoff
 	}
-	if update.ResumeOnTopoff == nil {
+	if c.Doit.IsSet(doctl.ArgAgentName) {
+		name, err := c.Doit.GetString(c.NS, doctl.ArgAgentName)
+		if err != nil {
+			return nil, err
+		}
+		update.Name = &name
+	}
+	if c.Doit.IsSet(doctl.ArgAgentKeepWarm) {
+		keepWarm, err := c.Doit.GetBool(c.NS, doctl.ArgAgentKeepWarm)
+		if err != nil {
+			return nil, err
+		}
+		update.KeepWarm = &keepWarm
+	}
+	if update.ResumeOnTopoff == nil && update.Name == nil && update.KeepWarm == nil {
 		// The server answers an empty body with a 400, so say what to pass
 		// instead of forwarding a request that cannot succeed.
-		return nil, fmt.Errorf("nothing to update: pass --%s (or --%s=false to revoke), or --%s to change tools, env, secrets, permissions or skills",
-			doctl.ArgAgentResumeOnTopoff, doctl.ArgAgentResumeOnTopoff, doctl.ArgAgentSpec)
+		return nil, fmt.Errorf("nothing to update: pass --%s (or --%s=false to revoke), --%s to rename the session, --%s (or --%s=false), or --%s to change tools, env, secrets, permissions or skills",
+			doctl.ArgAgentResumeOnTopoff, doctl.ArgAgentResumeOnTopoff, doctl.ArgAgentName,
+			doctl.ArgAgentKeepWarm, doctl.ArgAgentKeepWarm, doctl.ArgAgentSpec)
 	}
 	return update, nil
 }
