@@ -48,6 +48,8 @@ func addSandboxIngressCmds(parent *Command) {
 				"A sandbox can publish up to 5 of its ports, chosen at create time with `doctl sandbox create --ingress-port`.",
 		},
 	}
+	cmd.Example = "The following example publishes port 3000 when a sandbox is created: doctl sandbox create --ingress-port 3000\n\n" +
+		"The following example waits for the preview URL of that port: doctl sandbox ingress get <sandbox-id> --port 3000 --wait"
 	parent.AddCommand(cmd)
 
 	cmdGet := CmdBuilder(cmd, RunSandboxIngressGet, "get <sandbox-id>",
