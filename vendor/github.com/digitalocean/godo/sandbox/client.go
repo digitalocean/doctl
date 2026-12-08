@@ -30,18 +30,12 @@ type Config struct {
 	// APIURL is the API origin. Defaults to DIGITALOCEAN_API_URL, then
 	// https://api.digitalocean.com.
 	APIURL string
-	// Region is the Insights cell for GetMetrics. Defaults to
-	// DefaultInsightsRegion (mem1).
-	Region string
 }
 
 // Client creates and finds sandboxes.
 type Client struct {
 	// API is the underlying godo client, for anything this package does not cover.
 	API *godo.Client
-	// Region is the Insights cell for GetMetrics. Defaults to
-	// DefaultInsightsRegion when empty.
-	Region string
 }
 
 // NewClient returns a Client. A nil cfg reads the environment.
@@ -69,11 +63,7 @@ func NewClient(cfg *Config) (*Client, error) {
 		api.BaseURL = u
 	}
 	api.UserAgent = "godo-sandbox " + api.UserAgent
-	region := strings.TrimSpace(cfg.Region)
-	if region == "" {
-		region = strings.TrimSpace(os.Getenv("DIGITALOCEAN_INSIGHTS_REGION"))
-	}
-	return &Client{API: api, Region: region}, nil
+	return &Client{API: api}, nil
 }
 
 // CreateParams are the options for Create. Every field is optional.
@@ -103,6 +93,12 @@ type CreateParams struct {
 	// is available: its files appear under /workspace and outlive the sandbox.
 	// It cannot be combined with RestoreFromSnapshotID or Mounts.
 	WorkspaceID string
+	// IngressPorts are guest ports the sandbox may publish as preview URLs
+	// (see GetPreviewURL). Empty or omitted takes DefaultPreviewPorts; a
+	// non-empty list replaces them. At most 5, each 1024–65535, no
+	// duplicates. Platform ports are refused. Fixed for the life of the
+	// sandbox.
+	IngressPorts []int64
 }
 
 // Create creates a sandbox. It returns once the sandbox is running. A nil
@@ -150,6 +146,11 @@ func (c *Client) Create(ctx context.Context, params *CreateParams) (*Sandbox, er
 			return nil, errors.New("sandbox: AllowInternetAccess false cannot be combined with Network")
 		}
 	}
+	if len(params.IngressPorts) > 0 {
+		if err := checkIngressPorts(params.IngressPorts); err != nil {
+			return nil, err
+		}
+	}
 	info, _, err := c.API.Sandboxes.Create(ctx, &godo.SandboxCreateRequest{
 		Template:              template,
 		SizeSlug:              size,
@@ -159,6 +160,7 @@ func (c *Client) Create(ctx context.Context, params *CreateParams) (*Sandbox, er
 		Mounts:                params.Mounts,
 		Network:               params.Network,
 		WorkspaceID:           params.WorkspaceID,
+		IngressPorts:          params.IngressPorts,
 	})
 	if err != nil {
 		return nil, err

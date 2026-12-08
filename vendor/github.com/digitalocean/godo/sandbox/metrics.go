@@ -12,9 +12,8 @@ import (
 	"github.com/digitalocean/godo"
 )
 
-// DefaultInsightsRegion is the Insights cell used when Config.Region is empty.
-// Guest hostmetrics for this fleet are stored in mem1 today; override per call
-// or via Config.Region / DIGITALOCEAN_INSIGHTS_REGION.
+// DefaultInsightsRegion is the Insights cell GetMetrics queries.
+// Guest hostmetrics for this fleet are stored in mem1.
 const DefaultInsightsRegion = "mem1"
 
 // Metric is one E2B-shaped sandbox metrics sample.
@@ -40,9 +39,6 @@ type GetMetricsParams struct {
 	End time.Time
 	// Step is the PromQL step. Defaults to 30s (guest hostmetrics interval).
 	Step time.Duration
-	// Region is the Insights cell. Defaults to the client's Region, then
-	// DefaultInsightsRegion.
-	Region string
 }
 
 // GetMetrics returns E2B-shaped host metrics for this sandbox from Insights
@@ -75,11 +71,6 @@ func (c *Client) GetMetrics(ctx context.Context, sandboxID string, params GetMet
 	if step <= 0 {
 		step = 30 * time.Second
 	}
-	region := params.Region
-	if region == "" {
-		region = c.region()
-	}
-
 	start := formatPromTime(params.Start)
 	end := formatPromTime(params.End)
 	stepStr := formatPromDuration(step)
@@ -104,7 +95,7 @@ func (c *Client) GetMetrics(ctx context.Context, sandboxID string, params GetMet
 		wg.Add(1)
 		go func(i int, nq namedQuery) {
 			defer wg.Done()
-			out, _, err := c.API.Insights.QueryRange(ctx, region, &godo.PromQueryRangeOptions{
+			out, _, err := c.API.Insights.QueryRange(ctx, DefaultInsightsRegion, &godo.PromQueryRangeOptions{
 				Query: nq.q,
 				Start: start,
 				End:   end,
@@ -127,13 +118,6 @@ func (c *Client) GetMetrics(ctx context.Context, sandboxID string, params GetMet
 	}
 
 	return assembleMetrics(results), nil
-}
-
-func (c *Client) region() string {
-	if c != nil && c.Region != "" {
-		return c.Region
-	}
-	return DefaultInsightsRegion
 }
 
 func formatPromTime(t time.Time) string {

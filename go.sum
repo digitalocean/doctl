@@ -128,6 +128,8 @@ github.com/digitalocean/godo v1.244.1-0.20261204093822-1229e9f613ad h1:Pyh8HjsXv
 github.com/digitalocean/godo v1.244.1-0.20261204093822-1229e9f613ad/go.mod h1:4WoXCRTcPn+wSXORBTtObxkDYd7NHr1bcALH45LUAtY=
 github.com/digitalocean/godo v1.244.1-0.20261204164215-b5f4804f7319 h1:1XxLMgazWZgHKeBMhiXgwPmOfmBQWt0FcbzpKjBMq0E=
 github.com/digitalocean/godo v1.244.1-0.20261204164215-b5f4804f7319/go.mod h1:4WoXCRTcPn+wSXORBTtObxkDYd7NHr1bcALH45LUAtY=
+github.com/digitalocean/godo v1.244.1-0.20261208084217-51256b46b3aa h1:Nq1c5WOQz7ojkck3ZT1oz6T5gRxzChl//enspSlVIcU=
+github.com/digitalocean/godo v1.244.1-0.20261208084217-51256b46b3aa/go.mod h1:4WoXCRTcPn+wSXORBTtObxkDYd7NHr1bcALH45LUAtY=
 github.com/distribution/reference v0.6.0 h1:0IXCQ5g4/QMHHkarYzh5l+u8T3t73zM5QvfrDyIgxBk=
 github.com/distribution/reference v0.6.0/go.mod h1:BbU0aIcezP1/5jX/8MP0YiH4SdvB5Y4f/wlDRiLyi3E=
 github.com/dlclark/regexp2 v1.11.5 h1:Q/sSnsKerHeCkc/jSTNq1oCm7KiVgUMZRDUoRu0JQZQ=

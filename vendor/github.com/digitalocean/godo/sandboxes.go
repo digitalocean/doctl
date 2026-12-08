@@ -23,6 +23,7 @@ type SandboxesService interface {
 	Resume(context.Context, string) (*Sandbox, *Response, error)
 	Rollback(context.Context, string, string) (*Sandbox, *Response, error)
 	Fork(context.Context, string, int) (*SandboxForkResponse, *Response, error)
+	GetIngress(context.Context, string, int64) (*SandboxIngressURL, *Response, error)
 
 	ListCommands(context.Context, string) ([]SandboxCommand, *Response, error)
 	StartCommand(context.Context, string, *SandboxCommandStartRequest) (int64, *Response, error)
@@ -134,6 +135,13 @@ type SandboxCreateRequest struct {
 	// appear under /workspace. It cannot be combined with
 	// RestoreFromSnapshotID or Mounts.
 	WorkspaceID string `json:"workspace_id,omitempty"`
+	// IngressPorts are guest ports the sandbox may publish as preview URLs
+	// (see GetIngress). Empty or omitted takes the default preview ports
+	// (8642, 8080, 9090, 8000, 9000); a non-empty list replaces them. At most
+	// 5, each 1024–65535, no duplicates. Ports the platform uses inside the
+	// sandbox are refused. Fixed for the life of the sandbox. The openhands
+	// template publishes none.
+	IngressPorts []int64 `json:"ingress_ports,omitempty"`
 }
 
 // SandboxMount is one Spaces/S3 FUSE mount attached during create.
