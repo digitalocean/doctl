@@ -330,6 +330,7 @@ type HarborService interface {
 
 	CreateJob(req *HarborJobRequest, idempotencyKey string) (*HarborJob, error)
 	ListJobs(status string) ([]HarborJob, error)
+	GetJob(uuid string) (*HarborJob, error)
 	GetJobArtifacts(uuid string) (*HarborPresignedURL, error)
 	CancelJob(uuid string) (*HarborJob, error)
 	DeleteJob(uuid string) error
@@ -543,6 +544,15 @@ func (s *harborService) ListJobs(status string) ([]HarborJob, error) {
 		}
 		token = page.NextPageToken
 	}
+}
+
+// GetJob returns one job, with its status and trial counts.
+func (s *harborService) GetJob(uuid string) (*HarborJob, error) {
+	job, err := harborOne[HarborJob](s, http.MethodGet, harborJobPath(uuid), nil, nil, "job")
+	if err == nil && job.JobUUID == "" {
+		job.JobUUID = uuid
+	}
+	return job, err
 }
 
 // GetJobArtifacts returns the presigned URL for a job's results archive. The

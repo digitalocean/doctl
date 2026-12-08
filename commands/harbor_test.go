@@ -140,7 +140,7 @@ func TestHarborCommandTree(t *testing.T) {
 		"harbor":                {"dataset", "job", "run"},
 		"harbor dataset":        {"delete", "download", "get", "list", "publish", "pull", "upload"},
 		"harbor dataset upload": {"get"},
-		"harbor job":            {"cancel", "delete", "download", "list"},
+		"harbor job":            {"cancel", "delete", "download", "get", "list"},
 	} {
 		cmd, _, err := root.Find(strings.Fields(path))
 		require.NoError(t, err, path)
@@ -548,6 +548,31 @@ func TestRunHarborRun(t *testing.T) {
 		assert.True(t, got.CreatedAt.Equal(created))
 	})
 
+}
+
+func TestRunHarborJobGet(t *testing.T) {
+	const uuid = "3f2a5c1e-9b7d-4c6a-8e1f-2d4b6a8c0e12"
+	withHarborOutput(t, "text")
+	var buf bytes.Buffer
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		tm.harbor.EXPECT().GetJob(uuid).Return(&do.HarborJob{
+			JobUUID: uuid, Status: "running", NTrials: 10, NCompleted: 4, NErrored: 1,
+		}, nil)
+		config.Out = &buf
+		config.Args = []string{uuid}
+		require.NoError(t, RunHarborJobGet(config))
+	})
+	text := buf.String()
+	assert.Contains(t, text, uuid)
+	assert.Contains(t, text, "running")
+	assert.Regexp(t, `4\s+of\s+10|4/10`, text)
+}
+
+func TestRunHarborJobGetRequiresOneArg(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Args = []string{}
+		assert.Error(t, RunHarborJobGet(config))
+	})
 }
 
 func TestRunHarborJobDownload(t *testing.T) {
