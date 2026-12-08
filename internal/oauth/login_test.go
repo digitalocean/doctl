@@ -350,19 +350,6 @@ func TestLoginBrowserURLWrapsAuthorizeURL(t *testing.T) {
 	assert.True(t, strings.HasSuffix(authorizeRedirect, "&onboarding_origin="+OnboardingOrigin))
 }
 
-func TestWithOnboardingOrigin(t *testing.T) {
-	authURL := "https://cloud.example.com/v1/oauth/authorize?client_id=abc&state=xyz"
-	got := WithOnboardingOrigin("https://cloud.example.com/login", authURL)
-	parsed, err := url.Parse(got)
-	require.NoError(t, err)
-
-	assert.Equal(t, "/login", parsed.Path)
-	assert.Equal(t, OnboardingOrigin, parsed.Query().Get("onboarding_origin"))
-	assert.Equal(t, authURL, parsed.Query().Get("redirect_url"))
-	assert.True(t, strings.HasSuffix(got, "&onboarding_origin="+OnboardingOrigin))
-	assert.Equal(t, "doctl", OnboardingOrigin)
-}
-
 func TestLoginOmitsAnEmptyScope(t *testing.T) {
 	var printed string
 

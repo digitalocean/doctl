@@ -17,7 +17,6 @@ import (
 	"bytes"
 	"context"
 	"net/url"
-	"strings"
 	"testing"
 
 	"github.com/digitalocean/doctl"
@@ -42,15 +41,16 @@ func TestSignupCommand(t *testing.T) {
 }
 
 func TestDigitalOceanSignupURLRedirectsToAuthorize(t *testing.T) {
-	authURL := "https://cloud.digitalocean.com/v1/oauth/authorize?client_id=abc&state=xyz"
-	got := oauth.WithOnboardingOrigin(digitalOceanSignupBaseURL, authURL)
-	parsed, err := url.Parse(got)
+	authURL := "https://cloud.digitalocean.com/v1/oauth/authorize?client_id=abc&state=xyz&onboarding_origin=doctl"
+	parsed, err := url.Parse(digitalOceanSignupURL(authURL))
 	require.NoError(t, err)
 
 	assert.Equal(t, "/registrations/new", parsed.Path)
-	assert.Equal(t, oauth.OnboardingOrigin, parsed.Query().Get("onboarding_origin"))
+	// onboarding_origin lives on the authorize URL (redirect_url), not as a
+	// second top-level query param on the registration page.
+	assert.Empty(t, parsed.Query().Get("onboarding_origin"))
 	assert.Equal(t, authURL, parsed.Query().Get("redirect_url"))
-	assert.True(t, strings.HasSuffix(got, "&onboarding_origin="+oauth.OnboardingOrigin))
+	assert.Contains(t, parsed.Query().Get("redirect_url"), "onboarding_origin=doctl")
 }
 
 func TestRunSignupWaitsForOAuthAndSavesToken(t *testing.T) {
@@ -62,10 +62,14 @@ func TestRunSignupWaitsForOAuthAndSavesToken(t *testing.T) {
 	stubOAuthLogin(t, func(_ context.Context, opts oauth.LoginOptions) (*oauth.Token, error) {
 		capturedOpts = opts
 		require.NotNil(t, opts.BrowserURL)
-		authURL := "https://cloud.digitalocean.com/v1/oauth/authorize?client_id=test"
+		authURL := "https://cloud.digitalocean.com/v1/oauth/authorize?client_id=test&onboarding_origin=doctl"
 		wrapped := opts.BrowserURL(authURL)
-		assert.Equal(t, oauth.WithOnboardingOrigin(digitalOceanSignupBaseURL, authURL), wrapped)
-		assert.True(t, strings.HasSuffix(wrapped, "&onboarding_origin="+oauth.OnboardingOrigin))
+		assert.Contains(t, wrapped, digitalOceanSignupBaseURL)
+		assert.Contains(t, wrapped, url.QueryEscape(authURL))
+		redirectURL, err := url.Parse(wrapped)
+		require.NoError(t, err)
+		assert.Empty(t, redirectURL.Query().Get("onboarding_origin"))
+		assert.Contains(t, redirectURL.Query().Get("redirect_url"), "onboarding_origin=doctl")
 		if opts.OnAuthorizationURL != nil {
 			opts.OnAuthorizationURL(wrapped)
 		}
