@@ -100,8 +100,8 @@ The dataset's name comes from `+"`--name`"+`, then from `+"`[dataset] name`"+` w
 		RunHarborDatasetList,
 		"list",
 		"List Harbor datasets",
-		"Lists your team's datasets, newest first. Task names are loaded for each ready dataset, so this is slower than the other list commands. A failed dataset shows its error.\n\n"+
-			"The table shows Name, Status, Tasks, UUID, Created At, and Error. Each task is on its own line, and a line separates datasets. Digest and Updated are left out of that table. Include them with `--format Name,Status,Tasks,UUID,Digest,Updated`. `--query` limits the list to names that contain the term.",
+		"Lists your team's datasets, newest first. Each ready dataset is loaded to count its tasks, so this is slower than the other list commands. A failed dataset shows its error.\n\n"+
+			"The table shows Name, Status, Task Count, UUID, Created At, and Error. A line separates datasets. Task names are left out; include them with `--format Name,Status,Tasks`, which puts each task on its own line. Digest and Updated are also left out of the table; include them with `--format Name,Status,TaskCount,UUID,Digest,Updated`. `--query` limits the list to names that contain the term.",
 		Writer, aliasOpt("ls"),
 		displayerType(&displayers.HarborDatasets{}),
 		overrideCmdNS(harborDatasetNS),
@@ -110,14 +110,14 @@ The dataset's name comes from `+"`--name`"+`, then from `+"`[dataset] name`"+` w
 	cmdList.Example = "The following example lists datasets whose name contains `bugs`: " +
 		"`doctl genai harbor dataset list --query bugs`\n\n" +
 		"The following example adds the digest and the updated time: " +
-		"`doctl genai harbor dataset list --format Name,Status,Tasks,UUID,Digest,Updated`"
+		"`doctl genai harbor dataset list --format Name,Status,TaskCount,UUID,Digest,Updated`"
 
 	cmdGet := CmdBuilder(
 		cmd,
 		RunHarborDatasetGet,
 		"get <dataset-name>",
 		"Retrieve a Harbor dataset",
-		"Retrieves a dataset. The text output is the dataset summary, then one row per task. A failed dataset shows its error, and any findings are listed after the dataset. `-o json` returns the dataset, including its tasks.",
+		"Retrieves a dataset and its task count. A failed dataset shows its error, and any findings are listed after the dataset. `-o json` returns the dataset, including the name of each task.",
 		Writer, aliasOpt("g"),
 		displayerType(&displayers.HarborDatasets{}),
 		overrideCmdNS(harborDatasetNS),
@@ -960,37 +960,11 @@ func RunHarborDatasetGet(c *CmdConfig) error {
 	if err := c.Display(&displayers.HarborDatasets{Datasets: []do.HarborDataset{*ds}, Single: true}); err != nil {
 		return err
 	}
-	if err := displayHarborDatasetTasks(c, ds.Tasks); err != nil {
-		return err
-	}
 	name := ds.Name
 	if name == "" {
 		name = c.Args[0]
 	}
 	return displayHarborDatasetFindings(c, name, ds.Findings)
-}
-
-// displayHarborDatasetTasks prints one row per task under the dataset summary.
-// JSON already includes the tasks on the dataset object, and a chosen --format
-// applies to that summary, so neither gets a second table.
-func displayHarborDatasetTasks(c *CmdConfig, tasks []do.HarborDatasetTask) error {
-	if Output != "text" {
-		return nil
-	}
-	format, err := c.Doit.GetString(c.NS, doctl.ArgFormat)
-	if err != nil {
-		return err
-	}
-	if strings.TrimSpace(format) != "" {
-		return nil
-	}
-	noHeader, err := c.Doit.GetBool(c.NS, doctl.ArgNoHeader)
-	if err != nil {
-		return err
-	}
-	fmt.Fprintln(c.Out)
-	fmt.Fprintln(c.Out, "Tasks")
-	return displayers.DisplayText(&displayers.HarborDatasetTasks{Tasks: tasks}, c.Out, noHeader, nil, c.UI)
 }
 
 // RunHarborDatasetDelete deletes a dataset.
