@@ -455,7 +455,12 @@ func (v *HarborJobs) JSON(out io.Writer) error {
 
 func (v *HarborJobs) Cols() []string {
 	if v.Single {
-		return []string{"UUID", "Name", "Status", "Progress", "Errored", "Agents", "CreatedAt", "CompletedAt"}
+		cols := []string{"UUID", "Name", "Status", "Progress", "Errored", "Agents", "CreatedAt", "CompletedAt"}
+		// The error is shown only when the job has one.
+		if len(v.Jobs) > 0 && v.Jobs[0].ErrorDescription != "" {
+			cols = append(cols, "Error")
+		}
+		return cols
 	}
 	return []string{"UUID", "Name", "Status", "Progress", "Errored", "CreatedAt"}
 }
@@ -465,11 +470,12 @@ func (v *HarborJobs) ColMap() map[string]string {
 		"UUID":        "UUID",
 		"Name":        "Name",
 		"Status":      "Status",
-		"Progress":    "Progress",
+		"Progress":    "Trial Progress",
 		"Errored":     "Errored",
 		"Agents":      "Agents",
 		"CreatedAt":   "Created At",
 		"CompletedAt": "Completed At",
+		"Error":       "Error",
 	}
 }
 
@@ -489,6 +495,7 @@ func (v *HarborJobs) KV() []map[string]any {
 			"Agents":      strings.Join(agents, ","),
 			"CreatedAt":   harborTime(j.CreatedAt),
 			"CompletedAt": harborTime(j.CompletedAt),
+			"Error":       j.ErrorDescription,
 		})
 	}
 	return out

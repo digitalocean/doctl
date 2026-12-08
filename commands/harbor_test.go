@@ -566,6 +566,26 @@ func TestRunHarborJobGet(t *testing.T) {
 	assert.Contains(t, text, uuid)
 	assert.Contains(t, text, "running")
 	assert.Regexp(t, `4\s+of\s+10|4/10`, text)
+	assert.Contains(t, text, "Trial Progress")
+	assert.NotRegexp(t, `\bError\b`, text, "a job without an error shows no Error field")
+}
+
+func TestRunHarborJobGetShowsErrorOnlyWhenPresent(t *testing.T) {
+	const uuid = "85fb28d8-79b6-484a-88fd-2e7e77bb0fab"
+	withHarborOutput(t, "text")
+	var buf bytes.Buffer
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		tm.harbor.EXPECT().GetJob(uuid).Return(&do.HarborJob{
+			JobUUID: uuid, Status: "failed", NTrials: 1, NErrored: 1,
+			ErrorDescription: "agent exceeded the 30 minute deadline",
+		}, nil)
+		config.Out = &buf
+		config.Args = []string{uuid}
+		require.NoError(t, RunHarborJobGet(config))
+	})
+	text := buf.String()
+	assert.Regexp(t, `\bError\b`, text)
+	assert.Contains(t, text, "agent exceeded the 30 minute deadline")
 }
 
 func TestRunHarborJobGetRequiresOneArg(t *testing.T) {

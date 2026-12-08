@@ -87,7 +87,7 @@ func HarborJobCmd() *Command {
   - The job UUID
   - The job name
   - The status: queued, running, cancelling, cancelled, successful, partially_successful, or failed
-  - Progress, as completed trials out of all trials
+  - Trial progress, as completed trials out of all trials
   - The number of errored trials
   - The creation time`
 
@@ -109,7 +109,7 @@ func HarborJobCmd() *Command {
 		RunHarborJobGet,
 		"get <job-uuid>",
 		"Get a Harbor job",
-		"Shows one job: its status, progress as completed trials out of all trials, the number of errored trials, and the creation time.",
+		"Shows one job: its status, trial progress as completed trials out of all trials, the number of errored trials, and the creation time. A failed job also shows its error.",
 		Writer,
 		displayerType(&displayers.HarborJobs{}),
 		overrideCmdNS(harborJobNS),
