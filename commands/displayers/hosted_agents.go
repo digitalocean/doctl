@@ -213,7 +213,7 @@ func (h *HostedAgentSessionUpgrade) JSON(out io.Writer) error {
 }
 
 func (h *HostedAgentSessionUpgrade) Cols() []string {
-	return []string{"UpgradeID", "SessionID", "State", "FromConfigID", "ToConfigID", "FromTemplate", "ToTemplate", "SwapID", "Error", "CreatedAt", "StartedAt", "FinishedAt"}
+	return []string{"UpgradeID", "SessionID", "State", "FromConfigID", "ToConfigID", "FromTemplate", "ToTemplate", "Error", "CreatedAt", "StartedAt", "FinishedAt"}
 }
 
 func (h *HostedAgentSessionUpgrade) ColMap() map[string]string {
@@ -225,7 +225,6 @@ func (h *HostedAgentSessionUpgrade) ColMap() map[string]string {
 		"ToConfigID":   "To Config",
 		"FromTemplate": "From Template",
 		"ToTemplate":   "To Template",
-		"SwapID":       "Swap",
 		"Error":        "Error",
 		"CreatedAt":    "Created",
 		"StartedAt":    "Started",
@@ -255,7 +254,6 @@ func (h *HostedAgentSessionUpgrade) KV() []map[string]any {
 			"ToConfigID":   u.ToConfigID,
 			"FromTemplate": u.FromTemplate,
 			"ToTemplate":   u.ToTemplate,
-			"SwapID":       u.SwapID,
 			"Error":        u.ErrorMessage,
 			"CreatedAt":    u.CreatedAt.Time.UTC().Format("2006-01-02T15:04:05Z"),
 			"StartedAt":    started,

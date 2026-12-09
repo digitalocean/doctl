@@ -320,9 +320,6 @@ func printSessionUpgradeCard(w io.Writer, u *godo.HostedAgentSessionUpgrade, sta
 	if u.FromTemplate != "" || u.ToTemplate != "" {
 		body.WriteString(cardRow("Template", fmt.Sprintf("%s → %s", orDash(u.FromTemplate), orDash(u.ToTemplate))))
 	}
-	if u.SwapID != "" {
-		body.WriteString(cardRow("Swap", colorize(u.SwapID, colMuted)))
-	}
 	if !u.CreatedAt.Time.IsZero() {
 		body.WriteString(cardRow("Created", colorize(formatCreatedAt(u.CreatedAt.Time), colMuted)))
 	}

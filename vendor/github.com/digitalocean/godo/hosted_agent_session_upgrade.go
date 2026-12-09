@@ -39,7 +39,6 @@ type HostedAgentSessionUpgrade struct {
 	ToConfigID   string                         `json:"to_config_id,omitempty"`
 	FromTemplate string                         `json:"from_template,omitempty"`
 	ToTemplate   string                         `json:"to_template,omitempty"`
-	SwapID       string                         `json:"swap_id,omitempty"`
 	State        HostedAgentSessionUpgradeState `json:"state"`
 	ErrorMessage string                         `json:"error_message,omitempty"`
 	CreatedAt    Timestamp                      `json:"created_at"`
