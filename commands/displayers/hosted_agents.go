@@ -213,7 +213,7 @@ func (h *HostedAgentSessionUpgrade) JSON(out io.Writer) error {
 }
 
 func (h *HostedAgentSessionUpgrade) Cols() []string {
-	return []string{"UpgradeID", "SessionID", "State", "When", "FromConfigID", "ToConfigID", "FromTemplate", "ToTemplate", "SwapID", "Error", "CreatedAt", "CompletedAt"}
+	return []string{"UpgradeID", "SessionID", "State", "When", "FromConfigID", "ToConfigID", "FromTemplate", "ToTemplate", "SwapID", "Error", "CreatedAt", "StartedAt", "FinishedAt"}
 }
 
 func (h *HostedAgentSessionUpgrade) ColMap() map[string]string {
@@ -229,7 +229,8 @@ func (h *HostedAgentSessionUpgrade) ColMap() map[string]string {
 		"SwapID":       "Swap",
 		"Error":        "Error",
 		"CreatedAt":    "Created",
-		"CompletedAt":  "Completed",
+		"StartedAt":    "Started",
+		"FinishedAt":   "Finished",
 	}
 }
 
@@ -239,9 +240,13 @@ func (h *HostedAgentSessionUpgrade) KV() []map[string]any {
 	}
 	out := make([]map[string]any, 0, len(h.Upgrades))
 	for _, u := range h.Upgrades {
-		completed := ""
-		if u.CompletedAt != nil {
-			completed = u.CompletedAt.Time.UTC().Format("2006-01-02T15:04:05Z")
+		started := ""
+		if u.StartedAt != nil {
+			started = u.StartedAt.Time.UTC().Format("2006-01-02T15:04:05Z")
+		}
+		finished := ""
+		if u.FinishedAt != nil {
+			finished = u.FinishedAt.Time.UTC().Format("2006-01-02T15:04:05Z")
 		}
 		out = append(out, map[string]any{
 			"UpgradeID":    u.UpgradeID,
@@ -255,7 +260,8 @@ func (h *HostedAgentSessionUpgrade) KV() []map[string]any {
 			"SwapID":       u.SwapID,
 			"Error":        u.ErrorMessage,
 			"CreatedAt":    u.CreatedAt.Time.UTC().Format("2006-01-02T15:04:05Z"),
-			"CompletedAt":  completed,
+			"StartedAt":    started,
+			"FinishedAt":   finished,
 		})
 	}
 	return out

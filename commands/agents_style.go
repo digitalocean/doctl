@@ -329,8 +329,11 @@ func printSessionUpgradeCard(w io.Writer, u *godo.HostedAgentSessionUpgrade, sta
 	if !u.CreatedAt.Time.IsZero() {
 		body.WriteString(cardRow("Created", colorize(formatCreatedAt(u.CreatedAt.Time), colMuted)))
 	}
-	if u.CompletedAt != nil && !u.CompletedAt.Time.IsZero() {
-		body.WriteString(cardRow("Done", colorize(formatCreatedAt(u.CompletedAt.Time), colMuted)))
+	if u.StartedAt != nil && !u.StartedAt.Time.IsZero() {
+		body.WriteString(cardRow("Started", colorize(formatCreatedAt(u.StartedAt.Time), colMuted)))
+	}
+	if u.FinishedAt != nil && !u.FinishedAt.Time.IsZero() {
+		body.WriteString(cardRow("Finished", colorize(formatCreatedAt(u.FinishedAt.Time), colMuted)))
 	}
 	if errMsg := strings.TrimSpace(u.ErrorMessage); errMsg != "" {
 		body.WriteString(cardRow("Error", colorize(errMsg, colError)))

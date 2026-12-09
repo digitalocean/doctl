@@ -45,6 +45,7 @@ type HostedAgentSessionUpgradeRequest struct {
 type HostedAgentSessionUpgrade struct {
 	UpgradeID    string                         `json:"upgrade_id"`
 	SessionID    string                         `json:"session_id"`
+	TeamID       uint64                         `json:"team_id,omitempty"`
 	FromConfigID string                         `json:"from_config_id,omitempty"`
 	ToConfigID   string                         `json:"to_config_id,omitempty"`
 	FromTemplate string                         `json:"from_template,omitempty"`
@@ -53,9 +54,10 @@ type HostedAgentSessionUpgrade struct {
 	When         HostedAgentSessionUpgradeWhen  `json:"when,omitempty"`
 	State        HostedAgentSessionUpgradeState `json:"state"`
 	ErrorMessage string                         `json:"error_message,omitempty"`
+	Force        bool                           `json:"force,omitempty"`
 	CreatedAt    Timestamp                      `json:"created_at"`
-	UpdatedAt    Timestamp                      `json:"updated_at"`
-	CompletedAt  *Timestamp                     `json:"completed_at,omitempty"`
+	StartedAt    *Timestamp                     `json:"started_at,omitempty"`
+	FinishedAt   *Timestamp                     `json:"finished_at,omitempty"`
 }
 
 type hostedAgentSessionUpgradeRoot struct {
