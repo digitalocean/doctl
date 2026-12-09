@@ -163,6 +163,20 @@ func TestGetGodoClientBaseURL(t *testing.T) {
 			apiURL: "https://example.test/",
 			want:   "https://example.test/",
 		},
+		{
+			// A config written by an older doctl carries the flag default. It is
+			// not an override, so the caller's regional host survives.
+			name:   "default api-url does not override a caller-supplied base URL",
+			apiURL: DefaultAPIURL,
+			opts:   []godo.ClientOpt{godo.SetBaseURL(customDefault)},
+			want:   customDefault,
+		},
+		{
+			name:   "default api-url without a trailing slash is still the default",
+			apiURL: "https://api.digitalocean.com",
+			opts:   []godo.ClientOpt{godo.SetBaseURL(customDefault)},
+			want:   customDefault,
+		},
 	}
 
 	for _, c := range cases {

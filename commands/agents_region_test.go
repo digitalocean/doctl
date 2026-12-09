@@ -243,6 +243,23 @@ func TestAgentRegionBaseURL(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "https://api.preview.example.com/", got)
 	})
+
+	t.Run("the default api-url does not override --region", func(t *testing.T) {
+		// Older doctl releases wrote the flag default into config.yaml, so this
+		// value is common. It is not an override and must not replace the
+		// regional host --region selected.
+		for _, apiURL := range []string{
+			defaultAPIURL,
+			"https://api.digitalocean.com",
+			"HTTPS://API.DIGITALOCEAN.COM/",
+		} {
+			setAPIURL(t, apiURL)
+			setAgentRegion(t, "mem1")
+			got, err := agentRegionBaseURL()
+			require.NoError(t, err)
+			assert.Equal(t, "https://api-mem1.digitalocean.com/", got, "api-url %q", apiURL)
+		}
+	})
 }
 
 func TestHostedAgentsWSURLHonorsRegion(t *testing.T) {

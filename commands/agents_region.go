@@ -132,8 +132,12 @@ func regionAPIURL(region string) string {
 // agentRegionBaseURL is the base URL agents traffic should use, honoring an
 // explicit --api-url / DIGITALOCEAN_API_URL first. For callers that build a URL
 // themselves instead of going through the godo client.
+//
+// An api-url equal to the default is not an override: older doctl releases
+// wrote the flag default into config.yaml, and taking that value would replace
+// the regional host --region selected.
 func agentRegionBaseURL() (string, error) {
-	if raw := viper.GetString("api-url"); raw != "" {
+	if raw := viper.GetString("api-url"); raw != "" && !isDefaultAPIURL(raw) {
 		return raw, nil
 	}
 	region, err := agentRegionFlag()
@@ -189,7 +193,7 @@ func useSessionLocationHost(c *CmdConfig, sess *do.HostedAgentSession) error {
 	if sess == nil || sess.HostedAgentSession == nil || sess.Location == "" {
 		return nil
 	}
-	if viper.GetString("api-url") != "" {
+	if raw := viper.GetString("api-url"); raw != "" && !isDefaultAPIURL(raw) {
 		return nil
 	}
 	base := locationBaseURL(sess.Location)

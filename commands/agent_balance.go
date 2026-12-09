@@ -141,8 +141,7 @@ func serverSaid(er *godo.ErrorResponse, status int) string {
 
 // isDefaultAPIURL reports whether u is the default DigitalOcean API.
 func isDefaultAPIURL(u string) bool {
-	norm := func(s string) string { return strings.ToLower(strings.TrimRight(strings.TrimSpace(s), "/")) }
-	return norm(u) == norm(doctl.DefaultAPIURL)
+	return doctl.IsDefaultAPIURL(u)
 }
 
 // scopesCoverBillingRead reports whether any scope grants billing read access.

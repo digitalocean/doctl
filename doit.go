@@ -61,6 +61,17 @@ func ResolvedAPIURL() string {
 	return DefaultAPIURL
 }
 
+// IsDefaultAPIURL reports whether raw names the default API host. An api-url
+// equal to the default is not an override: older doctl releases wrote every
+// flag default into config.yaml, so many configs carry this value and it must
+// not displace a host chosen another way, such as --region.
+func IsDefaultAPIURL(raw string) bool {
+	return strings.EqualFold(
+		strings.TrimSuffix(strings.TrimSpace(raw), "/"),
+		strings.TrimSuffix(DefaultAPIURL, "/"),
+	)
+}
+
 // Version is the version info for doit.
 type Version struct {
 	Major, Minor, Patch int
@@ -320,7 +331,7 @@ func (c *LiveConfig) GetGodoClient(trace, allowRetries bool, accessToken string,
 	args = append(args, opts...)
 
 	apiURL := viper.GetString("api-url")
-	if apiURL != "" {
+	if apiURL != "" && !IsDefaultAPIURL(apiURL) {
 		args = append(args, godo.SetBaseURL(apiURL))
 	}
 
