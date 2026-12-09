@@ -392,7 +392,7 @@ const agentsTemplatesGetBuildHelpMD = `Print details for one template build.`
 
 const agentsUpgradeHelpMD = `Swap a session's workload (the customer layers under ` + "`/workload`" + `) for the one built from another Agent Config's template. The session ID stays the same, and both configs must share the same base template.
 
-` + "`--to-config`" + ` takes an Agent Config ID or name. ` + "`--when immediate`" + ` (the default) starts the swap now; ` + "`--when next_resume`" + ` applies it the next time the session resumes. ` + "`--force`" + ` skips the server's safety checks. The command prints the upgrade right after the server accepts it. Add ` + "`--wait`" + ` to block until it reaches SUCCEEDED, FAILED or ROLLED_BACK, or check on it later with ` + "`upgrade get`" + `.`
+` + "`--to-config`" + ` takes an Agent Config ID or name. The session must be running (READY or DETACHED). The command prints the upgrade right after the server accepts it. Add ` + "`--wait`" + ` to block until it reaches SUCCEEDED, FAILED or ROLLED_BACK, or check on it later with ` + "`upgrade get`" + `.`
 
 const agentsUpgradeGetHelpMD = `Print the state of a session upgrade: its configs and templates, whether it is PENDING, RUNNING, SUCCEEDED, FAILED or ROLLED_BACK, and the error when it did not succeed.`
 

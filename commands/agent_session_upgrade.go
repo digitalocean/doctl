@@ -41,11 +41,9 @@ func AgentUpgrade(parent *Command) *Command {
 		agentsUpgradeHelpMD,
 		Writer, agentsNS(displayerType(&displayers.HostedAgentSessionUpgrade{}))...)
 	AddStringFlag(cmd, doctl.ArgAgentToConfig, "", "", "Agent Config ID or name to upgrade the session to", requiredOpt())
-	AddStringFlag(cmd, doctl.ArgAgentUpgradeWhen, "", string(godo.HostedAgentSessionUpgradeWhenImmediate), "When to apply the upgrade: immediate or next_resume")
-	AddBoolFlag(cmd, doctl.ArgForce, "", false, "Skip the server's compatibility checks and upgrade anyway")
-	AddBoolFlag(cmd, doctl.ArgAgentUpgradeWait, "", false, "Wait for the upgrade to reach a final state (only with --when immediate)")
+	AddBoolFlag(cmd, doctl.ArgAgentUpgradeWait, "", false, "Wait for the upgrade to reach a final state")
 	AddIntFlag(cmd, doctl.ArgAgentWaitTimeout, "", 300, "Maximum seconds to wait with --wait (0 uses the default)")
-	cmd.Example = `doctl harness-runtime upgrade sess_abc123 --to-config cfg_new --wait; doctl harness-runtime upgrade my-session --to-config my-config-v2 --when next_resume`
+	cmd.Example = `doctl harness-runtime upgrade sess_abc123 --to-config cfg_new --wait`
 
 	cmdGet := CmdBuilder(cmd, RunAgentsUpgradeGet, "get <session> <upgrade-id>",
 		"Get a session upgrade",
@@ -69,25 +67,9 @@ func RunAgentsUpgrade(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
-	whenFlag, err := c.Doit.GetString(c.NS, doctl.ArgAgentUpgradeWhen)
-	if err != nil {
-		return err
-	}
-	when, err := parseSessionUpgradeWhen(whenFlag)
-	if err != nil {
-		return err
-	}
-	force, err := c.Doit.GetBool(c.NS, doctl.ArgForce)
-	if err != nil {
-		return err
-	}
 	wait, err := c.Doit.GetBool(c.NS, doctl.ArgAgentUpgradeWait)
 	if err != nil {
 		return err
-	}
-	if wait && when == godo.HostedAgentSessionUpgradeWhenNextResume {
-		return fmt.Errorf("--%s cannot be used with --%s %s: that upgrade stays pending until the session resumes; check it with `%s upgrade get`",
-			doctl.ArgAgentUpgradeWait, doctl.ArgAgentUpgradeWhen, when, agentCLI)
 	}
 
 	svc := c.HostedAgents()
@@ -102,8 +84,6 @@ func RunAgentsUpgrade(c *CmdConfig) error {
 
 	upgrade, err := svc.UpgradeSession(sessionID, &godo.HostedAgentSessionUpgradeRequest{
 		ToConfigID: configID,
-		When:       when,
-		Force:      force,
 	})
 	if err != nil {
 		return err
@@ -158,20 +138,6 @@ func displaySessionUpgrade(c *CmdConfig, upgrade *godo.HostedAgentSessionUpgrade
 	stylingEnabled = detectStyling()
 	printSessionUpgradeCard(c.Out, upgrade, started)
 	return nil
-}
-
-// parseSessionUpgradeWhen validates --when before any request is sent. An empty
-// value means the default, immediate.
-func parseSessionUpgradeWhen(v string) (godo.HostedAgentSessionUpgradeWhen, error) {
-	switch when := godo.HostedAgentSessionUpgradeWhen(strings.TrimSpace(v)); when {
-	case "", godo.HostedAgentSessionUpgradeWhenImmediate:
-		return godo.HostedAgentSessionUpgradeWhenImmediate, nil
-	case godo.HostedAgentSessionUpgradeWhenNextResume:
-		return when, nil
-	default:
-		return "", fmt.Errorf("invalid --%s %q: use %s or %s", doctl.ArgAgentUpgradeWhen, v,
-			godo.HostedAgentSessionUpgradeWhenImmediate, godo.HostedAgentSessionUpgradeWhenNextResume)
-	}
 }
 
 func isFinalSessionUpgradeState(state godo.HostedAgentSessionUpgradeState) bool {

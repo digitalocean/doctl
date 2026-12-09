@@ -314,9 +314,6 @@ func printSessionUpgradeCard(w io.Writer, u *godo.HostedAgentSessionUpgrade, sta
 	body.WriteString(cardRow("ID", u.UpgradeID))
 	body.WriteString(cardRow("Session", u.SessionID))
 	body.WriteString(cardRow("State", sessionUpgradeStateGlyph(u.State)+" "+colorizeSessionUpgradeState(u.State)))
-	if when := strings.TrimSpace(string(u.When)); when != "" {
-		body.WriteString(cardRow("When", colorize(when, colMuted)))
-	}
 	if u.FromConfigID != "" || u.ToConfigID != "" {
 		body.WriteString(cardRow("Config", fmt.Sprintf("%s → %s", orDash(u.FromConfigID), orDash(u.ToConfigID))))
 	}

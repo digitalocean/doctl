@@ -150,4 +150,4 @@ require (
 	sigs.k8s.io/structured-merge-diff/v4 v4.2.3 // indirect
 )
 
-replace github.com/digitalocean/godo => github.com/blesswinsamuel/godo v0.0.0-20261209140146-b6fe70f90523
+replace github.com/digitalocean/godo => github.com/blesswinsamuel/godo v0.0.0-20261209153503-93afe918fad2

@@ -39,7 +39,6 @@ func testSessionUpgrade(state godo.HostedAgentSessionUpgradeState) *godo.HostedA
 		ToConfigID:   testUpgradeConfigID,
 		FromTemplate: "claude-code",
 		ToTemplate:   "claude-code-v2",
-		When:         godo.HostedAgentSessionUpgradeWhenImmediate,
 		State:        state,
 	}
 }
@@ -54,9 +53,11 @@ func TestAgentsUpgradeCommandTree(t *testing.T) {
 
 	found, _, err = cmd.Find([]string{"upgrade"})
 	require.NoError(t, err)
-	for _, flag := range []string{doctl.ArgAgentToConfig, doctl.ArgAgentUpgradeWhen, doctl.ArgForce, doctl.ArgAgentUpgradeWait, doctl.ArgAgentWaitTimeout} {
+	for _, flag := range []string{doctl.ArgAgentToConfig, doctl.ArgAgentUpgradeWait, doctl.ArgAgentWaitTimeout} {
 		assert.NotNil(t, found.Flags().Lookup(flag), "upgrade --%s", flag)
 	}
+	assert.Nil(t, found.Flags().Lookup("when"))
+	assert.Nil(t, found.Flags().Lookup(doctl.ArgForce))
 }
 
 func TestRunAgentsUpgrade(t *testing.T) {
@@ -73,30 +74,15 @@ func TestRunAgentsUpgrade(t *testing.T) {
 		wantOut []string
 	}{
 		{
-			name: "starts an immediate upgrade without waiting",
+			name: "starts an upgrade without waiting",
 			setup: func(tm *tcMocks) {
 				tm.hostedAgents.EXPECT().
 					UpgradeSession(testUpgradeSessionID, &godo.HostedAgentSessionUpgradeRequest{
 						ToConfigID: testUpgradeConfigID,
-						When:       godo.HostedAgentSessionUpgradeWhenImmediate,
 					}).
 					Return(testSessionUpgrade(godo.HostedAgentSessionUpgradeStatePending), nil)
 			},
 			wantOut: []string{"Upgrade started", testUpgradeID, "claude-code → claude-code-v2", "upgrade get"},
-		},
-		{
-			name:  "sends next_resume and force",
-			flags: map[string]any{doctl.ArgAgentUpgradeWhen: "next_resume", doctl.ArgForce: true},
-			setup: func(tm *tcMocks) {
-				tm.hostedAgents.EXPECT().
-					UpgradeSession(testUpgradeSessionID, &godo.HostedAgentSessionUpgradeRequest{
-						ToConfigID: testUpgradeConfigID,
-						When:       godo.HostedAgentSessionUpgradeWhenNextResume,
-						Force:      true,
-					}).
-					Return(testSessionUpgrade(godo.HostedAgentSessionUpgradeStatePending), nil)
-			},
-			wantOut: []string{"Upgrade started"},
 		},
 		{
 			name:  "waits until the upgrade succeeds",
@@ -144,16 +130,6 @@ func TestRunAgentsUpgrade(t *testing.T) {
 			wantErr: "timed out waiting for upgrade",
 		},
 		{
-			name:    "wait is refused with next_resume",
-			flags:   map[string]any{doctl.ArgAgentUpgradeWait: true, doctl.ArgAgentUpgradeWhen: "next_resume"},
-			wantErr: "cannot be used with --when next_resume",
-		},
-		{
-			name:    "unknown when is refused before any request",
-			flags:   map[string]any{doctl.ArgAgentUpgradeWhen: "tomorrow"},
-			wantErr: `invalid --when "tomorrow"`,
-		},
-		{
 			name: "server error is returned",
 			setup: func(tm *tcMocks) {
 				tm.hostedAgents.EXPECT().UpgradeSession(testUpgradeSessionID, gomock.Any()).
@@ -199,7 +175,6 @@ func TestRunAgentsUpgrade_ResolvesConfigName(t *testing.T) {
 		tm.hostedAgents.EXPECT().
 			UpgradeSession(testUpgradeSessionID, &godo.HostedAgentSessionUpgradeRequest{
 				ToConfigID: "cfg_by_name",
-				When:       godo.HostedAgentSessionUpgradeWhenImmediate,
 			}).
 			Return(testSessionUpgrade(godo.HostedAgentSessionUpgradeStatePending), nil)
 

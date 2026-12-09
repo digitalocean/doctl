@@ -1106,9 +1106,6 @@ const (
 	// ArgAgentToConfig is the Agent Config (ID or name) a session upgrade moves to.
 	ArgAgentToConfig = "to-config"
 
-	// ArgAgentUpgradeWhen is when a session upgrade applies: immediate or next_resume.
-	ArgAgentUpgradeWhen = "when"
-
 	// ArgAgentUpgradeWait makes a session upgrade block until it reaches a final state.
 	ArgAgentUpgradeWait = "wait"
 
