@@ -18,8 +18,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -35,7 +37,7 @@ import (
 const agentGitHubProvider = "github"
 
 // askConnectGitHub asks whether to start the GitHub OAuth connect flow when
-// --gh-repo is set and the team is not connected. Tests replace this.
+// the GitHub token was asked for and the team is not connected. Tests replace this.
 var askConnectGitHub = defaultAskConnectGitHub
 
 func defaultAskConnectGitHub() (bool, error) {
@@ -44,8 +46,8 @@ func defaultAskConnectGitHub() (bool, error) {
 	}
 	choice, err := confirm.New(
 		// Keep this short: confirm prompts Truncate/WordWrap on one line with
-		// "yes/no", so a long parenthetical was clipped to "(optional " (MARSOHS-1396).
-		"GitHub is not connected. Connect now? (optional — press N to skip)",
+		// "yes/no" (MARSOHS-1396).
+		"GitHub is not connected. Connect now?",
 		confirm.WithDefaultChoice(confirm.No),
 	).Prompt()
 	if err != nil {
@@ -54,30 +56,40 @@ func defaultAskConnectGitHub() (bool, error) {
 	return choice == confirm.Yes, nil
 }
 
-// maybeOfferGitHubAuth checks team GitHub connect status when --gh-repo is used.
-// Already connected → continue. Otherwise optionally run `agent auth github`.
-// Declining (or non-interactive) continues; public repos do not require auth.
-func maybeOfferGitHubAuth(c *CmdConfig) error {
+// ensureGitHubConnected runs before a --gh-repo create that asked for the
+// GitHub token (--secret GITHUB_TOKEN=oauth/github), which resolves only on a
+// team with GitHub connected. Already connected → continue. Otherwise offer
+// `auth github` on a terminal; declining, or having no terminal, fails before
+// a session is created instead of after a failed clone.
+//
+// Structured output never prompts, and its status lines go to stderr so stdout
+// stays one JSON document.
+func ensureGitHubConnected(c *CmdConfig) error {
+	structured := agentStructuredOutput(c)
+	var out io.Writer = c.Out
+	if structured {
+		out = execStderr
+	}
+
 	svc := c.HostedAgents()
 	start, err := svc.StartProviderAuth(agentGitHubProvider)
 	if err != nil {
-		warn("could not check GitHub connection status: %v (continuing; use `doctl harness-runtime auth github` for private repos)", err)
+		warn("could not check GitHub connection status: %v (continuing; "+githubTokenOptIn+" needs `doctl harness-runtime auth github`)", err)
 		return nil
 	}
 	if start != nil && strings.EqualFold(start.Status, agentProviderAuthStatusSuccess) {
-		fmt.Fprintf(c.Out, "%s %s\n", colorize("✓", colSuccess), colorize("GitHub already connected", colMuted))
+		fmt.Fprintf(out, "%s %s\n", colorize("✓", colSuccess), colorize("GitHub already connected", colMuted))
 		return nil
 	}
 
-	connect, err := askConnectGitHub()
-	if err != nil {
-		return err
+	connect := false
+	if !structured {
+		if connect, err = askConnectGitHub(); err != nil {
+			return err
+		}
 	}
 	if !connect {
-		fmt.Fprintf(c.Out, "%s %s\n",
-			colorize("•", colMuted),
-			colorize("Skipping GitHub connect — fine for public repos. Use `doctl harness-runtime auth github` later for private ones.", colMuted))
-		return nil
+		return fmt.Errorf("%s needs GitHub connected: run `doctl harness-runtime auth github`, then run the command again (a public repository needs neither)", githubTokenOptIn)
 	}
 
 	return completeProviderAuth(c, svc, agentGitHubProvider, start, false, false)
@@ -109,6 +121,10 @@ const (
 	anthropicAPIKeyEnv   = "ANTHROPIC_API_KEY"
 	minimaxAPIKeyEnv     = "MINIMAX_API_KEY"
 )
+
+// sessionReadyReadRetries is how many failed session reads in a row a wait
+// for READY rides out before giving up.
+const sessionReadyReadRetries = 2
 
 var (
 	sessionReadyPollInterval = time.Second
@@ -291,11 +307,8 @@ func launchNewSession(c *CmdConfig) error {
 	if sess == nil {
 		return errors.New("session create returned no session")
 	}
-	sess, err = waitForAgentSessionReady(c, sess, prog)
+	sess, _, err = finishSessionStart(c, sess, src, prog)
 	if err != nil {
-		return err
-	}
-	if err := sendInitialPrompt(c, sess.SessionID, src); err != nil {
 		return err
 	}
 
@@ -341,8 +354,10 @@ func launchExistingSession(c *CmdConfig, ref string) error {
 	// reports that rather than this trying to resume it.
 	if sess.Status == godo.HostedAgentSessionStatusPaused {
 		fmt.Fprintf(c.Out, "%s\n", colorize(fmt.Sprintf("Session %s is paused — resuming…", displaySessionRef(sess)), colMuted))
-		if err := svc.ResumeSession(sessionID); err != nil {
-			return beautifyAgentError(err)
+		prog := newStageProgress(c.Out)
+		defer prog.stop()
+		if _, err := wakeSessionWithProgress(context.Background(), svc, sessionID, prog); err != nil {
+			return beautifyAgentErrorFor(c, err)
 		}
 		// Re-read: the session we hold says "paused", which would banner and
 		// stream as though the resume had not happened.
@@ -459,6 +474,8 @@ func rejectCreationFlagsForExistingSession(c *CmdConfig) error {
 		doctl.ArgAgentPermission,
 		doctl.ArgAgentWorkspace,
 		doctl.ArgInferenceModel,
+		doctl.ArgAgentStrict,
+		doctl.ArgAgentAllowUnknownFields,
 	} {
 		if flag == doctl.ArgAgentWorkspace && c.Doit.IsSet(flag) {
 			return fmt.Errorf("--%s only applies when creating a new session from a saved config: `%s create --%s <config> --%s <workspace-id>`",
@@ -536,6 +553,30 @@ type harnessManifestOpts struct {
 	// openhands and hermes, which get defaultOpenHandsModel and
 	// defaultHermesModel.
 	model string
+	// secrets holds the values from the secret flags, keyed by name. Only
+	// presence is read, to tell whether a vendor key was supplied.
+	secrets map[string]string
+}
+
+// vendorKeyPassed reports whether --secret supplied the Anthropic or OpenAI
+// key. Either one means the user is bringing a vendor key, so the session is
+// not on DigitalOcean Inference.
+func vendorKeyPassed(secrets map[string]string) bool {
+	for _, name := range []string{anthropicAPIKeyEnv, openAIAPIKeyEnv} {
+		if strings.TrimSpace(secrets[name]) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// usesDOInferenceForModel reports whether --model on claude-code or codex
+// selects DigitalOcean Inference: a non-empty model and no Anthropic or OpenAI
+// key passed with --secret. A key exported in the shell does not count. A
+// vendor key in the session would win over the DigitalOcean key and send the
+// model name to the vendor.
+func usesDOInferenceForModel(o harnessManifestOpts) bool {
+	return strings.TrimSpace(o.model) != "" && !vendorKeyPassed(o.secrets)
 }
 
 // defaultOpenHandsModel is the DigitalOcean Inference model an openhands
@@ -636,8 +677,14 @@ func buildHarnessManifest(o harnessManifestOpts) ([]byte, error) {
 			"CODEX_ENVIRONMENT_ID": "${ENV_ID}",
 			"CODEX_REMOTE_URL":     "${REMOTE_URL}",
 		}
-		doc.Secrets = map[string]string{
-			"CODEX_API_KEY": "${OPENAI_API_KEY}",
+		// The adapter reads CODEX_API_KEY. When --secret OPENAI_API_KEY is
+		// passed, fill that slot directly so we never write
+		// CODEX_API_KEY: ${OPENAI_API_KEY} after OPENAI_API_KEY is also a
+		// declared slot (refused by the secret-slot rule).
+		if v := strings.TrimSpace(o.secrets[openAIAPIKeyEnv]); v != "" {
+			doc.Secrets = map[string]string{"CODEX_API_KEY": v}
+		} else {
+			doc.Secrets = map[string]string{"CODEX_API_KEY": "${" + openAIAPIKeyEnv + "}"}
 		}
 		doc.Config = defaultCodexAgentAPIConfig(prompt)
 	case agent == codexAgentName:
@@ -653,16 +700,28 @@ func buildHarnessManifest(o harnessManifestOpts) ([]byte, error) {
 		// above, where OpenAI runs the loop. The prompt is not embedded here
 		// either; it is sent post-ready by sendInitialPrompt, as for opencode
 		// and claude-code.
-		doc.Secrets = map[string]string{
-			"OPENAI_API_KEY": "${" + openAIAPIKeyEnv + "}",
+		//
+		// With --model and no vendor key passed via --secret, the slot is
+		// left out so the session runs on DigitalOcean Inference (see
+		// usesDOInferenceForModel).
+		if !usesDOInferenceForModel(o) {
+			doc.Secrets = map[string]string{
+				"OPENAI_API_KEY": "${" + openAIAPIKeyEnv + "}",
+			}
 		}
 	case agent == claudeCodeAgentName:
 		// Claude Code needs its own inference key just like Codex needs
 		// OPENAI_API_KEY. Referencing it here (rather than baking in a
 		// literal) routes through expandManifestEnvCollect/ensureEnvVar so a
 		// missing key is prompted for on a TTY.
-		doc.Secrets = map[string]string{
-			"ANTHROPIC_API_KEY": "${" + anthropicAPIKeyEnv + "}",
+		//
+		// With --model and no vendor key passed via --secret, the slot
+		// is left out so the session runs on DigitalOcean Inference (see
+		// usesDOInferenceForModel).
+		if !usesDOInferenceForModel(o) {
+			doc.Secrets = map[string]string{
+				"ANTHROPIC_API_KEY": "${" + anthropicAPIKeyEnv + "}",
+			}
 		}
 	case agent == minimaxCodeAgentName:
 		// Same as claude-code with MiniMax's key: mcode dials MiniMax's own
@@ -755,13 +814,25 @@ func normalizeHarnessRepoRef(repo string) (string, error) {
 	return validateGitHubOwnerRepo(repo)
 }
 
+var (
+	// Underscores occur in managed-enterprise account names (user_short).
+	githubOwnerRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+	githubRepoRE  = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+)
+
 func validateGitHubOwnerRepo(ref string) (string, error) {
 	ref = strings.Trim(ref, "/")
 	if ref == "" {
 		return "", fmt.Errorf("invalid --%s: missing GitHub owner/repo", doctl.ArgAgentRepo)
 	}
-	if strings.Count(ref, "/") != 1 || strings.ContainsAny(ref, " \t") {
+	if strings.Count(ref, "/") != 1 {
 		return "", fmt.Errorf("invalid --%s %q: use https://github.com/owner/repo or owner/repo", doctl.ArgAgentRepo, ref)
+	}
+	owner, name, _ := strings.Cut(ref, "/")
+	// The name becomes part of a clone URL and a directory inside the sandbox,
+	// so only GitHub's own name characters get through.
+	if !githubOwnerRE.MatchString(owner) || !githubRepoRE.MatchString(name) || name == "." || name == ".." {
+		return "", fmt.Errorf("invalid --%s %q: the owner may use letters, digits, hyphens and underscores, and the repository letters, digits, '.', '_' and '-'", doctl.ArgAgentRepo, ref)
 	}
 	return ref, nil
 }
@@ -806,7 +877,9 @@ func manifestIncludesPrompt(manifest []byte, prompt string) bool {
 
 // startSessionFromRawManifest uploads a manifest and creates a hosted session.
 // When prog is non-nil it prints Plano-style lifecycle steps around each phase.
-func startSessionFromRawManifest(c *CmdConfig, raw []byte, resumeOnTopoff bool, prog *creationProgress) (*do.HostedAgentSession, error) {
+// permission is the permissions.default doctl generated, or empty when the
+// manifest is the caller's own; when set, the server's resolution of it is printed.
+func startSessionFromRawManifest(c *CmdConfig, raw []byte, resumeOnTopoff bool, permission string, prog *creationProgress) (*do.HostedAgentSession, error) {
 	if prog != nil {
 		prog.step("Validating configuration…")
 	}
@@ -835,13 +908,28 @@ func startSessionFromRawManifest(c *CmdConfig, raw []byte, resumeOnTopoff bool, 
 
 	raw = dropEnvKeysCoveredBySecrets(raw)
 
-	lookup := envLookupWithOverlay(withServerProvidedOverlay(resolvedManifestSecretValues(raw), envOverlay))
-	manifest, err := expandManifestEnvCollect(raw, lookup)
+	// Expansion reads the environment only, never secret slot values (VULN-5937).
+	lookup := envLookupWithOverlay(withServerProvidedOverlay(nil, envOverlay))
+	manifest, err := expandManifestEnvCollect(raw, manifestFromOperator, lookup)
 	if err != nil {
 		return nil, err
 	}
-	if err := reportAgentManifestValidation(validateAgentManifest(manifest)); err != nil {
+	if err := checkExpandedManifest(c, manifest); err != nil {
 		return nil, err
+	}
+
+	// After local validation, so a manifest that fails it never reaches the
+	// server, and on the expanded bytes create sends, secret values redacted:
+	// the policy does not read them, so they cross the wire once. Run
+	// alongside create so it adds no latency.
+	var permissionLine chan string
+	permissionCtx, cancelPermissionCheck := context.WithTimeout(context.Background(), permissionCheckTimeout)
+	defer cancelPermissionCheck()
+	if permission != "" {
+		permissionLine = make(chan string, 1)
+		go func() {
+			permissionLine <- appliedPermissionLine(permissionCtx, c, redactManifestSecrets(manifest), permission)
+		}()
 	}
 
 	var createOpt *godo.HostedAgentManifestCreateOptions
@@ -864,6 +952,11 @@ func startSessionFromRawManifest(c *CmdConfig, raw []byte, resumeOnTopoff bool, 
 	} else {
 		sess, err = c.HostedAgents().CreateSessionFromManifest(manifest, createOpt)
 	}
+	if err != nil && permissionLine != nil {
+		// No session to describe; stop the check rather than wait on it.
+		cancelPermissionCheck()
+		<-permissionLine
+	}
 	if err != nil {
 		if sessionLimitErr(err) {
 			msg, _, _ := agentAPIError(err)
@@ -873,6 +966,10 @@ func startSessionFromRawManifest(c *CmdConfig, raw []byte, resumeOnTopoff bool, 
 	}
 	if prog != nil {
 		prog.ok(fmt.Sprintf("Session created · %s", displaySessionRef(sess)))
+	}
+	// After the progress line settles, so it does not land mid-spinner.
+	if permissionLine != nil {
+		fmt.Fprintln(uiEnv().ErrWriter(), <-permissionLine)
 	}
 	if sess != nil && sess.HostedAgentSession != nil {
 		printSessionCreateWarnings(sess.Warnings)
@@ -902,6 +999,18 @@ type creationProgress struct {
 	out   io.Writer
 	start time.Time
 	spin  *lineSpinner
+	// seeThrough looks past the reporting wrapper on c.Out when deciding
+	// whether out is a terminal. Only the wake stages opt in; the other
+	// commands keep their line-per-call output.
+	seeThrough bool
+}
+
+// newStageProgress is newCreationProgress for the wake, poll and send stages,
+// which animate in place on a terminal even when out is a command's c.Out.
+func newStageProgress(out io.Writer) *creationProgress {
+	p := newCreationProgress(out)
+	p.seeThrough = true
+	return p
 }
 
 func newCreationProgress(out io.Writer) *creationProgress {
@@ -950,7 +1059,11 @@ func (p *creationProgress) wait(msg string) {
 		p.spin.setLabel(msg)
 		return
 	}
-	if isTerminalWriter(p.out) {
+	termOut := p.out
+	if p.seeThrough {
+		termOut = underlyingWriter(termOut)
+	}
+	if isTerminalWriter(termOut) {
 		p.spin = newLineSpinner(p.out, msg, p.start)
 		return
 	}
@@ -974,6 +1087,18 @@ func (p *creationProgress) elapsed() time.Duration {
 		return 0
 	}
 	return d.Truncate(time.Second)
+}
+
+// underlyingWriter unwraps the reporting wrapper every command's c.Out is
+// given, which would otherwise hide the terminal behind it.
+func underlyingWriter(w io.Writer) io.Writer {
+	for {
+		rw, ok := w.(*reportingWriter)
+		if !ok {
+			return w
+		}
+		w = rw.out
+	}
 }
 
 // isTerminalWriter reports whether w is a real terminal doctl can safely
@@ -1105,6 +1230,20 @@ func startupWordsFor(sess *do.HostedAgentSession) startupWords {
 	return agentStartupWords
 }
 
+// sessionEndedError is a wait for READY that met a terminal status instead.
+type sessionEndedError struct{ status godo.HostedAgentSessionStatus }
+
+func (e *sessionEndedError) Error() string {
+	return fmt.Sprintf("session entered %s before becoming ready", humanSessionStatus(e.status))
+}
+
+// transientReadErr reports a failure a later read can fix: a transport error
+// or a 5xx. A 4xx (auth, not found) answers the same way every time.
+func transientReadErr(err error) bool {
+	_, status, ok := agentAPIError(err)
+	return !ok || status >= http.StatusInternalServerError
+}
+
 func waitForSessionReady(ctx context.Context, svc do.HostedAgentsService, sessionID string, prog *creationProgress) (*do.HostedAgentSession, error) {
 	ticker := time.NewTicker(sessionReadyPollInterval)
 	defer ticker.Stop()
@@ -1121,12 +1260,32 @@ func waitForSessionReady(ctx context.Context, svc do.HostedAgentsService, sessio
 		out = prog.out
 		nextHint = creationClock().Add(creationHintInterval)
 	}
+	tick := func() error {
+		select {
+		case <-ctx.Done():
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return fmt.Errorf("timed out waiting for session %s to become ready (last status: %s)", sessionID, humanSessionStatus(lastStatus))
+			}
+			return ctx.Err()
+		case <-ticker.C:
+			return nil
+		}
+	}
 
+	failedReads := 0
 	for {
 		sess, err := svc.GetSession(sessionID)
 		if err != nil {
-			return nil, err
+			if failedReads >= sessionReadyReadRetries || !transientReadErr(err) {
+				return nil, err
+			}
+			failedReads++
+			if err := tick(); err != nil {
+				return nil, err
+			}
+			continue
 		}
+		failedReads = 0
 		words := startupWordsFor(sess)
 
 		if prog != nil && !sawBitsReady {
@@ -1185,16 +1344,11 @@ func waitForSessionReady(ctx context.Context, svc do.HostedAgentsService, sessio
 		case godo.HostedAgentSessionStatusFailed,
 			godo.HostedAgentSessionStatusDestroyed,
 			godo.HostedAgentSessionStatusDestroying:
-			return nil, fmt.Errorf("session entered %s before becoming ready", humanSessionStatus(sess.Status))
+			return nil, &sessionEndedError{status: sess.Status}
 		}
 
-		select {
-		case <-ctx.Done():
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return nil, fmt.Errorf("timed out waiting for session %s to become ready (last status: %s)", sessionID, humanSessionStatus(lastStatus))
-			}
-			return nil, ctx.Err()
-		case <-ticker.C:
+		if err := tick(); err != nil {
+			return nil, err
 		}
 	}
 }
@@ -1356,15 +1510,16 @@ func runStatusLabel(status godo.HostedAgentSessionStatus) string {
 type creationTimings struct {
 	Create time.Duration
 	Ready  time.Duration
+	Clone  time.Duration
 	Prompt time.Duration
 }
 
 func (t creationTimings) total() time.Duration {
-	return t.Create + t.Ready + t.Prompt
+	return t.Create + t.Ready + t.Clone + t.Prompt
 }
 
 func (t creationTimings) visible() bool {
-	return t.Create >= time.Second || t.Ready >= time.Second || t.Prompt >= time.Second
+	return t.Create >= time.Second || t.Ready >= time.Second || t.Clone >= time.Second || t.Prompt >= time.Second
 }
 
 type runReadySummary struct {
@@ -1410,8 +1565,9 @@ func printRunReadySummary(w io.Writer, sum runReadySummary) {
 			body.WriteString(cardRow("Config", colorize(cfg, colMuted)))
 		}
 	}
-	if Verbose && sum.Repo != "" {
-		body.WriteString(cardRow("Repo", sum.Repo))
+	if sum.Repo != "" {
+		_, dest := repoClonePaths(sum.Repo)
+		body.WriteString(cardRow("Repo", sum.Repo+" → "+dest))
 	}
 	if prompt := strings.TrimSpace(sum.Prompt); prompt != "" {
 		if len(prompt) > 72 {
@@ -1428,6 +1584,9 @@ func printRunReadySummary(w io.Writer, sum runReadySummary) {
 		fmt.Fprintln(&body, colorize("Timing", colMuted))
 		body.WriteString(cardRow("create", formatPhaseDuration(sum.Timings.Create)))
 		body.WriteString(cardRow("ready", formatPhaseDuration(sum.Timings.Ready)))
+		if sum.Timings.Clone > 0 {
+			body.WriteString(cardRow("clone", formatPhaseDuration(sum.Timings.Clone)))
+		}
 		if sum.Timings.Prompt > 0 || strings.TrimSpace(sum.Prompt) != "" {
 			body.WriteString(cardRow("prompt", formatPhaseDuration(sum.Timings.Prompt)))
 		}
@@ -1511,15 +1670,17 @@ func printSessionListItem(w io.Writer, sess *do.HostedAgentSession) {
 		meta = append(meta, colorize(createdAgo(sess.CreatedAt.Time), colMuted))
 	}
 	fmt.Fprintf(w, "  %s\n", strings.Join(meta, colorize(" · ", colMuted)))
+	// The full ID is always shown so it can be pasted into other commands. An
+	// unnamed session already shows its ID as the title, so skip the repeat.
+	if id := strings.TrimSpace(sess.SessionID); id != "" && id != ref {
+		fmt.Fprintf(w, "  %s\n", colorize(id, colMuted))
+	}
 	// Shown without --verbose, so the list says which sessions hold a workspace.
 	// Like the show card, a session without one gets no line.
 	if ws := strings.TrimSpace(sess.WorkspaceID); ws != "" {
 		fmt.Fprintf(w, "  %s %s\n", colorize("workspace", colMuted), ws)
 	}
 	if Verbose {
-		if id := strings.TrimSpace(sess.SessionID); id != "" && id != ref {
-			fmt.Fprintf(w, "  %s\n", colorize(id, colMuted))
-		}
 		if repo := strings.TrimSpace(sess.RepoHint); repo != "" {
 			fmt.Fprintf(w, "  %s %s\n", colorize("repo", colMuted), repo)
 		}
@@ -1537,10 +1698,8 @@ func printSessionShowCard(w io.Writer, sess *do.HostedAgentSession) {
 
 	var body strings.Builder
 	body.WriteString(cardRow("Session", ref))
-	if Verbose {
-		if id := strings.TrimSpace(sess.SessionID); id != "" && id != ref {
-			body.WriteString(cardRow("ID", colorize(id, colMuted)))
-		}
+	if id := strings.TrimSpace(sess.SessionID); id != "" && id != ref {
+		body.WriteString(cardRow("ID", colorize(id, colMuted)))
 	}
 	body.WriteString(cardRow("Agent", agent))
 	body.WriteString(cardRow("Status", sessionStatusGlyph(sess.Status)+" "+sessionStatusWithReason(sess)))

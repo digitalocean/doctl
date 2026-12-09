@@ -62,6 +62,20 @@ type InsightsService interface {
 	UpdateDashboard(string, *godo.DashboardRequest) (*godo.Dashboard, error)
 	DeleteDashboard(string) error
 	GetDashboardSchema() (json.RawMessage, error)
+
+	ListLogExportDestinations(*godo.InsightsLogExportDestinationListOptions) (*godo.InsightsLogExportDestinationList, error)
+	GetLogExportDestination(string) (*godo.InsightsLogExportDestination, error)
+	CreateLogExportDestination(*godo.InsightsLogExportDestinationCreateRequest) (*godo.InsightsLogExportDestination, error)
+	UpdateLogExportDestination(string, *godo.InsightsLogExportDestinationUpdateRequest) (*godo.InsightsLogExportDestination, error)
+	DeleteLogExportDestination(string) error
+	TestLogExportDestination(string) (*godo.InsightsLogExportTestResult, error)
+	TestLogExportDestinationConfig(*godo.InsightsLogExportDestinationConfig) (*godo.InsightsLogExportTestResult, error)
+
+	ListLogExportPolicies(*godo.InsightsLogExportPolicyListOptions) (*godo.InsightsLogExportPolicyList, error)
+	GetLogExportPolicy(string) (*godo.InsightsLogExportPolicy, error)
+	CreateLogExportPolicy(*godo.InsightsLogExportPolicyCreateRequest) (*godo.InsightsLogExportPolicy, error)
+	UpdateLogExportPolicy(string, *godo.InsightsLogExportPolicyUpdateRequest) (*godo.InsightsLogExportPolicy, error)
+	DeleteLogExportPolicy(string) error
 }
 
 type insightsService struct {
@@ -240,4 +254,64 @@ func (s *insightsService) DeleteDashboard(uuid string) error {
 func (s *insightsService) GetDashboardSchema() (json.RawMessage, error) {
 	result, _, err := s.client.Insights.GetDashboardSchema(context.TODO())
 	return result, err
+}
+
+func (s *insightsService) ListLogExportDestinations(opt *godo.InsightsLogExportDestinationListOptions) (*godo.InsightsLogExportDestinationList, error) {
+	result, _, err := s.client.Insights.ListLogExportDestinations(context.TODO(), opt)
+	return result, err
+}
+
+func (s *insightsService) GetLogExportDestination(uuid string) (*godo.InsightsLogExportDestination, error) {
+	result, _, err := s.client.Insights.GetLogExportDestination(context.TODO(), uuid)
+	return result, err
+}
+
+func (s *insightsService) CreateLogExportDestination(req *godo.InsightsLogExportDestinationCreateRequest) (*godo.InsightsLogExportDestination, error) {
+	result, _, err := s.client.Insights.CreateLogExportDestination(context.TODO(), req)
+	return result, err
+}
+
+func (s *insightsService) UpdateLogExportDestination(uuid string, req *godo.InsightsLogExportDestinationUpdateRequest) (*godo.InsightsLogExportDestination, error) {
+	result, _, err := s.client.Insights.UpdateLogExportDestination(context.TODO(), uuid, req)
+	return result, err
+}
+
+func (s *insightsService) DeleteLogExportDestination(uuid string) error {
+	_, err := s.client.Insights.DeleteLogExportDestination(context.TODO(), uuid)
+	return err
+}
+
+func (s *insightsService) TestLogExportDestination(uuid string) (*godo.InsightsLogExportTestResult, error) {
+	result, _, err := s.client.Insights.TestLogExportDestination(context.TODO(), uuid)
+	return result, err
+}
+
+func (s *insightsService) TestLogExportDestinationConfig(config *godo.InsightsLogExportDestinationConfig) (*godo.InsightsLogExportTestResult, error) {
+	result, _, err := s.client.Insights.TestLogExportDestinationConfig(context.TODO(), config)
+	return result, err
+}
+
+func (s *insightsService) ListLogExportPolicies(opt *godo.InsightsLogExportPolicyListOptions) (*godo.InsightsLogExportPolicyList, error) {
+	result, _, err := s.client.Insights.ListLogExportPolicies(context.TODO(), opt)
+	return result, err
+}
+
+func (s *insightsService) GetLogExportPolicy(uuid string) (*godo.InsightsLogExportPolicy, error) {
+	result, _, err := s.client.Insights.GetLogExportPolicy(context.TODO(), uuid)
+	return result, err
+}
+
+func (s *insightsService) CreateLogExportPolicy(req *godo.InsightsLogExportPolicyCreateRequest) (*godo.InsightsLogExportPolicy, error) {
+	result, _, err := s.client.Insights.CreateLogExportPolicy(context.TODO(), req)
+	return result, err
+}
+
+func (s *insightsService) UpdateLogExportPolicy(uuid string, req *godo.InsightsLogExportPolicyUpdateRequest) (*godo.InsightsLogExportPolicy, error) {
+	result, _, err := s.client.Insights.UpdateLogExportPolicy(context.TODO(), uuid, req)
+	return result, err
+}
+
+func (s *insightsService) DeleteLogExportPolicy(uuid string) error {
+	_, err := s.client.Insights.DeleteLogExportPolicy(context.TODO(), uuid)
+	return err
 }

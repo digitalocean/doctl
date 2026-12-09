@@ -177,6 +177,8 @@ const (
 	ArgEnableNfsCsiPlugin = "enable-nfs-csi-plugin"
 	// ArgEnableCorednsAutoscaler enables the CoreDNS Autoscaler cluster plugin.
 	ArgEnableCorednsAutoscaler = "enable-coredns-autoscaler"
+	// ArgEnableInsightsLogs opts the cluster in to sending its logs to Insights.
+	ArgEnableInsightsLogs = "enable-insights-logs"
 	// ArgEnableAmdGpuDevicePlugin enables automatic amd gpu device plugin installation.
 	ArgEnableAmdGpuDevicePlugin = "enable-amd-gpu-device-plugin"
 	// ArgEnableAmdGpuDeviceMetricsExporterPlugin enables automatic amd gpu device metrics exporter plugin installation.
@@ -803,6 +805,27 @@ const (
 	// ArgInsightsPerPage is the page size for an Insights list operation.
 	ArgInsightsPerPage = "per-page"
 
+	// ArgInsightsEndpoint is an Insights log-export destination HTTPS endpoint.
+	ArgInsightsEndpoint = "endpoint"
+
+	// ArgInsightsEnabled filters or sets whether an Insights resource is enabled.
+	ArgInsightsEnabled = "enabled"
+
+	// ArgInsightsHeader is a non-secret log-export header in name=value form.
+	ArgInsightsHeader = "header"
+
+	// ArgInsightsHeaderSecret is a secret log-export header in name=value form.
+	ArgInsightsHeaderSecret = "header-secret"
+
+	// ArgInsightsDestinationUUID is a log-export destination UUID.
+	ArgInsightsDestinationUUID = "destination-uuid"
+
+	// ArgInsightsSort selects the field used to sort Insights list results.
+	ArgInsightsSort = "sort"
+
+	// ArgInsightsSortDirection selects the Insights list sort direction.
+	ArgInsightsSortDirection = "sort-direction"
+
 	// Security Args
 
 	// ArgSecurityScanResources are the resources to scan.
@@ -966,6 +989,10 @@ const (
 	// ArgAgentName is the name of the agent.
 	ArgAgentName = "name"
 
+	// ArgAgentKeepWarm exempts a session from idle auto-pause, or ends the
+	// exemption when set to false.
+	ArgAgentKeepWarm = "keep-warm"
+
 	// ArgAgentSpec is the path to an agent spec file.
 	ArgAgentSpec = "spec"
 
@@ -1114,6 +1141,14 @@ const (
 	// ArgAgentTriggerTimezone is the IANA timezone for kind=cron.
 	ArgAgentTriggerTimezone = "timezone"
 
+	// ArgAgentStrict makes manifest validation treat warnings as errors.
+	ArgAgentStrict = "strict"
+
+	// ArgAgentAllowUnknownFields downgrades the "did you mean" near-miss errors
+	// for unknown manifest fields to warnings, so a field newer than this doctl
+	// does not block the command.
+	ArgAgentAllowUnknownFields = "allow-unknown-fields"
+
 	// ArgAgentFromConfig names an existing Agent Config, by ID or by name, to
 	// create a session from. Spelled to sit beside --from-checkpoint rather
 	// than next to --name, where --config-id read as "the config's name".
@@ -1164,6 +1199,9 @@ const (
 	// ArgAgentHITLContent is a JSON object answering an MCP form elicitation's
 	// requestedSchema, passed to `agents approve` alongside the outcome.
 	ArgAgentHITLContent = "content"
+
+	// ArgAgentPretty indents each JSON event printed by `logs`.
+	ArgAgentPretty = "pretty"
 
 	// ArgAgentResumeOnTopoff opts a session in to automatic resumption when the
 	// team's prepayment balance is topped off after a low-balance pause. Set at
@@ -1290,6 +1328,40 @@ const (
 	// ArgEvaluationDatasetParadigm filters or sets the evaluation dataset paradigm.
 	ArgEvaluationDatasetParadigm = "dataset-paradigm"
 
+	// ArgHarborName overrides the name of a published Harbor task, dataset, or job.
+	ArgHarborName = "name"
+	// ArgHarborQuery searches Harbor tasks by name.
+	ArgHarborQuery = "query"
+	// ArgHarborOut is the local folder Harbor downloads are written into.
+	ArgHarborOut = "out"
+	// ArgHarborTask is a Harbor task to run. It is repeatable.
+	ArgHarborTask = "task"
+	// ArgHarborTaskShort is the shorthand for ArgHarborTask. -t is taken by --access-token.
+	ArgHarborTaskShort = "T"
+	// ArgHarborDataset is the Harbor dataset to run.
+	ArgHarborDataset = "dataset"
+	// ArgHarborAgent is an agent to run. It is repeatable and paired with ArgHarborModel.
+	ArgHarborAgent = "agent"
+	// ArgHarborModel is the model an agent uses. It is repeatable and paired with ArgHarborAgent.
+	ArgHarborModel = "model"
+	// ArgHarborAttempts is how many times each agent attempts each task.
+	ArgHarborAttempts = "attempts"
+	// ArgHarborConcurrency is how many trials of a job run at once.
+	ArgHarborConcurrency = "concurrency"
+	// ArgHarborMaxRetries is how many times an errored trial is retried.
+	ArgHarborMaxRetries = "max-retries"
+	// ArgHarborIdempotencyKey makes a retried job submission return the original job.
+	ArgHarborIdempotencyKey = "idempotency-key"
+	// ArgHarborJobConfig is a Harbor job file in YAML or JSON. -c is doctl's
+	// own config file, so the job file cannot use that flag.
+	ArgHarborJobConfig = "job-config"
+	// ArgHarborPollInterval is how often a waiting Harbor command checks for progress.
+	ArgHarborPollInterval = "poll-interval"
+	// ArgHarborPreview sends Harbor requests to the preview lane of the API.
+	ArgHarborPreview = "preview"
+	// ArgHarborStatus limits a Harbor job list to one job status.
+	ArgHarborStatus = "status"
+
 	// ArgEvaluationHasGroundTruth filters datasets by whether they include ground truth.
 	ArgEvaluationHasGroundTruth = "has-ground-truth"
 
@@ -1310,6 +1382,9 @@ const (
 
 	// ArgEvaluationRequiresGroundTruth indicates whether a custom metric needs ground truth.
 	ArgEvaluationRequiresGroundTruth = "requires-ground-truth"
+
+	// ArgEvaluationTurnType is the single-turn vs multi-turn applicability of a metric.
+	ArgEvaluationTurnType = "turn-type"
 
 	// ArgEvaluationDescription is a free-text description for a custom metric.
 	ArgEvaluationDescription = "description"

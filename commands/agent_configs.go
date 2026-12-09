@@ -57,6 +57,8 @@ func AgentConfigs() *Command {
 	AddStringFlag(cmdCreate, doctl.ArgAgentSpec, "", "", `Path to an agent manifest in YAML or JSON. Prefer flat format (top-level name + harness), e.g. "name: my-config\nharness: opencode"; agent is the original name of harness and still works. Set to "-" to read from stdin. ${VAR} references are resolved from the local environment.`, requiredOpt())
 	AddStringFlag(cmdCreate, doctl.ArgAgentName, "", "", "Team-unique name for the config", requiredOpt())
 	AddStringSliceFlag(cmdCreate, doctl.ArgAgentSecret, "", nil, agentSecretFlagDesc)
+	AddBoolFlag(cmdCreate, doctl.ArgAgentStrict, "", false, agentStrictFlagDesc)
+	AddBoolFlag(cmdCreate, doctl.ArgAgentAllowUnknownFields, "", false, agentAllowUnknownFlagDesc)
 	cmdCreate.Example = agentCLI + ` config create --spec agent-spec.yaml --name my-config; ` + agentCLI + ` config create --spec agent-spec.yaml --name my-config --secret ANTHROPIC_API_KEY=@~/.secrets/anthropic.key`
 
 	cmdList := CmdBuilder(cmd, RunAgentsConfigList, "list",
@@ -124,10 +126,8 @@ func RunAgentsConfigCreate(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
-	// Inject --secret before ${VAR} expansion so --secret ANTHROPIC_API_KEY=-
-	// satisfies a claude-code manifest that references ${ANTHROPIC_API_KEY},
-	// instead of still requiring the process environment (--dry-run used to
-	// hide this because it never expands).
+	// Inject first so the slot rule sees --secret names and the flag value
+	// replaces ${NAME} in its own slot.
 	raw, err := readManifestBytes(os.Stdin, specPath)
 	if err != nil {
 		return err
@@ -140,11 +140,15 @@ func RunAgentsConfigCreate(c *CmdConfig) error {
 	if err := rejectRedactedSecrets(raw); err != nil {
 		return err
 	}
-	manifest, err := expandManifestEnvCollect(raw, envLookupWithOverlay(secrets))
+	manifest, err := expandManifestEnv(raw)
 	if err != nil {
 		return err
 	}
-	if err := reportDurableAgentManifestValidation(validateAgentManifest(manifest)); err != nil {
+	v := validateAgentManifest(manifest)
+	if err := applyManifestFlags(c, v); err != nil {
+		return err
+	}
+	if err := reportDurableAgentManifestValidation(v); err != nil {
 		return err
 	}
 	cfg, err := c.HostedAgents().CreateAgentConfig(&godo.HostedAgentConfigCreateRequest{

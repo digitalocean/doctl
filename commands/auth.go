@@ -31,7 +31,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"golang.org/x/term"
-	yaml "gopkg.in/yaml.v2"
 )
 
 const (
@@ -97,7 +96,9 @@ func Auth() *Command {
 			Short: "Display commands for authenticating doctl with an account",
 			Long: `The ` + "`" + `doctl auth` + "`" + ` commands allow you to authenticate doctl for use with your DigitalOcean account, either by signing in through your browser with OAuth or with tokens that you generate in the control panel at https://cloud.digitalocean.com/account/api/tokens.
 
-The quickest way to get started is ` + "`" + `doctl auth login` + "`" + `, which uses the OAuth 2.1 authorization code flow with PKCE. It opens your browser so you can approve access, then saves the access token to the ` + "`" + `default` + "`" + ` authentication context. Tokens issued this way are short-lived; doctl stores a refresh token and renews the access token automatically, so you do not have to return to the control panel when it expires. Use ` + "`" + `--scopes` + "`" + ` to request permissions up front, such as ` + "`" + `--scopes "read write"` + "`" + `, or omit it to choose them on the authorization screen.
+If you do not have a DigitalOcean account yet, start with ` + "`" + `doctl signup` + "`" + `, which opens the signup page in your browser. When the account is ready, run ` + "`" + `doctl auth login` + "`" + ` to authorize doctl.
+
+The quickest way to get started with an existing account is ` + "`" + `doctl auth login` + "`" + `, which uses the OAuth 2.1 authorization code flow with PKCE. It opens your browser so you can approve access, then saves the access token to the ` + "`" + `default` + "`" + ` authentication context. Tokens issued this way are short-lived; doctl stores a refresh token and renews the access token automatically, so you do not have to return to the control panel when it expires. Use ` + "`" + `--scopes` + "`" + ` to request permissions up front, such as ` + "`" + `--scopes "read write"` + "`" + `, or omit it to choose them on the authorization screen.
 
 If you prefer a personal access token instead, call ` + "`" + `doctl auth init` + "`" + ` and supply the token when prompted. This creates an authentication context named ` + "`" + `default` + "`" + `.
 
@@ -126,6 +127,8 @@ You can use doctl without initializing it by adding the `+"`"+`--access-token`+"
 The following example saves an AMD DevCloud token under the context ` + "`" + `amd` + "`" + `: doctl auth init --context amd --token-validation-server https://devcloud.amd.com`
 
 	cmdAuthLogin := cmdBuilderWithInit(cmd, RunAuthLogin, "login", "Sign in to DigitalOcean via OAuth 2.1 in your browser", `This command signs doctl in to your DigitalOcean account in the browser. You approve access there instead of creating and pasting an API token.
+
+If you do not have an account yet, see the help for `+"`"+`doctl signup`+"`"+`.
 
 doctl signs in as the doctl application DigitalOcean publishes, so there is nothing to register first. It opens your browser, and after you approve the request it saves the access token and uses that authentication context for later commands.
 
@@ -235,6 +238,7 @@ func RunAuthInit(retrieveUserTokenFunc func() (string, error)) func(c *CmdConfig
 		// DIGITALOCEAN_ACCESS_TOKEN. The latter two only ever reach the
 		// default context. Every other command leaves the credentials alone.
 		cfg.setToken(context, token)
+		cfg.removeOAuthSession(context)
 
 		return cfg.write()
 	}
@@ -258,6 +262,7 @@ func RunAuthRemove(c *CmdConfig) error {
 	}
 
 	removeOAuthTokenState(context)
+	cfg.removeOAuthSession(context)
 
 	notice("Context deleted successfully")
 
@@ -357,63 +362,6 @@ func RunAuthSwitch(c *CmdConfig) error {
 
 	notice("Now using context [%s] by default", context)
 	return cfg.write()
-}
-
-func writeConfig() error {
-	f, err := cfgFileWriter()
-	if err != nil {
-		return err
-	}
-
-	defer f.Close()
-
-	settings := viper.AllSettings()
-	// Bound CLI flags live in viper for the duration of a command. Dumping
-	// AllSettings() into config.yaml would otherwise persist per-invocation
-	// inputs (notably agents create --spec) and silently reuse them later
-	// (MARSOHS-1671). Strip those before writing; also clears already-poisoned keys.
-	stripEphemeralAgentFlagsFromConfig(settings)
-
-	b, err := yaml.Marshal(settings)
-	if err != nil {
-		return errors.New("Unable to encode configuration to YAML format.")
-	}
-
-	_, err = f.Write(b)
-	if err != nil {
-		return errors.New("Unable to write configuration.")
-	}
-
-	return nil
-}
-
-// ephemeralAgentConfigCommands are agents.* subtrees whose flags are per-run
-// inputs (paths, prompts, secrets, names). None of them belong in the global
-// config file — relative paths especially, which resolve differently by cwd.
-var ephemeralAgentConfigCommands = []string{"create", "launch", "validate", "start", "run", "deploy"}
-
-// stripEphemeralAgentFlagsFromConfig removes per-invocation agent command
-// flags from a viper AllSettings map so writeConfig cannot persist them.
-func stripEphemeralAgentFlagsFromConfig(settings map[string]any) {
-	if settings == nil {
-		return
-	}
-	agents, ok := settings["agents"].(map[string]any)
-	if !ok {
-		return
-	}
-	for _, cmd := range ephemeralAgentConfigCommands {
-		delete(agents, cmd)
-	}
-	if cfg, ok := agents["config"].(map[string]any); ok {
-		delete(cfg, "create")
-		if len(cfg) == 0 {
-			delete(agents, "config")
-		}
-	}
-	if len(agents) == 0 {
-		delete(settings, "agents")
-	}
 }
 
 // defaultConfigFileWriter returns a writer to a newly created config.yaml file in the default config home.

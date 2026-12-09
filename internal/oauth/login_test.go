@@ -56,6 +56,8 @@ func TestLogin(t *testing.T) {
 		assert.Equal(t, responseTypeCode, query.Get("response_type"))
 		assert.Equal(t, CodeChallengeMethodS256, query.Get("code_challenge_method"))
 		assert.Equal(t, "read write", query.Get("scope"))
+		assert.Equal(t, OnboardingOrigin, query.Get("onboarding_origin"))
+		assert.True(t, strings.HasSuffix(authURL, "&onboarding_origin="+OnboardingOrigin))
 		assert.NotEmpty(t, query.Get("state"))
 		assert.Empty(t, query.Get("resource"), "resource indicators are not requested")
 
@@ -308,6 +310,46 @@ func TestLoginPrintsAuthorizationURL(t *testing.T) {
 	assert.Contains(t, printed, "https://cloud.example.com/v1/oauth/authorize?foo=bar&client_id=client-id")
 }
 
+func TestLoginBrowserURLWrapsAuthorizeURL(t *testing.T) {
+	var opened string
+	var authorizeRedirect string
+
+	tokenServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(t, w, http.StatusOK, map[string]any{
+			"access_token":  "doo_v1_access",
+			"refresh_token": "dor_v1_refresh",
+			"expires_in":    3600,
+		})
+	}))
+	defer tokenServer.Close()
+
+	_, err := Login(context.Background(), LoginOptions{
+		Metadata:   &ServerMetadata{AuthorizationEndpoint: "https://cloud.example.com/v1/oauth/authorize", TokenEndpoint: tokenServer.URL},
+		ClientID:   "client-id",
+		HTTPClient: tokenServer.Client(),
+		BrowserURL: func(authURL string) string {
+			authorizeRedirect = authURL
+			return "https://cloud.example.com/registrations/new?redirect_url=" + url.QueryEscape(authURL)
+		},
+		openURL: func(browserURL string) error {
+			opened = browserURL
+			parsed, err := url.Parse(authorizeRedirect)
+			require.NoError(t, err)
+			query := parsed.Query()
+			return followRedirect(t, query.Get("redirect_uri"), url.Values{
+				"code":  {"auth-code"},
+				"state": {query.Get("state")},
+			})
+		},
+	})
+	require.NoError(t, err)
+
+	assert.Contains(t, opened, "https://cloud.example.com/registrations/new?redirect_url=")
+	assert.Contains(t, opened, url.QueryEscape(authorizeRedirect))
+	assert.Contains(t, authorizeRedirect, "client_id=client-id")
+	assert.True(t, strings.HasSuffix(authorizeRedirect, "&onboarding_origin="+OnboardingOrigin))
+}
+
 func TestLoginOmitsAnEmptyScope(t *testing.T) {
 	var printed string
 
@@ -326,6 +368,8 @@ func TestLoginOmitsAnEmptyScope(t *testing.T) {
 	// Sending no scope leaves the granted permissions up to the authorization
 	// screen rather than having doctl choose them.
 	assert.False(t, parsed.Query().Has("scope"))
+	assert.Equal(t, OnboardingOrigin, parsed.Query().Get("onboarding_origin"))
+	assert.True(t, strings.HasSuffix(printed, "&onboarding_origin="+OnboardingOrigin))
 }
 
 func TestCodeVerifier(t *testing.T) {

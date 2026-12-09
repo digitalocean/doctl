@@ -94,12 +94,17 @@ type CmdConfig struct {
 	PartnerAttachments  func() do.PartnerAttachmentsService
 	SpacesKeys          func() do.SpacesKeysService
 	AgentPlatform       func() do.AgentPlatformService
+	Harbor              func() do.HarborService
 	DedicatedInferences func() do.DedicatedInferenceService
 	Inference           func() do.InferenceService
 	Nfs                 func() do.NfsService
 	NfsActions          func() do.NfsActionsService
 	Security            func() do.SecurityService
 	HostedAgents        func() do.HostedAgentsService
+	// hostedAgentsBase is the host useSessionLocationHost repointed
+	// HostedAgents at, so a client rebuilt later (the no-retry exec client)
+	// keeps calling the same host. Empty when the default or --region host is in use.
+	hostedAgentsBase    string
 	HostedAgentTriggers func() do.HostedAgentTriggersService
 	Secrets             func() do.SecretsService
 	Signals             func() do.SignalsService
@@ -187,6 +192,9 @@ func NewCmdConfig(ns string, dc doctl.Config, out io.Writer, args []string, init
 			}
 			c.SpacesKeys = func() do.SpacesKeysService { return do.NewSpacesKeysService(godoClient) }
 			c.AgentPlatform = func() do.AgentPlatformService { return do.NewAgentPlatformService(godoClient) }
+			c.Harbor = func() do.HarborService {
+				return do.NewHarborService(godoClient, viper.GetBool(harborPreviewFlagKey))
+			}
 			c.DedicatedInferences = func() do.DedicatedInferenceService {
 				return do.NewDedicatedInferenceService(godoClient)
 			}
