@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -499,6 +500,119 @@ func (v *HarborJobs) KV() []map[string]any {
 		})
 	}
 	return out
+}
+
+// HarborJobSummary displays a job's run summary, one row per candidate.
+type HarborJobSummary struct {
+	Summary do.HarborJobSummary
+}
+
+var _ Displayable = &HarborJobSummary{}
+
+func (v *HarborJobSummary) JSON(out io.Writer) error {
+	return writeJSON(v.Summary, out)
+}
+
+func (v *HarborJobSummary) Cols() []string {
+	return []string{
+		"Candidate", "PassRate", "PassAtK", "MeanReward",
+		"Trials", "Scored", "Errored", "Cancelled", "Unscored", "Unfinished",
+		"Status", "RewardKey", "Threshold",
+	}
+}
+
+func (v *HarborJobSummary) ColMap() map[string]string {
+	return map[string]string{
+		"Candidate":  "Candidate",
+		"PassRate":   "Pass Rate",
+		"PassAtK":    "pass@k",
+		"MeanReward": "Mean Reward",
+		"Trials":     "Trials",
+		"Scored":     "Scored",
+		"Errored":    "Errored",
+		"Cancelled":  "Cancelled",
+		"Unscored":   "Unscored",
+		"Unfinished": "Unfinished",
+		"Status":     "Status",
+		"RewardKey":  "Reward Key",
+		"Threshold":  "Pass Threshold",
+	}
+}
+
+func (v *HarborJobSummary) KV() []map[string]any {
+	out := make([]map[string]any, 0, len(v.Summary.Candidates))
+	for _, c := range v.Summary.Candidates {
+		out = append(out, map[string]any{
+			"Candidate":  harborCandidateName(c),
+			"PassRate":   harborRate(c.PassRate),
+			"PassAtK":    harborPassAtK(c.PassAtK),
+			"MeanReward": harborRate(c.MeanReward),
+			"Trials":     c.NTrials,
+			"Scored":     c.NScored,
+			"Errored":    c.NErrored,
+			"Cancelled":  c.NCancelled,
+			"Unscored":   c.NUnscored,
+			"Unfinished": c.NUnfinished,
+			"Status":     v.Summary.Status,
+			"RewardKey":  harborRewardKey(v.Summary.PrimaryRewardKey),
+			"Threshold":  harborThreshold(v.Summary.PassThreshold),
+		})
+	}
+	return out
+}
+
+// harborCandidateName joins the parts of a candidate that are set.
+func harborCandidateName(c do.HarborCandidateSummary) string {
+	parts := make([]string, 0, 3)
+	for _, part := range []string{c.AgentName, c.AgentVersion, c.ModelName} {
+		if part != "" {
+			parts = append(parts, part)
+		}
+	}
+	return strings.Join(parts, "/")
+}
+
+// harborRate renders a nullable rate, with "-" when nothing has finished.
+func harborRate(v *float64) string {
+	if v == nil {
+		return "-"
+	}
+	return fmt.Sprintf("%.3f", *v)
+}
+
+// harborRewardKey renders the primary reward, with "-" when no trial reported one.
+func harborRewardKey(key string) string {
+	if key == "" {
+		return "-"
+	}
+	return key
+}
+
+// harborThreshold renders the pass threshold without trailing zeros.
+func harborThreshold(v float64) string {
+	return strconv.FormatFloat(v, 'g', -1, 64)
+}
+
+// harborPassAtK renders the curve as "1:0.60 2:0.65 3:0.70", ordered by k.
+func harborPassAtK(curve map[string]float64) string {
+	type point struct {
+		k   int
+		key string
+	}
+	points := make([]point, 0, len(curve))
+	for key := range curve {
+		n, err := strconv.Atoi(key)
+		if err != nil {
+			continue
+		}
+		points = append(points, point{k: n, key: key})
+	}
+	sort.Slice(points, func(i, j int) bool { return points[i].k < points[j].k })
+	parts := make([]string, len(points))
+	for i, p := range points {
+		parts[i] = fmt.Sprintf("%d:%.2f", p.k, curve[p.key])
+	}
+	return strings.Join(parts, " ")
 }
 
 // HarborDatasetUploads displays dataset uploads, including one that is still validating.

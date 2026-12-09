@@ -1361,6 +1361,12 @@ const (
 	ArgHarborPreview = "preview"
 	// ArgHarborStatus limits a Harbor job list to one job status.
 	ArgHarborStatus = "status"
+	// ArgHarborRewardKey is the labelled reward a Harbor run summary uses as the
+	// primary reward. Empty lets the API pick one.
+	ArgHarborRewardKey = "reward-key"
+	// ArgHarborPassThreshold is the primary reward at or above which a Harbor run
+	// summary counts a trial as a pass.
+	ArgHarborPassThreshold = "pass-threshold"
 
 	// ArgEvaluationHasGroundTruth filters datasets by whether they include ground truth.
 	ArgEvaluationHasGroundTruth = "has-ground-truth"

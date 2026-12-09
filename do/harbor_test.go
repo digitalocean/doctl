@@ -219,6 +219,59 @@ func TestHarborServicePreview(t *testing.T) {
 	assert.Equal(t, "/v1/eval-harness/preview/jobs", gotPath)
 }
 
+func TestHarborServiceGetJobSummary(t *testing.T) {
+	var uri string
+	svc := newHarborTestService(t, func(w http.ResponseWriter, r *http.Request) {
+		uri = r.URL.RequestURI()
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{
+			"job_uuid":"job-1","status":"running","primary_reward_key":"accuracy","pass_threshold":0.5,
+			"n_tasks":2,"n_attempts":3,"n_trials":6,"n_scored":5,"n_errored":1,
+			"n_cancelled":0,"n_unscored":0,"n_unfinished":0,
+			"candidates":[
+				{"agent_name":"codex","agent_version":"1.0.0","model_name":"model-a",
+				 "n_trials":3,"n_scored":3,"n_errored":0,"n_cancelled":0,"n_unscored":0,"n_unfinished":0,
+				 "pass_rate":0.6,"pass_at_k":{"1":0.6,"2":0.65,"3":0.7},"mean_reward":0.6,
+				 "rewards":{"accuracy":{"mean":0.6,"min":0.25,"max":1,"n":3}}},
+				{"agent_name":"claude-code","agent_version":"2.0.14","model_name":"model-b",
+				 "n_trials":3,"n_scored":2,"n_errored":1,"n_cancelled":0,"n_unscored":0,"n_unfinished":0,
+				 "pass_rate":null,"pass_at_k":{},"mean_reward":null,"rewards":{}}
+			]}`)
+	})
+
+	summary, err := svc.GetJobSummary("job-1", "accuracy", 0.5)
+	require.NoError(t, err)
+	assert.Equal(t, "/v1/eval-harness/jobs/job-1/summary?pass_threshold=0.5&reward_key=accuracy", uri)
+	require.NotNil(t, summary)
+	assert.Equal(t, "job-1", summary.JobUUID)
+	assert.Equal(t, "accuracy", summary.PrimaryRewardKey)
+	require.Len(t, summary.Candidates, 2)
+
+	codex := summary.Candidates[0]
+	require.NotNil(t, codex.PassRate)
+	assert.InDelta(t, 0.6, *codex.PassRate, 1e-9)
+	assert.InDelta(t, 0.7, codex.PassAtK["3"], 1e-9)
+	require.NotNil(t, codex.MeanReward)
+	assert.InDelta(t, 0.6, *codex.MeanReward, 1e-9)
+	assert.InDelta(t, 0.25, codex.Rewards["accuracy"].Min, 1e-9)
+
+	assert.Nil(t, summary.Candidates[1].PassRate, "an unfinished candidate has no pass rate")
+	assert.Nil(t, summary.Candidates[1].MeanReward)
+}
+
+func TestHarborServiceGetJobSummaryOmitsEmptyRewardKey(t *testing.T) {
+	var uri string
+	svc := newHarborTestService(t, func(w http.ResponseWriter, r *http.Request) {
+		uri = r.URL.RequestURI()
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"job_uuid":"job-1","status":"queued","candidates":[]}`)
+	})
+
+	_, err := svc.GetJobSummary("job-1", "", 1)
+	require.NoError(t, err)
+	assert.Equal(t, "/v1/eval-harness/jobs/job-1/summary?pass_threshold=1", uri)
+}
+
 func TestHarborServiceErrors(t *testing.T) {
 	svc := newHarborTestService(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

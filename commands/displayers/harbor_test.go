@@ -126,3 +126,23 @@ func TestWriteHarborDatasetTableDefaultShowsCountNotNames(t *testing.T) {
 	assert.Contains(t, named.String(), "bench-task-one")
 	assert.Contains(t, named.String(), "bench-task-two")
 }
+
+func TestHarborJobSummaryRendersMissingRatesAndSortsPassAtK(t *testing.T) {
+	v := &HarborJobSummary{Summary: do.HarborJobSummary{
+		Status: "running", PrimaryRewardKey: "", PassThreshold: 1,
+		Candidates: []do.HarborCandidateSummary{{
+			AgentName: "codex", ModelName: "model-a",
+			PassAtK: map[string]float64{"3": 0.7, "1": 0.6},
+		}},
+	}}
+
+	rows := v.KV()
+	require.Len(t, rows, 1)
+	assert.Equal(t, "codex/model-a", rows[0]["Candidate"])
+	assert.Equal(t, "-", rows[0]["PassRate"], "a candidate with no finished trial shows no rate")
+	assert.Equal(t, "-", rows[0]["MeanReward"])
+	assert.Equal(t, "1:0.60 3:0.70", rows[0]["PassAtK"], "k is ordered numerically")
+	assert.Equal(t, "-", rows[0]["RewardKey"])
+	assert.Equal(t, "1", rows[0]["Threshold"])
+	assert.Equal(t, "running", rows[0]["Status"])
+}
