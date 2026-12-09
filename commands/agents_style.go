@@ -292,6 +292,91 @@ func colorizeCheckpointStatus(status godo.HostedAgentCheckpointStatus) string {
 	}
 }
 
+// --- session upgrades -------------------------------------------------------
+
+func printSessionUpgradeCard(w io.Writer, u *godo.HostedAgentSessionUpgrade, started bool) {
+	if u == nil {
+		fmt.Fprintln(w, colorize("No upgrade", colMuted))
+		return
+	}
+	var body strings.Builder
+	if started {
+		heading, col := "Upgrade started", colSuccess
+		switch u.State {
+		case godo.HostedAgentSessionUpgradeStateSucceeded:
+			heading = "Upgrade succeeded"
+		case godo.HostedAgentSessionUpgradeStateFailed, godo.HostedAgentSessionUpgradeStateRolledBack:
+			heading, col = "Upgrade "+strings.ToLower(strings.ReplaceAll(string(u.State), "_", " ")), colError
+		case godo.HostedAgentSessionUpgradeStatePending, godo.HostedAgentSessionUpgradeStateRunning:
+		}
+		fmt.Fprintf(&body, "%s\n\n", boldColor(heading, col))
+	}
+	body.WriteString(cardRow("ID", u.UpgradeID))
+	body.WriteString(cardRow("Session", u.SessionID))
+	body.WriteString(cardRow("State", sessionUpgradeStateGlyph(u.State)+" "+colorizeSessionUpgradeState(u.State)))
+	if when := strings.TrimSpace(string(u.When)); when != "" {
+		body.WriteString(cardRow("When", colorize(when, colMuted)))
+	}
+	if u.FromConfigID != "" || u.ToConfigID != "" {
+		body.WriteString(cardRow("Config", fmt.Sprintf("%s → %s", orDash(u.FromConfigID), orDash(u.ToConfigID))))
+	}
+	if u.FromTemplate != "" || u.ToTemplate != "" {
+		body.WriteString(cardRow("Template", fmt.Sprintf("%s → %s", orDash(u.FromTemplate), orDash(u.ToTemplate))))
+	}
+	if u.SwapID != "" {
+		body.WriteString(cardRow("Swap", colorize(u.SwapID, colMuted)))
+	}
+	if !u.CreatedAt.Time.IsZero() {
+		body.WriteString(cardRow("Created", colorize(formatCreatedAt(u.CreatedAt.Time), colMuted)))
+	}
+	if u.CompletedAt != nil && !u.CompletedAt.Time.IsZero() {
+		body.WriteString(cardRow("Done", colorize(formatCreatedAt(u.CompletedAt.Time), colMuted)))
+	}
+	if errMsg := strings.TrimSpace(u.ErrorMessage); errMsg != "" {
+		body.WriteString(cardRow("Error", colorize(errMsg, colError)))
+	}
+	if u.SessionID != "" && u.UpgradeID != "" && !isFinalSessionUpgradeState(u.State) {
+		fmt.Fprintln(&body)
+		fmt.Fprintln(&body, colorize("Next step", colMuted))
+		body.WriteString(cardRow("check", agentCLI+" upgrade get "+u.SessionID+" "+u.UpgradeID))
+	}
+	renderAgentCard(w, body.String())
+}
+
+func orDash(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "-"
+	}
+	return s
+}
+
+func sessionUpgradeStateGlyph(state godo.HostedAgentSessionUpgradeState) string {
+	switch state {
+	case godo.HostedAgentSessionUpgradeStateSucceeded:
+		return colorize("●", colSuccess)
+	case godo.HostedAgentSessionUpgradeStatePending, godo.HostedAgentSessionUpgradeStateRunning:
+		return colorize("…", colWarning)
+	case godo.HostedAgentSessionUpgradeStateFailed, godo.HostedAgentSessionUpgradeStateRolledBack:
+		return colorize("✗", colError)
+	default:
+		return colorize("·", colMuted)
+	}
+}
+
+func colorizeSessionUpgradeState(state godo.HostedAgentSessionUpgradeState) string {
+	label := strings.ToLower(strings.ReplaceAll(string(state), "_", " "))
+	switch state {
+	case godo.HostedAgentSessionUpgradeStateSucceeded:
+		return colorize(label, colSuccess)
+	case godo.HostedAgentSessionUpgradeStatePending, godo.HostedAgentSessionUpgradeStateRunning:
+		return colorize(label, colWarning)
+	case godo.HostedAgentSessionUpgradeStateFailed, godo.HostedAgentSessionUpgradeStateRolledBack:
+		return colorize(label, colError)
+	default:
+		return colorize(label, colMuted)
+	}
+}
+
 // --- workspaces -------------------------------------------------------------
 
 func printWorkspacesList(w io.Writer, workspaces []godo.HostedAgentWorkspace) {

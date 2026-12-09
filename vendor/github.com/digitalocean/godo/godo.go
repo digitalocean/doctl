@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	libraryVersion = "1.252.0"
+	libraryVersion = "1.253.0"
 	defaultBaseURL = "https://api.digitalocean.com/"
 	userAgent      = "godo/" + libraryVersion
 	mediaType      = "application/json"

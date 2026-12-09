@@ -1103,6 +1103,15 @@ const (
 	// ArgAgentForkCount is how many child sessions a fork creates (1–4).
 	ArgAgentForkCount = "count"
 
+	// ArgAgentToConfig is the Agent Config (ID or name) a session upgrade moves to.
+	ArgAgentToConfig = "to-config"
+
+	// ArgAgentUpgradeWhen is when a session upgrade applies: immediate or next_resume.
+	ArgAgentUpgradeWhen = "when"
+
+	// ArgAgentUpgradeWait makes a session upgrade block until it reaches a final state.
+	ArgAgentUpgradeWait = "wait"
+
 	// ArgAgentParentSessionID filters list to forked children of a parent session.
 	ArgAgentParentSessionID = "parent-session-id"
 

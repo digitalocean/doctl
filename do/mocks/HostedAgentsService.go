@@ -429,6 +429,21 @@ func (mr *MockHostedAgentsServiceMockRecorder) GetSessionIngress(sessionID any) 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetSessionIngress", reflect.TypeOf((*MockHostedAgentsService)(nil).GetSessionIngress), sessionID)
 }
 
+// GetSessionUpgrade mocks base method.
+func (m *MockHostedAgentsService) GetSessionUpgrade(sessionID, upgradeID string) (*godo.HostedAgentSessionUpgrade, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetSessionUpgrade", sessionID, upgradeID)
+	ret0, _ := ret[0].(*godo.HostedAgentSessionUpgrade)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetSessionUpgrade indicates an expected call of GetSessionUpgrade.
+func (mr *MockHostedAgentsServiceMockRecorder) GetSessionUpgrade(sessionID, upgradeID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetSessionUpgrade", reflect.TypeOf((*MockHostedAgentsService)(nil).GetSessionUpgrade), sessionID, upgradeID)
+}
+
 // GetTemplate mocks base method.
 func (m *MockHostedAgentsService) GetTemplate(templateID string) (*godo.HostedAgentTemplate, error) {
 	m.ctrl.T.Helper()
@@ -835,6 +850,21 @@ func (m *MockHostedAgentsService) UpdateTemplate(templateID string, update *godo
 func (mr *MockHostedAgentsServiceMockRecorder) UpdateTemplate(templateID, update any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateTemplate", reflect.TypeOf((*MockHostedAgentsService)(nil).UpdateTemplate), templateID, update)
+}
+
+// UpgradeSession mocks base method.
+func (m *MockHostedAgentsService) UpgradeSession(sessionID string, upgrade *godo.HostedAgentSessionUpgradeRequest) (*godo.HostedAgentSessionUpgrade, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpgradeSession", sessionID, upgrade)
+	ret0, _ := ret[0].(*godo.HostedAgentSessionUpgrade)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpgradeSession indicates an expected call of UpgradeSession.
+func (mr *MockHostedAgentsServiceMockRecorder) UpgradeSession(sessionID, upgrade any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpgradeSession", reflect.TypeOf((*MockHostedAgentsService)(nil).UpgradeSession), sessionID, upgrade)
 }
 
 // ValidatePolicy mocks base method.

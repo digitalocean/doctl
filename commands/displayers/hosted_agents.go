@@ -194,6 +194,73 @@ func (h *HostedAgentCheckpoint) KV() []map[string]any {
 	return out
 }
 
+// HostedAgentSessionUpgrade wraps session upgrades for display.
+type HostedAgentSessionUpgrade struct {
+	Upgrades []godo.HostedAgentSessionUpgrade
+	Single   bool
+}
+
+var _ Displayable = &HostedAgentSessionUpgrade{}
+
+func (h *HostedAgentSessionUpgrade) JSON(out io.Writer) error {
+	if h.Single && len(h.Upgrades) == 1 {
+		return writeJSON(h.Upgrades[0], out)
+	}
+	if h.Upgrades == nil {
+		return writeJSON([]godo.HostedAgentSessionUpgrade{}, out)
+	}
+	return writeJSON(h.Upgrades, out)
+}
+
+func (h *HostedAgentSessionUpgrade) Cols() []string {
+	return []string{"UpgradeID", "SessionID", "State", "When", "FromConfigID", "ToConfigID", "FromTemplate", "ToTemplate", "SwapID", "Error", "CreatedAt", "CompletedAt"}
+}
+
+func (h *HostedAgentSessionUpgrade) ColMap() map[string]string {
+	return map[string]string{
+		"UpgradeID":    "Upgrade",
+		"SessionID":    "Session",
+		"State":        "State",
+		"When":         "When",
+		"FromConfigID": "From Config",
+		"ToConfigID":   "To Config",
+		"FromTemplate": "From Template",
+		"ToTemplate":   "To Template",
+		"SwapID":       "Swap",
+		"Error":        "Error",
+		"CreatedAt":    "Created",
+		"CompletedAt":  "Completed",
+	}
+}
+
+func (h *HostedAgentSessionUpgrade) KV() []map[string]any {
+	if h == nil {
+		return []map[string]any{}
+	}
+	out := make([]map[string]any, 0, len(h.Upgrades))
+	for _, u := range h.Upgrades {
+		completed := ""
+		if u.CompletedAt != nil {
+			completed = u.CompletedAt.Time.UTC().Format("2006-01-02T15:04:05Z")
+		}
+		out = append(out, map[string]any{
+			"UpgradeID":    u.UpgradeID,
+			"SessionID":    u.SessionID,
+			"State":        u.State,
+			"When":         u.When,
+			"FromConfigID": u.FromConfigID,
+			"ToConfigID":   u.ToConfigID,
+			"FromTemplate": u.FromTemplate,
+			"ToTemplate":   u.ToTemplate,
+			"SwapID":       u.SwapID,
+			"Error":        u.ErrorMessage,
+			"CreatedAt":    u.CreatedAt.Time.UTC().Format("2006-01-02T15:04:05Z"),
+			"CompletedAt":  completed,
+		})
+	}
+	return out
+}
+
 // HostedAgentWorkspace wraps one or more persistent workspaces for display.
 type HostedAgentWorkspace struct {
 	Workspaces []godo.HostedAgentWorkspace

@@ -141,6 +141,10 @@ type HostedAgentsService interface {
 	ForkSession(sessionID string, fork *godo.HostedAgentForkSessionRequest) ([]HostedAgentSession, error)
 	RollbackToCheckpoint(sessionID, checkpointID string) (*HostedAgentSession, error)
 
+	// Session upgrade (swap the session's workload to another config's template).
+	UpgradeSession(sessionID string, upgrade *godo.HostedAgentSessionUpgradeRequest) (*godo.HostedAgentSessionUpgrade, error)
+	GetSessionUpgrade(sessionID, upgradeID string) (*godo.HostedAgentSessionUpgrade, error)
+
 	// Persistent workspaces (/v2/harness-runtime/workspaces): saved files that outlive
 	// sessions and attach to one session at a time. Not the session
 	// /workspace transfer APIs above.
@@ -520,6 +524,16 @@ func (s *hostedAgentsService) ForkSession(sessionID string, fork *godo.HostedAge
 		out[i] = HostedAgentSession{HostedAgentSession: &sess}
 	}
 	return out, nil
+}
+
+func (s *hostedAgentsService) UpgradeSession(sessionID string, upgrade *godo.HostedAgentSessionUpgradeRequest) (*godo.HostedAgentSessionUpgrade, error) {
+	up, _, err := s.client.HostedAgents.UpgradeSession(context.TODO(), sessionID, upgrade)
+	return up, err
+}
+
+func (s *hostedAgentsService) GetSessionUpgrade(sessionID, upgradeID string) (*godo.HostedAgentSessionUpgrade, error) {
+	up, _, err := s.client.HostedAgents.GetSessionUpgrade(context.TODO(), sessionID, upgradeID)
+	return up, err
 }
 
 func (s *hostedAgentsService) RollbackToCheckpoint(sessionID, checkpointID string) (*HostedAgentSession, error) {

@@ -1,5 +1,9 @@
 # Change Log
 
+## [1.253.0] - 2026-12-08
+
+- #1205 - @pyadagiri-do - CON-14753: add MaxPodsPerNode to Kubernetes cluster create and get
+
 ## [1.252.0] - 2026-12-07
 
 - #1271 - @mishraishika24-pixel - hosted agents: rename a session and toggle keep_warm in UpdateSession
