@@ -134,12 +134,14 @@ func (slr stubLatestRelease) LatestVersion() (string, error) {
 }
 
 // TestGetGodoClientBaseURL pins the precedence that lets a caller-supplied
-// base URL act as a default while --api-url (DIGITALOCEAN_API_URL) still wins.
+// base URL act as a default while a custom --api-url (DIGITALOCEAN_API_URL)
+// still wins.
 func TestGetGodoClientBaseURL(t *testing.T) {
 	const customDefault = "https://agents.example.test/"
 	cases := []struct {
 		name   string
 		apiURL string
+		region string
 		opts   []godo.ClientOpt
 		want   string
 	}{
@@ -151,6 +153,19 @@ func TestGetGodoClientBaseURL(t *testing.T) {
 			name: "caller-supplied base URL applies",
 			opts: []godo.ClientOpt{godo.SetBaseURL(customDefault)},
 			want: customDefault,
+		},
+		{
+			name:   "default api-url does not override a region",
+			apiURL: DefaultAPIURL,
+			region: "mem1",
+			opts:   []godo.ClientOpt{godo.SetBaseURL("https://api-mem1.digitalocean.com/")},
+			want:   "https://api-mem1.digitalocean.com/",
+		},
+		{
+			name:   "default api-url applies without a region",
+			apiURL: DefaultAPIURL,
+			opts:   []godo.ClientOpt{godo.SetBaseURL(customDefault)},
+			want:   DefaultAPIURL,
 		},
 		{
 			name:   "api-url wins over a caller-supplied base URL",
@@ -168,7 +183,11 @@ func TestGetGodoClientBaseURL(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			viper.Set("api-url", c.apiURL)
-			t.Cleanup(func() { viper.Set("api-url", "") })
+			viper.Set("harness-runtime.region", c.region)
+			t.Cleanup(func() {
+				viper.Set("api-url", "")
+				viper.Set("harness-runtime.region", "")
+			})
 
 			client, err := (&LiveConfig{}).GetGodoClient(false, false, "fake-token", c.opts...)
 			if err != nil {

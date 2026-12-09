@@ -129,16 +129,17 @@ func regionAPIURL(region string) string {
 	return godo.HostedAgentsRegionalBaseURL(region)
 }
 
-// agentRegionBaseURL is the base URL agents traffic should use, honoring an
-// explicit --api-url / DIGITALOCEAN_API_URL first. For callers that build a URL
-// themselves instead of going through the godo client.
+// agentRegionBaseURL is the base URL agents traffic should use. A custom
+// --api-url / DIGITALOCEAN_API_URL wins, while the default value is not an
+// override of a selected region. For callers that build a URL themselves
+// instead of going through the godo client.
 func agentRegionBaseURL() (string, error) {
-	if raw := viper.GetString("api-url"); raw != "" {
-		return raw, nil
-	}
 	region, err := agentRegionFlag()
 	if err != nil {
 		return "", err
+	}
+	if raw := viper.GetString("api-url"); raw != "" && (region == "" || raw != defaultAPIURL) {
+		return raw, nil
 	}
 	if base := regionAPIURL(region); base != "" {
 		return base, nil
@@ -183,13 +184,17 @@ func locationBaseURL(location string) string {
 // than the one doctl happened to call.
 //
 // It is a no-op unless the server sent a Location — it does so only for teams
-// on the regional routing rollout — and when --api-url names a host the user
-// chose, which doctl does not override.
+// on the regional routing rollout — and when --api-url names a custom host the
+// user chose, which doctl does not override.
 func useSessionLocationHost(c *CmdConfig, sess *do.HostedAgentSession) error {
 	if sess == nil || sess.HostedAgentSession == nil || sess.Location == "" {
 		return nil
 	}
-	if viper.GetString("api-url") != "" {
+	region, err := agentRegionFlag()
+	if err != nil {
+		return err
+	}
+	if raw := viper.GetString("api-url"); raw != "" && (region == "" || raw != defaultAPIURL) {
 		return nil
 	}
 	base := locationBaseURL(sess.Location)

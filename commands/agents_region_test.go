@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/digitalocean/doctl"
+	"github.com/digitalocean/doctl/do"
 	"github.com/digitalocean/godo"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -233,6 +234,14 @@ func TestAgentRegionBaseURL(t *testing.T) {
 		assert.Equal(t, "https://api-mem1.digitalocean.com/", got)
 	})
 
+	t.Run("default api-url in config does not override region", func(t *testing.T) {
+		setAPIURL(t, defaultAPIURL)
+		setAgentRegion(t, "mem1")
+		got, err := agentRegionBaseURL()
+		require.NoError(t, err)
+		assert.Equal(t, "https://api-mem1.digitalocean.com/", got)
+	})
+
 	t.Run("an explicit --api-url wins over --region", func(t *testing.T) {
 		// doctl never rewrites a host the user chose; the region then travels
 		// in the request body alone, and a disagreement is the server's
@@ -243,6 +252,25 @@ func TestAgentRegionBaseURL(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "https://api.preview.example.com/", got)
 	})
+}
+
+func TestUseSessionLocationHostDefaultAPIURL(t *testing.T) {
+	setAPIURL(t, defaultAPIURL)
+	setAgentRegion(t, "mem1")
+
+	c := &CmdConfig{
+		Doit:                  &doctl.LiveConfig{},
+		getContextAccessToken: func() string { return "fake-token" },
+	}
+	sess := &do.HostedAgentSession{
+		HostedAgentSession: &godo.HostedAgentSession{
+			SessionID: "sess-1",
+			Location:  "https://api-mem1.digitalocean.com/v2/agents/sessions/sess-1",
+		},
+	}
+
+	require.NoError(t, useSessionLocationHost(c, sess))
+	require.NotNil(t, c.HostedAgents)
 }
 
 func TestHostedAgentsWSURLHonorsRegion(t *testing.T) {

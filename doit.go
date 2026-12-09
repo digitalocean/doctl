@@ -277,9 +277,10 @@ type LiveConfig struct {
 
 var _ Config = &LiveConfig{}
 
-// GetGodoClient returns a GodoClient. opts are applied before the --api-url
-// override, so a caller-supplied default base URL yields to an endpoint the
-// user asked for explicitly (DIGITALOCEAN_API_URL / --api-url).
+// GetGodoClient returns a GodoClient. opts are applied before a custom
+// --api-url override, so a caller-supplied default base URL yields to an
+// endpoint the user asked for explicitly (DIGITALOCEAN_API_URL / --api-url).
+// A default-valued api-url does not override a selected agents region.
 func (c *LiveConfig) GetGodoClient(trace, allowRetries bool, accessToken string, opts ...godo.ClientOpt) (*godo.Client, error) {
 	if accessToken == "" {
 		return nil, NewMissingAccessTokenErr()
@@ -320,7 +321,7 @@ func (c *LiveConfig) GetGodoClient(trace, allowRetries bool, accessToken string,
 	args = append(args, opts...)
 
 	apiURL := viper.GetString("api-url")
-	if apiURL != "" {
+	if apiURL != "" && (viper.GetString("harness-runtime.region") == "" || apiURL != DefaultAPIURL) {
 		args = append(args, godo.SetBaseURL(apiURL))
 	}
 
