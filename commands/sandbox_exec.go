@@ -38,7 +38,8 @@ func addSandboxExecCmd(parent *Command) {
 			"Use `--tty` for an interactive session on a pseudo-terminal sized to your terminal: your keystrokes are forwarded in raw mode, "+
 			"the terminal size follows your window, and the command is optional (the sandbox's default shell starts). "+
 			"Output of a `--tty` command is merged on one stream. "+
-			"Without `--tty`, Ctrl-C stops doctl only: the command may keep running (see `doctl sandbox command list`).",
+			"Without `--tty`, Ctrl-C stops doctl only: the command may keep running (see `doctl sandbox command list`). "+
+			"With `--tty --keep-alive`, Ctrl-C detaches and leaves the PTY running (see `doctl sandbox execs list`).",
 		Writer)
 	AddStringFlag(cmdExec, doctl.ArgSandboxCwd, "", "", "The working directory of the command")
 	AddStringArrayFlag(cmdExec, doctl.ArgSandboxEnv, "", nil,
@@ -46,6 +47,8 @@ func addSandboxExecCmd(parent *Command) {
 	AddIntFlag(cmdExec, doctl.ArgSandboxTimeout, "", 0, "Kill the command after this many seconds. Zero means no timeout")
 	AddBoolFlag(cmdExec, doctl.ArgSandboxStdin, "", false, "Send this terminal's standard input to the command")
 	AddBoolFlag(cmdExec, doctl.ArgSandboxTTY, "", false, "Run the command on a pseudo-terminal and forward this terminal in raw mode. Implies --stdin")
+	AddBoolFlag(cmdExec, doctl.ArgSandboxKeepAlive, "", false,
+		"Keep the PTY running when doctl disconnects. Requires --tty; reattach with `doctl sandbox execs attach`")
 	cmdExec.Example = "The following example runs a shell command: doctl sandbox exec 01a0ef1a-d873-793d-ae6a-5dd6239be62a -- bash -lc 'echo hello'\n\n" +
 		"The following example pipes a file to a command: cat data.txt | doctl sandbox exec 01a0ef1a-d873-793d-ae6a-5dd6239be62a --stdin -- wc -l\n\n" +
 		"The following example opens an interactive shell: doctl sandbox exec 01a0ef1a-d873-793d-ae6a-5dd6239be62a --tty"
@@ -93,12 +96,13 @@ func defaultExecEnv(stdout io.Writer) *execEnv {
 
 // sandboxExecOptions are the flags of `sandbox exec`.
 type sandboxExecOptions struct {
-	argv    []string
-	cwd     string
-	env     map[string]string
-	timeout int
-	stdin   bool
-	tty     bool
+	argv      []string
+	cwd       string
+	env       map[string]string
+	timeout   int
+	stdin     bool
+	tty       bool
+	keepAlive bool
 }
 
 // RunSandboxExec runs a command and streams its output.
@@ -129,10 +133,14 @@ func RunSandboxExec(c *CmdConfig) error {
 	if opts.tty, err = c.Doit.GetBool(c.NS, doctl.ArgSandboxTTY); err != nil {
 		return err
 	}
+	if opts.keepAlive, err = c.Doit.GetBool(c.NS, doctl.ArgSandboxKeepAlive); err != nil {
+		return err
+	}
 
 	ctx := context.Background()
-	if !opts.tty {
-		// With a tty, Ctrl-C is a byte for the remote command.
+	if !opts.tty || opts.keepAlive {
+		// With a tty alone, Ctrl-C is a byte for the remote command. keep-alive
+		// uses Ctrl-C to detach instead.
 		var stop context.CancelFunc
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt)
 		defer stop()
@@ -161,6 +169,9 @@ func runSandboxExec(ctx context.Context, svc do.SandboxesService, id string, opt
 	if opts.tty && !env.isTerminal() {
 		return errors.New("--tty needs a terminal on stdin")
 	}
+	if opts.keepAlive && !opts.tty {
+		return errors.New("--keep-alive requires --tty")
+	}
 	forward := opts.stdin || opts.tty
 
 	req := &godo.SandboxExecStartRequest{
@@ -178,6 +189,9 @@ func runSandboxExec(ctx context.Context, svc do.SandboxesService, id string, opt
 			req.PTY.Rows, req.PTY.Cols = int64(rows), int64(cols)
 		}
 	}
+	if opts.keepAlive {
+		req.KeepAlive = true
+	}
 
 	stream, err := svc.StartExec(ctx, id, req)
 	if err != nil {
@@ -188,66 +202,12 @@ func runSandboxExec(ctx context.Context, svc do.SandboxesService, id string, opt
 	}
 	defer stream.Close()
 
-	fwdCtx, cancelFwd := context.WithCancel(ctx)
-	defer cancelFwd()
-	var cleanup []func()
-	defer func() {
-		for i := len(cleanup) - 1; i >= 0; i-- {
-			cleanup[i]()
-		}
-	}()
-	started := false
-
-	for {
-		ev, err := stream.Next()
-		if err == io.EOF {
-			return errors.New("the exec stream ended before the command exited; its outcome is unknown")
-		}
-		if err != nil {
-			if ctx.Err() != nil {
-				return errInterrupted
-			}
-			return execTimeoutExit(env, err)
-		}
-		switch {
-		case ev.Started != nil:
-			if !forward || started {
-				continue
-			}
-			started = true
-			execID := ev.Started.ExecID
-			if opts.tty {
-				restore, err := env.makeRaw()
-				if err != nil {
-					return fmt.Errorf("could not put the terminal in raw mode: %w", err)
-				}
-				cleanup = append(cleanup, restore)
-				stopWatch := env.watchResize(func() {
-					if rows, cols, ok := env.size(); ok {
-						_ = svc.ResizeExec(fwdCtx, id, execID, int64(rows), int64(cols))
-					}
-				})
-				cleanup = append(cleanup, stopWatch)
-			}
-			go forwardExecStdin(fwdCtx, svc, id, execID, env.stdin, env.stderr)
-		case len(ev.Stdout) > 0:
-			if _, err := env.stdout.Write(ev.Stdout); err != nil {
-				return err
-			}
-		case len(ev.Stderr) > 0:
-			if _, err := env.stderr.Write(ev.Stderr); err != nil {
-				return err
-			}
-		case ev.Exit != nil:
-			if ev.Exit.Error != "" {
-				fmt.Fprintf(env.stderr, "error: %s\n", ev.Exit.Error)
-			}
-			if ev.Exit.ExitCode != 0 {
-				return &ExitCodeError{Code: int(ev.Exit.ExitCode)}
-			}
-			return nil
-		}
+	streamOpts := sandboxExecStreamOpts{
+		tty:       opts.tty,
+		stdin:     forward,
+		keepAlive: opts.keepAlive,
 	}
+	return streamSandboxExec(ctx, svc, id, streamOpts, env, stream)
 }
 
 var errInterrupted = errors.New("interrupted; the command may still be running")

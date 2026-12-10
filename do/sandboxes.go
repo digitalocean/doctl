@@ -53,6 +53,9 @@ type SandboxesService interface {
 	StartExec(ctx context.Context, sandboxID string, req *godo.SandboxExecStartRequest) (SandboxExecStream, error)
 	WriteExecStdin(ctx context.Context, sandboxID, execID string, data []byte, offset int64, eof bool) (int64, error)
 	ResizeExec(ctx context.Context, sandboxID, execID string, rows, cols int64) error
+	ListExecs(sandboxID string) (SandboxExecs, error)
+	AttachExec(ctx context.Context, sandboxID, execID string) (SandboxExecStream, error)
+	KillExec(sandboxID, execID string) error
 
 	ListTemplates() (SandboxTemplates, error)
 	GetTemplate(templateID string) (*SandboxTemplate, error)
@@ -149,6 +152,14 @@ type SandboxCommand struct {
 
 // SandboxCommands is a slice of SandboxCommand.
 type SandboxCommands []SandboxCommand
+
+// SandboxExecSession wraps a godo SandboxExecSession.
+type SandboxExecSession struct {
+	*godo.SandboxExecSession
+}
+
+// SandboxExecs is a slice of SandboxExecSession.
+type SandboxExecs []SandboxExecSession
 
 // SandboxCommandStream reads the events of a running command. Next returns
 // io.EOF when the stream ends. Close it when done.
@@ -302,6 +313,31 @@ func (s *sandboxesService) WriteExecStdin(ctx context.Context, sandboxID, execID
 
 func (s *sandboxesService) ResizeExec(ctx context.Context, sandboxID, execID string, rows, cols int64) error {
 	_, err := s.client.Sandboxes.ResizeExec(ctx, sandboxID, execID, rows, cols)
+	return err
+}
+
+func (s *sandboxesService) ListExecs(sandboxID string) (SandboxExecs, error) {
+	list, _, err := s.client.Sandboxes.ListExecs(context.TODO(), sandboxID)
+	if err != nil {
+		return nil, err
+	}
+	out := make(SandboxExecs, len(list))
+	for i := range list {
+		out[i] = SandboxExecSession{SandboxExecSession: &list[i]}
+	}
+	return out, nil
+}
+
+func (s *sandboxesService) AttachExec(ctx context.Context, sandboxID, execID string) (SandboxExecStream, error) {
+	stream, _, err := s.client.Sandboxes.AttachExec(ctx, sandboxID, execID)
+	if err != nil {
+		return nil, err
+	}
+	return stream, nil
+}
+
+func (s *sandboxesService) KillExec(sandboxID, execID string) error {
+	_, err := s.client.Sandboxes.KillExec(context.TODO(), sandboxID, execID)
 	return err
 }
 

@@ -615,6 +615,13 @@ doctl sandbox delete <sandbox-id>...
 doctl sandbox exec <sandbox-id> -- bash -lc 'echo hello'
 cat data.txt | doctl sandbox exec <sandbox-id> --stdin -- wc -l
 doctl sandbox exec <sandbox-id> --cwd /workspace --env KEY=value --timeout 60 -- ./run.sh
+doctl sandbox exec <sandbox-id> --tty --keep-alive
+```
+  With `--tty --keep-alive`, Ctrl-C detaches without ending the PTY. List detached sessions, reattach or end them:
+```
+doctl sandbox execs list <sandbox-id>
+doctl sandbox execs attach <sandbox-id> <exec-id>
+doctl sandbox execs kill <sandbox-id> <exec-id>
 ```
 * List the running commands, attach to one, or stop one (`--signal term` is the default, `--signal kill` forces it):
 ```

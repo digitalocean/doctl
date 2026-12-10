@@ -35,6 +35,9 @@ type SandboxesService interface {
 	StartExec(context.Context, string, *SandboxExecStartRequest) (*SandboxExecStream, *Response, error)
 	WriteExecStdin(context.Context, string, string, *SandboxExecStdinRequest) (int64, *Response, error)
 	ResizeExec(context.Context, string, string, int64, int64) (*Response, error)
+	ListExecs(context.Context, string) ([]SandboxExecSession, *Response, error)
+	AttachExec(context.Context, string, string) (*SandboxExecStream, *Response, error)
+	KillExec(context.Context, string, string) (*Response, error)
 
 	ListTemplates(context.Context, *SandboxTemplateListOptions) (*SandboxTemplateList, *Response, error)
 	CreateTemplate(context.Context, *SandboxTemplateCreateRequest) (*SandboxTemplate, *Response, error)

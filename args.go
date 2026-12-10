@@ -625,6 +625,9 @@ const (
 	// ArgSandboxTTY runs a sandbox command on a pseudo-terminal.
 	ArgSandboxTTY = "tty"
 
+	// ArgSandboxKeepAlive detaches a PTY exec when doctl disconnects instead of ending it.
+	ArgSandboxKeepAlive = "keep-alive"
+
 	// ArgSandboxTimeout kills a sandbox command after this many seconds.
 	ArgSandboxTimeout = "timeout"
 
