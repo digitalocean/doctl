@@ -59,6 +59,12 @@ func TestActionGatewayCommandTree(t *testing.T) {
 		"endpoints",
 		"connections",
 		"credentials",
+		"toolbelts",
+		"mcp-servers",
+		"output-views",
+		"sessions",
+		"users",
+		"actor-limits",
 	)
 
 	var mcpCmd *Command

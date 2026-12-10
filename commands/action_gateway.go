@@ -43,7 +43,7 @@ func ActionGateway() *Command {
 			Use:     "action-gateway",
 			Aliases: []string{"ag"},
 			Short:   "Discover, invoke, and manage Action Gateway tools, endpoints, and connections",
-			Long: `Use the subcommands of ` + "`doctl action-gateway`" + ` to search and invoke tools on DigitalOcean Action Gateway, run code in the ephemeral sandbox, approve gated tool calls, configure MCP clients, and manage endpoints, connections, provider credentials, and the tool catalog.
+			Long: `Use the subcommands of ` + "`doctl action-gateway`" + ` to search and invoke tools on DigitalOcean Action Gateway, run code in the ephemeral sandbox, approve gated tool calls, configure MCP clients, and manage endpoints, connections, provider credentials, toolbelts, custom MCP servers, output views, sessions, users, actor rate limits, and the tool catalog.
 
 Data-plane commands (` + "`search`" + `, ` + "`invoke`" + `, ` + "`code`" + `, ` + "`approve`" + `, ` + "`deny`" + `) work out of the box against your default Action Gateway endpoint at ` + do.DefaultActionGatewayDataPlaneURL + ` (MCP: ` + do.DefaultActionGatewayMCPURL + `). Pass ` + "`--endpoint-id`" + ` or ` + "`--session-id`" + ` to target a specific endpoint or session instead.`,
 			GroupID: hostedAgentsGroup,
@@ -55,6 +55,11 @@ Data-plane commands (` + "`search`" + `, ` + "`invoke`" + `, ` + "`code`" + `, `
 	addActionGatewayEndpointsCommands(cmd)
 	addActionGatewayConnectionsCommands(cmd)
 	addActionGatewayCredentialsCommands(cmd)
+	addActionGatewayToolbeltsCommands(cmd)
+	addActionGatewayMCPServersCommands(cmd)
+	addActionGatewayOutputViewsCommands(cmd)
+	addActionGatewaySessionsCommands(cmd)
+	addActionGatewayUsersAndLimitsCommands(cmd)
 
 	return cmd
 }

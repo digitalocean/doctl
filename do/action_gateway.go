@@ -67,6 +67,47 @@ type ActionGatewayService interface {
 	GetProviderCredential(ctx context.Context, id string) (*godo.ActionGatewayProviderCredentialResponse, error)
 	UpdateProviderCredential(ctx context.Context, id string, req *godo.ActionGatewayProviderCredentialUpdateRequest) (*godo.ActionGatewayProviderCredentialResponse, error)
 	DeleteProviderCredential(ctx context.Context, id string) (*godo.ActionGatewayProviderCredentialResponse, error)
+
+	// Toolbelts
+	CreateToolbelt(ctx context.Context, req *godo.ActionGatewayToolbeltCreateRequest) (*godo.ActionGatewayToolbeltResponse, error)
+	ListToolbelts(ctx context.Context, opt *godo.ActionGatewayToolbeltsListOptions) (*godo.ActionGatewayToolbeltsResponse, error)
+	SearchToolbelts(ctx context.Context, opt *godo.ActionGatewayToolbeltsSearchOptions) (*godo.ActionGatewaySearchToolbeltsResponse, error)
+	GetToolbelt(ctx context.Context, name string, opt *godo.ActionGatewayGetToolbeltOptions) (*godo.ActionGatewayGetToolbeltResponse, error)
+	DeleteToolbelt(ctx context.Context, name string) (*godo.ActionGatewayToolbeltResponse, error)
+	AddToolbeltTools(ctx context.Context, name string, req *godo.ActionGatewayToolbeltToolsRequest) (*godo.ActionGatewayToolbeltResponse, error)
+	RemoveToolbeltTools(ctx context.Context, name string, req *godo.ActionGatewayToolbeltToolsRequest) (*godo.ActionGatewayToolbeltResponse, error)
+	ListToolbeltProviders(ctx context.Context, name string, opt *godo.ActionGatewayToolbeltProviderOptions) (*godo.ActionGatewayToolbeltProvidersResponse, error)
+	ListToolbeltProviderTools(ctx context.Context, name, provider string, opt *godo.ActionGatewayToolbeltProviderOptions) (*godo.ActionGatewayToolbeltProviderToolsResponse, error)
+
+	// MCP servers
+	CreateMCPServer(ctx context.Context, req *godo.ActionGatewayMCPServerCreateRequest) (*godo.ActionGatewayMCPServerResponse, error)
+	ListMCPServers(ctx context.Context) (*godo.ActionGatewayMCPServersResponse, error)
+	GetMCPServer(ctx context.Context, ref string) (*godo.ActionGatewayMCPServerResponse, error)
+	UpdateMCPServer(ctx context.Context, ref string, req *godo.ActionGatewayMCPServerUpdateRequest) (*godo.ActionGatewayMCPServerResponse, error)
+	DeleteMCPServer(ctx context.Context, ref string) (*godo.ActionGatewayMCPServerResponse, error)
+	ResyncMCPServer(ctx context.Context, ref string, req *godo.ActionGatewayMCPServerResyncRequest) (*godo.ActionGatewayMCPServerResyncResponse, error)
+	ListMCPServerTools(ctx context.Context, ref string) (*godo.ActionGatewayMCPServerToolsResponse, error)
+	UpdateMCPServerTools(ctx context.Context, ref string, req *godo.ActionGatewayMCPServerToolsUpdateRequest) (*godo.ActionGatewayMCPServerToolsResponse, error)
+
+	// Output views
+	CreateOutputView(ctx context.Context, req *godo.ActionGatewayOutputViewCreateRequest) (*godo.ActionGatewayOutputViewResponse, error)
+	PreviewOutputView(ctx context.Context, req *godo.ActionGatewayOutputViewPreviewRequest) (*godo.ActionGatewayOutputViewResponse, error)
+	ListOutputViews(ctx context.Context, opt *godo.ActionGatewayOutputViewListOptions) (*godo.ActionGatewayOutputViewsResponse, error)
+	GetOutputView(ctx context.Context, viewID string) (*godo.ActionGatewayOutputViewResponse, error)
+	DeleteOutputView(ctx context.Context, viewID string) (*godo.ActionGatewayOutputViewResponse, error)
+
+	// Sessions
+	CreateSession(ctx context.Context, req *godo.ActionGatewaySessionCreateRequest) (*godo.ActionGatewaySessionCreateResponse, error)
+	ListSessions(ctx context.Context, opt *godo.ActionGatewaySessionListOptions) (*godo.ActionGatewaySessionsResponse, error)
+	SearchSessions(ctx context.Context, opt *godo.ActionGatewaySessionSearchOptions) (*godo.ActionGatewaySearchSessionsResponse, error)
+	DeleteSession(ctx context.Context, urn string) error
+
+	// Users & actor limits
+	ListUsers(ctx context.Context, opt *godo.ActionGatewayUsersListOptions) (*godo.ActionGatewayUsersResponse, error)
+	GetUser(ctx context.Context, userID string) (*godo.ActionGatewayUserResponse, error)
+	GetActorLimits(ctx context.Context, actorID string) (*godo.ActionGatewayActorLimitsResponse, error)
+	SetActorLimits(ctx context.Context, actorID string, req *godo.ActionGatewaySetLimitsRequest) error
+	ClearActorLimits(ctx context.Context, actorID string, req *godo.ActionGatewayClearLimitsRequest) error
 }
 
 type actionGatewayService struct {
@@ -223,4 +264,159 @@ func (s *actionGatewayService) UpdateProviderCredential(ctx context.Context, id 
 func (s *actionGatewayService) DeleteProviderCredential(ctx context.Context, id string) (*godo.ActionGatewayProviderCredentialResponse, error) {
 	resp, _, err := s.client.ActionGateway.ProviderCredentials.Delete(ctx, id)
 	return resp, err
+}
+
+func (s *actionGatewayService) CreateToolbelt(ctx context.Context, req *godo.ActionGatewayToolbeltCreateRequest) (*godo.ActionGatewayToolbeltResponse, error) {
+	resp, _, err := s.client.ActionGateway.Toolbelts.Create(ctx, req)
+	return resp, err
+}
+
+func (s *actionGatewayService) ListToolbelts(ctx context.Context, opt *godo.ActionGatewayToolbeltsListOptions) (*godo.ActionGatewayToolbeltsResponse, error) {
+	resp, _, err := s.client.ActionGateway.Toolbelts.List(ctx, opt)
+	return resp, err
+}
+
+func (s *actionGatewayService) SearchToolbelts(ctx context.Context, opt *godo.ActionGatewayToolbeltsSearchOptions) (*godo.ActionGatewaySearchToolbeltsResponse, error) {
+	resp, _, err := s.client.ActionGateway.Toolbelts.Search(ctx, opt)
+	return resp, err
+}
+
+func (s *actionGatewayService) GetToolbelt(ctx context.Context, name string, opt *godo.ActionGatewayGetToolbeltOptions) (*godo.ActionGatewayGetToolbeltResponse, error) {
+	resp, _, err := s.client.ActionGateway.Toolbelts.Get(ctx, name, opt)
+	return resp, err
+}
+
+func (s *actionGatewayService) DeleteToolbelt(ctx context.Context, name string) (*godo.ActionGatewayToolbeltResponse, error) {
+	resp, _, err := s.client.ActionGateway.Toolbelts.Delete(ctx, name)
+	return resp, err
+}
+
+func (s *actionGatewayService) AddToolbeltTools(ctx context.Context, name string, req *godo.ActionGatewayToolbeltToolsRequest) (*godo.ActionGatewayToolbeltResponse, error) {
+	resp, _, err := s.client.ActionGateway.Toolbelts.AddTools(ctx, name, req)
+	return resp, err
+}
+
+func (s *actionGatewayService) RemoveToolbeltTools(ctx context.Context, name string, req *godo.ActionGatewayToolbeltToolsRequest) (*godo.ActionGatewayToolbeltResponse, error) {
+	resp, _, err := s.client.ActionGateway.Toolbelts.RemoveTools(ctx, name, req)
+	return resp, err
+}
+
+func (s *actionGatewayService) ListToolbeltProviders(ctx context.Context, name string, opt *godo.ActionGatewayToolbeltProviderOptions) (*godo.ActionGatewayToolbeltProvidersResponse, error) {
+	resp, _, err := s.client.ActionGateway.Toolbelts.ListProviders(ctx, name, opt)
+	return resp, err
+}
+
+func (s *actionGatewayService) ListToolbeltProviderTools(ctx context.Context, name, provider string, opt *godo.ActionGatewayToolbeltProviderOptions) (*godo.ActionGatewayToolbeltProviderToolsResponse, error) {
+	resp, _, err := s.client.ActionGateway.Toolbelts.ListProviderTools(ctx, name, provider, opt)
+	return resp, err
+}
+
+func (s *actionGatewayService) CreateMCPServer(ctx context.Context, req *godo.ActionGatewayMCPServerCreateRequest) (*godo.ActionGatewayMCPServerResponse, error) {
+	resp, _, err := s.client.ActionGateway.MCPServers.Create(ctx, req)
+	return resp, err
+}
+
+func (s *actionGatewayService) ListMCPServers(ctx context.Context) (*godo.ActionGatewayMCPServersResponse, error) {
+	resp, _, err := s.client.ActionGateway.MCPServers.List(ctx)
+	return resp, err
+}
+
+func (s *actionGatewayService) GetMCPServer(ctx context.Context, ref string) (*godo.ActionGatewayMCPServerResponse, error) {
+	resp, _, err := s.client.ActionGateway.MCPServers.Get(ctx, ref)
+	return resp, err
+}
+
+func (s *actionGatewayService) UpdateMCPServer(ctx context.Context, ref string, req *godo.ActionGatewayMCPServerUpdateRequest) (*godo.ActionGatewayMCPServerResponse, error) {
+	resp, _, err := s.client.ActionGateway.MCPServers.Update(ctx, ref, req)
+	return resp, err
+}
+
+func (s *actionGatewayService) DeleteMCPServer(ctx context.Context, ref string) (*godo.ActionGatewayMCPServerResponse, error) {
+	resp, _, err := s.client.ActionGateway.MCPServers.Delete(ctx, ref)
+	return resp, err
+}
+
+func (s *actionGatewayService) ResyncMCPServer(ctx context.Context, ref string, req *godo.ActionGatewayMCPServerResyncRequest) (*godo.ActionGatewayMCPServerResyncResponse, error) {
+	resp, _, err := s.client.ActionGateway.MCPServers.Resync(ctx, ref, req)
+	return resp, err
+}
+
+func (s *actionGatewayService) ListMCPServerTools(ctx context.Context, ref string) (*godo.ActionGatewayMCPServerToolsResponse, error) {
+	resp, _, err := s.client.ActionGateway.MCPServers.ListTools(ctx, ref)
+	return resp, err
+}
+
+func (s *actionGatewayService) UpdateMCPServerTools(ctx context.Context, ref string, req *godo.ActionGatewayMCPServerToolsUpdateRequest) (*godo.ActionGatewayMCPServerToolsResponse, error) {
+	resp, _, err := s.client.ActionGateway.MCPServers.UpdateTools(ctx, ref, req)
+	return resp, err
+}
+
+func (s *actionGatewayService) CreateOutputView(ctx context.Context, req *godo.ActionGatewayOutputViewCreateRequest) (*godo.ActionGatewayOutputViewResponse, error) {
+	resp, _, err := s.client.ActionGateway.OutputViews.Create(ctx, req)
+	return resp, err
+}
+
+func (s *actionGatewayService) PreviewOutputView(ctx context.Context, req *godo.ActionGatewayOutputViewPreviewRequest) (*godo.ActionGatewayOutputViewResponse, error) {
+	resp, _, err := s.client.ActionGateway.OutputViews.Preview(ctx, req)
+	return resp, err
+}
+
+func (s *actionGatewayService) ListOutputViews(ctx context.Context, opt *godo.ActionGatewayOutputViewListOptions) (*godo.ActionGatewayOutputViewsResponse, error) {
+	resp, _, err := s.client.ActionGateway.OutputViews.List(ctx, opt)
+	return resp, err
+}
+
+func (s *actionGatewayService) GetOutputView(ctx context.Context, viewID string) (*godo.ActionGatewayOutputViewResponse, error) {
+	resp, _, err := s.client.ActionGateway.OutputViews.Get(ctx, viewID)
+	return resp, err
+}
+
+func (s *actionGatewayService) DeleteOutputView(ctx context.Context, viewID string) (*godo.ActionGatewayOutputViewResponse, error) {
+	resp, _, err := s.client.ActionGateway.OutputViews.Delete(ctx, viewID)
+	return resp, err
+}
+
+func (s *actionGatewayService) CreateSession(ctx context.Context, req *godo.ActionGatewaySessionCreateRequest) (*godo.ActionGatewaySessionCreateResponse, error) {
+	resp, _, err := s.client.ActionGateway.Sessions.Create(ctx, req)
+	return resp, err
+}
+
+func (s *actionGatewayService) ListSessions(ctx context.Context, opt *godo.ActionGatewaySessionListOptions) (*godo.ActionGatewaySessionsResponse, error) {
+	resp, _, err := s.client.ActionGateway.Sessions.List(ctx, opt)
+	return resp, err
+}
+
+func (s *actionGatewayService) SearchSessions(ctx context.Context, opt *godo.ActionGatewaySessionSearchOptions) (*godo.ActionGatewaySearchSessionsResponse, error) {
+	resp, _, err := s.client.ActionGateway.Sessions.Search(ctx, opt)
+	return resp, err
+}
+
+func (s *actionGatewayService) DeleteSession(ctx context.Context, urn string) error {
+	_, err := s.client.ActionGateway.Sessions.Delete(ctx, urn)
+	return err
+}
+
+func (s *actionGatewayService) ListUsers(ctx context.Context, opt *godo.ActionGatewayUsersListOptions) (*godo.ActionGatewayUsersResponse, error) {
+	resp, _, err := s.client.ActionGateway.Users.List(ctx, opt)
+	return resp, err
+}
+
+func (s *actionGatewayService) GetUser(ctx context.Context, userID string) (*godo.ActionGatewayUserResponse, error) {
+	resp, _, err := s.client.ActionGateway.Users.Get(ctx, userID)
+	return resp, err
+}
+
+func (s *actionGatewayService) GetActorLimits(ctx context.Context, actorID string) (*godo.ActionGatewayActorLimitsResponse, error) {
+	resp, _, err := s.client.ActionGateway.ActorLimits.Get(ctx, actorID)
+	return resp, err
+}
+
+func (s *actionGatewayService) SetActorLimits(ctx context.Context, actorID string, req *godo.ActionGatewaySetLimitsRequest) error {
+	_, err := s.client.ActionGateway.ActorLimits.Set(ctx, actorID, req)
+	return err
+}
+
+func (s *actionGatewayService) ClearActorLimits(ctx context.Context, actorID string, req *godo.ActionGatewayClearLimitsRequest) error {
+	_, err := s.client.ActionGateway.ActorLimits.Clear(ctx, actorID, req)
+	return err
 }
