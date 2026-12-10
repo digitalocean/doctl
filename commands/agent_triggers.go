@@ -207,6 +207,13 @@ func RunAgentTriggersCreate(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
+	return createAgentTrigger(c, req)
+}
+
+// createAgentTrigger sends the create request and prints the trigger, with the
+// one-time webhook secret, in the format the caller asked for. `doctl sandbox
+// trigger create` shares it.
+func createAgentTrigger(c *CmdConfig, req *godo.HostedAgentTriggerCreateRequest) error {
 	result, err := c.HostedAgentTriggers().Create(req)
 	if err != nil {
 		return err
@@ -780,6 +787,13 @@ func agentTriggerSessionTemplate(c *CmdConfig) ([]byte, error) {
 		}
 	}
 
+	return finishTriggerManifest(manifest, secrets)
+}
+
+// finishTriggerManifest injects the --secret values into a session template and
+// validates it, the last steps both `--spec` and `--agent` go through.
+func finishTriggerManifest(manifest []byte, secrets map[string]string) ([]byte, error) {
+	var err error
 	if manifest, err = injectManifestSecrets(manifest, secrets); err != nil {
 		return nil, err
 	}

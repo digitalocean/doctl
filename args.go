@@ -1205,6 +1205,24 @@ const (
 	// ArgAgentTriggerTimezone is the IANA timezone for kind=cron.
 	ArgAgentTriggerTimezone = "timezone"
 
+	// ArgSandboxTriggerCron is the cron schedule of `doctl sandbox trigger create`.
+	ArgSandboxTriggerCron = "cron"
+
+	// ArgSandboxTriggerWebhook is the webhook provider of `doctl sandbox trigger create`.
+	ArgSandboxTriggerWebhook = "webhook"
+
+	// ArgSandboxTriggerAgent is the agent harness a fresh trigger runs.
+	ArgSandboxTriggerAgent = "agent"
+
+	// ArgSandboxTriggerSandbox is the paused agent session a trigger binds.
+	ArgSandboxTriggerSandbox = "sandbox"
+
+	// ArgSandboxTriggerProfile is refused: profiles are not built yet.
+	ArgSandboxTriggerProfile = "profile"
+
+	// ArgSandboxTriggerFollowLatest is refused: profiles are not built yet.
+	ArgSandboxTriggerFollowLatest = "follow-latest"
+
 	// ArgAgentFromConfig names an existing Agent Config, by ID or by name, to
 	// create a session from. Spelled to sit beside --from-checkpoint rather
 	// than next to --name, where --config-id read as "the config's name".

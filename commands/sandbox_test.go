@@ -42,7 +42,7 @@ func testSandbox(state godo.SandboxState) do.Sandbox {
 func TestSandboxCommands(t *testing.T) {
 	cmd := Sandbox()
 	assert.NotNil(t, cmd)
-	assertCommandNames(t, cmd, "command", "create", "delete", "exec", "files", "fork", "get", "ingress", "list", "metrics", "pause", "resume", "rollback", "snapshot", "template", "workspace")
+	assertCommandNames(t, cmd, "command", "create", "delete", "exec", "files", "fork", "get", "ingress", "list", "metrics", "pause", "resume", "rollback", "snapshot", "template", "trigger", "workspace")
 	assert.Equal(t, "sandbox", cmd.Use)
 	assert.Equal(t, []string{"sandboxes", "sb"}, cmd.Aliases)
 }
