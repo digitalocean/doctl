@@ -51,7 +51,6 @@ Most commands need the workspace's region, passed with ` + "`" + `--region` + "`
 	cmd.AddCommand(adsToken())
 	cmd.AddCommand(adsSecret())
 	cmd.AddCommand(adsDataFlow())
-	adsMetrics(cmd)
 
 	return cmd
 }

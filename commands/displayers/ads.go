@@ -14,7 +14,6 @@ limitations under the License.
 package displayers
 
 import (
-	"fmt"
 	"io"
 	"strings"
 
@@ -462,44 +461,4 @@ func (d *ADSFchainUploadURL) KV() []map[string]any {
 
 func (d *ADSFchainUploadURL) JSON(out io.Writer) error {
 	return writeJSON(d.Upload, out)
-}
-
-// ADSMetrics displays the rows of an ADS workspace metrics query. Columns
-// come from the response, so they differ by query.
-type ADSMetrics struct {
-	Metrics godo.ADSWorkspaceMetricsResponse
-}
-
-var _ Displayable = &ADSMetrics{}
-
-func (d *ADSMetrics) Cols() []string {
-	return d.Metrics.Columns
-}
-
-func (d *ADSMetrics) ColMap() map[string]string {
-	cols := make(map[string]string, len(d.Metrics.Columns))
-	for _, col := range d.Metrics.Columns {
-		cols[col] = col
-	}
-	return cols
-}
-
-func (d *ADSMetrics) KV() []map[string]any {
-	rows := make([]map[string]any, 0, len(d.Metrics.Rows))
-	for _, row := range d.Metrics.Rows {
-		kv := make(map[string]any, len(d.Metrics.Columns))
-		for _, col := range d.Metrics.Columns {
-			if v, ok := row[col]; ok && v != nil {
-				kv[col] = fmt.Sprint(v)
-			} else {
-				kv[col] = ""
-			}
-		}
-		rows = append(rows, kv)
-	}
-	return rows
-}
-
-func (d *ADSMetrics) JSON(out io.Writer) error {
-	return writeJSON(d.Metrics, out)
 }

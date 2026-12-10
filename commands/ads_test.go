@@ -48,7 +48,7 @@ func TestADSCommand(t *testing.T) {
 	cmd := ADS()
 	assert.Equal(t, "ads", cmd.Name())
 	assert.False(t, cmd.Hidden)
-	assertCommandNames(t, cmd, "plan", "workspace", "token", "secret", "data-flow", "metrics")
+	assertCommandNames(t, cmd, "plan", "workspace", "token", "secret", "data-flow")
 }
 
 func TestADSSubcommands(t *testing.T) {

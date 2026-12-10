@@ -42,7 +42,7 @@ func TestADSDataFlowCommand(t *testing.T) {
 	assertCommandNames(t, adsDataFlow(),
 		"create", "list", "get", "update", "delete",
 		"pause", "resume", "restart", "rewind", "upload-url", "attach")
-	assertCommandNames(t, ADS(), "plan", "workspace", "token", "secret", "data-flow", "metrics")
+	assertCommandNames(t, ADS(), "plan", "workspace", "token", "secret", "data-flow")
 }
 
 func TestRunADSDataFlowCreate(t *testing.T) {
@@ -328,36 +328,5 @@ func TestRunADSDataFlowAttachRequiresObjectKey(t *testing.T) {
 
 		var missing *doctl.MissingArgsErr
 		require.ErrorAs(t, RunADSDataFlowAttach(config), &missing)
-	})
-}
-
-func TestRunADSMetrics(t *testing.T) {
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.ads.EXPECT().GetWorkspaceMetrics(&godo.ADSWorkspaceMetricsRequest{
-			Region:      testADSRegion,
-			Workspace:   testADSWorkspace,
-			MetricNames: []string{"rows_written"},
-			DataFlowID:  testADSDataFlow,
-			From:        "2026-11-01T00:00:00Z",
-			To:          "2026-11-02T00:00:00Z",
-			GroupBy:     []string{"data_flow_id"},
-			Limit:       50,
-		}).Return(&godo.ADSWorkspaceMetricsResponse{
-			Count:   1,
-			Columns: []string{"data_flow_id", "rows_written"},
-			Rows:    []map[string]any{{"data_flow_id": testADSDataFlow, "rows_written": 1200}},
-		}, nil)
-		setADSDataFlowLocation(config)
-		config.Doit.Set(config.NS, doctl.ArgADSMetricNames, []string{"rows_written"})
-		config.Doit.Set(config.NS, doctl.ArgADSMetricDataFlow, testADSDataFlow)
-		config.Doit.Set(config.NS, doctl.ArgADSMetricFrom, "2026-11-01T00:00:00Z")
-		config.Doit.Set(config.NS, doctl.ArgADSMetricTo, "2026-11-02T00:00:00Z")
-		config.Doit.Set(config.NS, doctl.ArgADSMetricGroupBy, []string{"data_flow_id"})
-		config.Doit.Set(config.NS, doctl.ArgADSMetricLimit, 50)
-		buf := withInsightsOutput(t, config, "text")
-
-		require.NoError(t, RunADSMetrics(config))
-		assert.Contains(t, buf.String(), "rows_written")
-		assert.Contains(t, buf.String(), "1200")
 	})
 }

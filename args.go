@@ -1495,7 +1495,7 @@ const (
 	// ArgInsightsDashboardSortDirection selects the Insights dashboard sort direction.
 	ArgInsightsDashboardSortDirection = "sort-direction"
 
-	// ArgADSWorkspace is the ADS workspace UUID that owns a secret, data flow, or metrics query.
+	// ArgADSWorkspace is the ADS workspace UUID that owns a secret or data flow.
 	ArgADSWorkspace = "workspace"
 	// ArgADSName is the name of an ADS workspace, token, or data flow.
 	ArgADSName = "name"
@@ -1537,18 +1537,4 @@ const (
 	ArgADSFchainSHA256 = "sha256"
 	// ArgADSFchainObjectKey is the object key of an uploaded ADS function-chain archive.
 	ArgADSFchainObjectKey = "object-key"
-	// ArgADSMetricNames is the list of ADS metric names to query.
-	ArgADSMetricNames = "metric-names"
-	// ArgADSMetricDataFlow limits an ADS metrics query to one data flow.
-	ArgADSMetricDataFlow = "data-flow"
-	// ArgADSMetricFrom is the start of an ADS metrics query window.
-	ArgADSMetricFrom = "from"
-	// ArgADSMetricTo is the end of an ADS metrics query window.
-	ArgADSMetricTo = "to"
-	// ArgADSMetricGroupBy is the list of ADS metric labels to group by.
-	ArgADSMetricGroupBy = "group-by"
-	// ArgADSMetricLimit is the maximum number of ADS metric rows to return.
-	ArgADSMetricLimit = "limit"
-	// ArgADSMetricType is the ADS metric type to query.
-	ArgADSMetricType = "metric-type"
 )
