@@ -69,6 +69,7 @@ func TestSandboxExecStreamsOutputAndReportsSuccess(t *testing.T) {
 		config.Doit.Set(config.NS, doctl.ArgSandboxTimeout, 30)
 		config.Doit.Set(config.NS, doctl.ArgSandboxStdin, false)
 		config.Doit.Set(config.NS, doctl.ArgSandboxTTY, false)
+		config.Doit.Set(config.NS, doctl.ArgSandboxKeepAlive, false)
 
 		stream := &fakeExecStream{events: []*godo.SandboxExecEvent{
 			{Keepalive: &struct{}{}},
@@ -145,6 +146,33 @@ func TestSandboxExecValidatesBeforeStarting(t *testing.T) {
 		config.Doit.Set(config.NS, doctl.ArgSandboxEnv, []string{})
 		config.Doit.Set(config.NS, doctl.ArgSandboxTimeout, -1)
 		assert.ErrorContains(t, RunSandboxExec(config), "negative")
+	})
+}
+
+func TestSandboxExecKeepAliveRequiresTTY(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Args = []string{testSandboxID, "bash"}
+		config.Doit.Set(config.NS, doctl.ArgSandboxKeepAlive, true)
+		assert.EqualError(t, RunSandboxExec(config), "--keep-alive requires --tty")
+	})
+}
+
+func TestSandboxExecKeepAliveSetsTheAPIFlag(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		env, out, _ := testExecEnv("")
+		env.isTerminal = func() bool { return true }
+
+		tm.sandboxes.EXPECT().StartExec(gomock.Any(), testSandboxID, &godo.SandboxExecStartRequest{
+			KeepStdinOpen: true,
+			PTY:           &godo.SandboxExecPTY{},
+			KeepAlive:     true,
+		}).Return(&fakeExecStream{events: []*godo.SandboxExecEvent{execExitEv(0)}}, nil)
+		tm.sandboxes.EXPECT().WriteExecStdin(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), true).
+			Return(int64(0), nil).AnyTimes()
+
+		require.NoError(t, runSandboxExec(context.Background(), config.Sandboxes(), testSandboxID,
+			sandboxExecOptions{tty: true, keepAlive: true}, env))
+		assert.Empty(t, out.String())
 	})
 }
 

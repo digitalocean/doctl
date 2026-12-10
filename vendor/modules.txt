@@ -103,7 +103,7 @@ github.com/creack/pty
 # github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc
 ## explicit
 github.com/davecgh/go-spew/spew
-# github.com/digitalocean/godo v1.244.1-0.20261208084217-51256b46b3aa
+# github.com/digitalocean/godo v1.244.1-0.20261208084217-51256b46b3aa => /Users/mollashammirbaig/dev/Public/godo
 ## explicit; go 1.23.0
 github.com/digitalocean/godo
 github.com/digitalocean/godo/metrics
@@ -720,3 +720,4 @@ sigs.k8s.io/structured-merge-diff/v4/value
 # sigs.k8s.io/yaml v1.3.0
 ## explicit; go 1.12
 sigs.k8s.io/yaml
+# github.com/digitalocean/godo => /Users/mollashammirbaig/dev/Public/godo

@@ -317,11 +317,18 @@ for ev, err := range s.Events(ctx) {              // started, stdout, stderr, ex
 term, err := sb.Exec.Start(ctx, nil, &sandbox.ExecStartOptions{PTY: &sandbox.PTYOptions{Rows: 24, Cols: 80}})
 err = term.Resize(ctx, 40, 120) // 1 to 1000
 res, err = term.Wait(ctx, &sandbox.AttachOptions{OnStdout: func(text string) { fmt.Print(text) }})
+
+// keep_alive (PTY only): close the stream to detach, reattach by exec_id, kill when done.
+term, err = sb.Exec.Start(ctx, nil, &sandbox.ExecStartOptions{PTY: &sandbox.PTYOptions{}, KeepAlive: true})
+term.Close() // detaches; the PTY keeps running (up to 4 h, or TimeoutSeconds when set)
+execs, err := sb.Exec.List(ctx)
+term, err = sb.Exec.Attach(ctx, execs[0].ExecID)
+err = sb.Exec.Kill(ctx, execs[0].ExecID)
 ```
 
 Set `Check: true` to get a `*sandbox.CommandError` (use `errors.As`) when the process exits non-zero: `Run` and `RunShell` still return the result, and `CommandError.Result` holds it too. `ExecOptions.Timeout` and `ExecStartOptions.Timeout` take a `time.Duration`, rounded up to whole seconds, as an alternative to `TimeoutSeconds` (set only one). When an exec has a timeout, the client also gives up if the sandbox sends nothing for the timeout plus `sandbox.ExecGrace` (15 s): `Run`, `RunShell`, `Start` and the session's `Wait` and `Events` then return a `*sandbox.TimeoutError` (test with `sandbox.IsTimeout`), and the command may still be running. Each received event restarts the wait, and an exec without a timeout has no client deadline. `ExecResult.OK` is true when the exit code is 0. Go keeps `sb.Exec.Run` rather than a callable `sb.Exec(...)` because Go cannot call a struct field.
 
-A failing executable is not an error without `Check`: it is an `ExecResult` with its exit code (127 for a missing one). A stream that ends before the process exits is an error. The `ctx` passed to `Start` governs the stream for the whole session. Templates built before interactive exec reject `PTY` and kept-open stdin with a 400 (`sandbox.IsInvalidRequest`). The raw calls are `client.Sandboxes.StartExec`, `WriteExecStdin` and `ResizeExec`.
+A failing executable is not an error without `Check`: it is an `ExecResult` with its exit code (127 for a missing one). A stream that ends before the process exits is an error. The `ctx` passed to `Start` governs the stream for the whole session. With `KeepAlive` and a PTY, closing the stream detaches instead of ending the session; use `Exec.List`, `Exec.Attach` and `Exec.Kill`. Detached PTYs expire after four hours (or `TimeoutSeconds` when set, max four hours). Guests without keep_alive support return 409 (`sandbox.IsInvalidRequest`); older images that lack interactive exec return 400 for `PTY` and kept-open stdin. The raw calls are `client.Sandboxes.StartExec`, `WriteExecStdin`, `ResizeExec`, `ListExecs`, `AttachExec` and `KillExec`.
 
 The raw calls are `client.Sandboxes.StartCommand`, `ListCommands`, `StreamCommand`, `SignalCommand` and `WriteCommandStdin`. `StartCommandWait` sends `wait=true` and returns the pid, base64-decoded stdout and stderr (1 MiB cap each), exit code, `TimedOut` and truncation flags in one request (`timeout_seconds` 0 means 60, max 900). `sb.Commands.Run` uses it when no `OnStdout`/`OnStderr` is set, so instant commands like `echo hi` work. If the API answers 400 "wait=true is unavailable" (older guest image), `Run` falls back to start+stream and remembers it per sandbox. With a callback, `Run` and `Command.Wait` stream output, which can only be read while a command runs: a command that exits before the stream attaches fails with a 404 (`sandbox.IsNotFound`).
 

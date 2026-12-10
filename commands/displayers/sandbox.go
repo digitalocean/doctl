@@ -103,6 +103,48 @@ func (s *SandboxCommand) KV() []map[string]any {
 	return out
 }
 
+// SandboxExec displays keep-alive exec sessions in a sandbox.
+type SandboxExec struct {
+	Sessions do.SandboxExecs
+}
+
+var _ Displayable = &SandboxExec{}
+
+func (s *SandboxExec) JSON(out io.Writer) error {
+	return writeJSON(s.Sessions, out)
+}
+
+func (s *SandboxExec) Cols() []string {
+	return []string{"ExecID", "Started", "Command", "Cwd"}
+}
+
+func (s *SandboxExec) ColMap() map[string]string {
+	return map[string]string{
+		"ExecID":  "Exec ID",
+		"Started": "Started At",
+		"Command": "Command",
+		"Cwd":     "Working Directory",
+	}
+}
+
+func (s *SandboxExec) KV() []map[string]any {
+	out := make([]map[string]any, 0, len(s.Sessions))
+	for _, ex := range s.Sessions {
+		cmd := strings.Join(ex.Argv, " ")
+		started := ""
+		if !ex.StartedAt.IsZero() {
+			started = ex.StartedAt.UTC().Format(time.RFC3339)
+		}
+		out = append(out, map[string]any{
+			"ExecID":  ex.ExecID,
+			"Started": started,
+			"Command": cmd,
+			"Cwd":     ex.Workdir,
+		})
+	}
+	return out
+}
+
 // SandboxTemplate displays sandbox templates.
 type SandboxTemplate struct {
 	Templates do.SandboxTemplates

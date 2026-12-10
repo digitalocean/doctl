@@ -146,6 +146,7 @@ func Sandbox() *Command {
 
 	addSandboxMetricsCmd(cmd)
 	addSandboxCommandCmds(cmd)
+	addSandboxExecsCmd(cmd)
 	addSandboxTemplateCmds(cmd)
 	addSandboxSnapshotCmds(cmd)
 	addSandboxWorkspaceCmds(cmd)

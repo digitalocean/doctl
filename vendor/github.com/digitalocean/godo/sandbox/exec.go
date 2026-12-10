@@ -73,6 +73,17 @@ type ExecStartOptions struct {
 	// PTY allocates a terminal when set. With a PTY, an empty argv starts the
 	// guest's default shell.
 	PTY *PTYOptions
+	// KeepAlive, when true (requires PTY), closes the stream without ending the
+	// PTY. Reattach with Exec.Attach; end the session with Exec.Kill.
+	KeepAlive bool
+}
+
+// ExecInfo describes a running or detached exec in the sandbox.
+type ExecInfo struct {
+	ExecID    string
+	StartedAt time.Time
+	Argv      []string
+	Workdir   string
 }
 
 // ExecResult is the outcome of a process that exited. A non-zero ExitCode is
@@ -259,6 +270,7 @@ func (e *Exec) Start(ctx context.Context, argv []string, opts *ExecStartOptions)
 	if opts.PTY != nil {
 		req.PTY = &godo.SandboxExecPTY{Rows: int64(opts.PTY.Rows), Cols: int64(opts.PTY.Cols), Term: opts.PTY.Term}
 	}
+	req.KeepAlive = opts.KeepAlive
 	if err := validateExec(req); err != nil {
 		return nil, err
 	}
@@ -274,18 +286,65 @@ func (e *Exec) Start(ctx context.Context, argv []string, opts *ExecStartOptions)
 	if !keepOpen && req.PTY == nil {
 		return s, nil
 	}
-	// Read up to the started event. Keep any other event for the consumer.
+	return e.readExecStarted(ctx, s)
+}
+
+// List returns exec sessions in the sandbox, including detached keep_alive PTYs.
+func (e *Exec) List(ctx context.Context) ([]ExecInfo, error) {
+	sessions, _, err := e.client.API.Sandboxes.ListExecs(ctx, e.sandboxID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ExecInfo, len(sessions))
+	for i, s := range sessions {
+		out[i] = ExecInfo{
+			ExecID:    s.ExecID,
+			StartedAt: s.StartedAt,
+			Argv:      s.Argv,
+			Workdir:   s.Workdir,
+		}
+	}
+	return out, nil
+}
+
+// Attach reconnects to an exec's output stream. The returned session is ready
+// to read events, like Start after the process has started.
+func (e *Exec) Attach(ctx context.Context, execID string) (*ExecSession, error) {
+	if execID == "" {
+		return nil, errors.New("sandbox: exec id is required")
+	}
+	rctx, cancel := context.WithCancel(ctx)
+	stream, _, err := e.client.API.Sandboxes.AttachExec(rctx, e.sandboxID, execID)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	s := &ExecSession{client: e.client, sandboxID: e.sandboxID, stream: stream, caller: ctx, cancel: cancel}
+	return e.readExecStarted(ctx, s)
+}
+
+// Kill ends a keep_alive exec and its PTY.
+func (e *Exec) Kill(ctx context.Context, execID string) error {
+	if execID == "" {
+		return errors.New("sandbox: exec id is required")
+	}
+	_, err := e.client.API.Sandboxes.KillExec(ctx, e.sandboxID, execID)
+	return err
+}
+
+// readExecStarted reads until the started event (or exit) and buffers earlier events.
+func (e *Exec) readExecStarted(ctx context.Context, s *ExecSession) (*ExecSession, error) {
 	for {
-		raw, err := stream.Next()
+		raw, err := s.stream.Next()
 		if err == io.EOF {
 			s.Close()
 			return nil, errors.New("sandbox: the exec stream ended before the process started")
 		}
 		if err != nil {
 			s.Close()
-			return nil, wd.err(ctx, err)
+			return nil, s.wd.err(ctx, err)
 		}
-		wd.reset()
+		s.wd.reset()
 		ev := toExecEvent(raw)
 		if ev == nil {
 			continue

@@ -105,9 +105,21 @@ type SandboxExecStartRequest struct {
 	KeepStdinOpen bool `json:"keep_stdin_open,omitempty"`
 	// PTY allocates a terminal when set.
 	PTY *SandboxExecPTY `json:"pty,omitempty"`
+	// KeepAlive, when true (requires PTY), detaches instead of ending the PTY
+	// when the stream is closed; reattach with AttachExec; kill with KillExec.
+	// TimeoutSeconds, when set, is the PTY lifetime (max 4 h); zero means 4 h.
+	KeepAlive bool `json:"keep_alive,omitempty"`
 	// Stdin is a first stdin chunk sent with the start request. It is
 	// base64-encoded on the wire.
 	Stdin []byte `json:"stdin,omitempty"`
+}
+
+// SandboxExecSession describes a running or detached exec in a sandbox.
+type SandboxExecSession struct {
+	ExecID    string    `json:"exec_id"`
+	StartedAt time.Time `json:"started_at,omitempty"`
+	Argv      []string  `json:"argv,omitempty"`
+	Workdir   string    `json:"workdir,omitempty"`
 }
 
 // SandboxExecStdinRequest is the body of WriteExecStdin.
@@ -236,6 +248,61 @@ func (s *SandboxesServiceOp) WriteExecStdin(ctx context.Context, sandboxID, exec
 		return 0, resp, err
 	}
 	return root.Offset, resp, nil
+}
+
+// ListExecs lists exec sessions in a sandbox, including detached keep_alive PTYs.
+func (s *SandboxesServiceOp) ListExecs(ctx context.Context, sandboxID string) ([]SandboxExecSession, *Response, error) {
+	if sandboxID == "" {
+		return nil, nil, errors.New("sandboxes: sandbox id is required")
+	}
+	req, err := s.client.NewRequest(ctx, http.MethodGet, sandboxExecPath(sandboxID), nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	root := new(struct {
+		Execs []SandboxExecSession `json:"execs"`
+	})
+	resp, err := s.client.Do(ctx, req, root)
+	if err != nil {
+		return nil, resp, err
+	}
+	return root.Execs, resp, nil
+}
+
+// AttachExec reconnects to an exec's event stream. Use ListExecs to find exec
+// IDs of detached keep_alive sessions.
+func (s *SandboxesServiceOp) AttachExec(ctx context.Context, sandboxID, execID string) (*SandboxExecStream, *Response, error) {
+	if sandboxID == "" {
+		return nil, nil, errors.New("sandboxes: sandbox id is required")
+	}
+	if execID == "" {
+		return nil, nil, errors.New("sandboxes: exec id is required")
+	}
+	req, err := s.client.NewRequest(ctx, http.MethodGet, sandboxExecActionPath(sandboxID, execID, "stream"), nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := s.client.DoStream(ctx, req)
+	if err != nil {
+		return nil, resp, err
+	}
+	return &SandboxExecStream{body: resp.Body, dec: json.NewDecoder(resp.Body)}, resp, nil
+}
+
+// KillExec ends a keep_alive exec and its PTY.
+func (s *SandboxesServiceOp) KillExec(ctx context.Context, sandboxID, execID string) (*Response, error) {
+	if sandboxID == "" {
+		return nil, errors.New("sandboxes: sandbox id is required")
+	}
+	if execID == "" {
+		return nil, errors.New("sandboxes: exec id is required")
+	}
+	req, err := s.client.NewRequest(ctx, http.MethodPost, sandboxExecActionPath(sandboxID, execID, "kill"), nil)
+	if err != nil {
+		return nil, err
+	}
+	return s.client.Do(ctx, req, nil)
 }
 
 // ResizeExec resizes the terminal of an exec started with PTY. Rows and cols

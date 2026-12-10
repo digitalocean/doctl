@@ -44,6 +44,21 @@ func (m *MockSandboxesService) EXPECT() *MockSandboxesServiceMockRecorder {
 	return m.recorder
 }
 
+// AttachExec mocks base method.
+func (m *MockSandboxesService) AttachExec(ctx context.Context, sandboxID, execID string) (do.SandboxExecStream, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "AttachExec", ctx, sandboxID, execID)
+	ret0, _ := ret[0].(do.SandboxExecStream)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// AttachExec indicates an expected call of AttachExec.
+func (mr *MockSandboxesServiceMockRecorder) AttachExec(ctx, sandboxID, execID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AttachExec", reflect.TypeOf((*MockSandboxesService)(nil).AttachExec), ctx, sandboxID, execID)
+}
+
 // Create mocks base method.
 func (m *MockSandboxesService) Create(req *godo.SandboxCreateRequest) (*do.Sandbox, error) {
 	m.ctrl.T.Helper()
@@ -310,6 +325,20 @@ func (mr *MockSandboxesServiceMockRecorder) GetWorkspace(workspaceID any) *gomoc
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetWorkspace", reflect.TypeOf((*MockSandboxesService)(nil).GetWorkspace), workspaceID)
 }
 
+// KillExec mocks base method.
+func (m *MockSandboxesService) KillExec(sandboxID, execID string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "KillExec", sandboxID, execID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// KillExec indicates an expected call of KillExec.
+func (mr *MockSandboxesServiceMockRecorder) KillExec(sandboxID, execID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "KillExec", reflect.TypeOf((*MockSandboxesService)(nil).KillExec), sandboxID, execID)
+}
+
 // List mocks base method.
 func (m *MockSandboxesService) List(state godo.SandboxState) (do.Sandboxes, error) {
 	m.ctrl.T.Helper()
@@ -338,6 +367,21 @@ func (m *MockSandboxesService) ListCommands(sandboxID string) (do.SandboxCommand
 func (mr *MockSandboxesServiceMockRecorder) ListCommands(sandboxID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListCommands", reflect.TypeOf((*MockSandboxesService)(nil).ListCommands), sandboxID)
+}
+
+// ListExecs mocks base method.
+func (m *MockSandboxesService) ListExecs(sandboxID string) (do.SandboxExecs, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListExecs", sandboxID)
+	ret0, _ := ret[0].(do.SandboxExecs)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListExecs indicates an expected call of ListExecs.
+func (mr *MockSandboxesServiceMockRecorder) ListExecs(sandboxID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListExecs", reflect.TypeOf((*MockSandboxesService)(nil).ListExecs), sandboxID)
 }
 
 // ListFiles mocks base method.
