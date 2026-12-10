@@ -151,6 +151,7 @@ func Sandbox() *Command {
 	addSandboxWorkspaceCmds(cmd)
 	addSandboxIngressCmds(cmd)
 	addSandboxFilesCmds(cmd)
+	addSandboxTriggerCmds(cmd)
 
 	return cmd
 }
