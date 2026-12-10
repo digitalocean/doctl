@@ -60,8 +60,7 @@ func addSandboxIngressCmds(parent *Command) {
 		Writer, aliasOpt("g"), displayerType(&displayers.SandboxIngress{}))
 	AddIntFlag(cmdGet, doctl.ArgSandboxPort, "", 0,
 		fmt.Sprintf("The sandbox port, %d to %d. It must be one of the sandbox's ingress ports", minSandboxIngressPort, maxSandboxIngressPort), requiredOpt())
-	AddBoolFlag(cmdGet, doctl.ArgSandboxIngressWait, "", false,
-		fmt.Sprintf("Wait until the URL is ready, for up to %s", sandboxIngressWaitTimeout))
+	AddWaitFlagsWithTimeout(cmdGet, false, "Wait until the URL is ready", sandboxIngressWaitTimeout)
 	cmdGet.Example = "The following example waits for the preview URL of port 8080 and shows only the URL: " +
 		"doctl sandbox ingress get 01a0ef1a-d873-793d-ae6a-5dd6239be62a --port 8080 --wait --format URL --no-header"
 }
@@ -88,11 +87,15 @@ func RunSandboxIngressGet(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
-	deadline := time.Now().Add(sandboxIngressWaitTimeout)
+	timeout, err := c.Doit.GetDuration(c.NS, doctl.ArgWaitTimeout)
+	if err != nil {
+		return err
+	}
+	deadline := time.Now().Add(timeout)
 	for wait && u.State != godo.SandboxIngressURLStateReady {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("the preview URL for port %d was not ready after %s; it is still %s. Run the command again to keep waiting",
-				port, sandboxIngressWaitTimeout, displayers.FormatSandboxIngressState(u.State))
+				port, timeout, displayers.FormatSandboxIngressState(u.State))
 		}
 		time.Sleep(sandboxIngressPollInterval)
 		if u, err = svc.GetIngress(c.Args[0], int64(port)); err != nil {

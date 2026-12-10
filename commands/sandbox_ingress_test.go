@@ -78,6 +78,7 @@ func TestSandboxIngressGetWaitsUntilReady(t *testing.T) {
 		config.Args = []string{testSandboxID}
 		config.Doit.Set(config.NS, doctl.ArgSandboxPort, 8080)
 		config.Doit.Set(config.NS, doctl.ArgSandboxIngressWait, true)
+		config.Doit.Set(config.NS, doctl.ArgWaitTimeout, time.Minute)
 		pending := &godo.SandboxIngressURL{Port: 8080, State: godo.SandboxIngressURLStatePending}
 		ready := &godo.SandboxIngressURL{Port: 8080, State: godo.SandboxIngressURLStateReady}
 		gomock.InOrder(
