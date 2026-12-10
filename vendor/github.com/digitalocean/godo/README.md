@@ -319,11 +319,11 @@ err = term.Resize(ctx, 40, 120) // 1 to 1000
 res, err = term.Wait(ctx, &sandbox.AttachOptions{OnStdout: func(text string) { fmt.Print(text) }})
 ```
 
-Set `Check: true` to get a `*sandbox.CommandError` (use `errors.As`) when the process exits non-zero: `Run` and `RunShell` still return the result, and `CommandError.Result` holds it too. `ExecOptions.Timeout` and `ExecStartOptions.Timeout` take a `time.Duration`, rounded up to whole seconds, as an alternative to `TimeoutSeconds` (set only one). `ExecResult.OK` is true when the exit code is 0. Go keeps `sb.Exec.Run` rather than a callable `sb.Exec(...)` because Go cannot call a struct field.
+Set `Check: true` to get a `*sandbox.CommandError` (use `errors.As`) when the process exits non-zero: `Run` and `RunShell` still return the result, and `CommandError.Result` holds it too. `ExecOptions.Timeout` and `ExecStartOptions.Timeout` take a `time.Duration`, rounded up to whole seconds, as an alternative to `TimeoutSeconds` (set only one). When an exec has a timeout, the client also gives up if the sandbox sends nothing for the timeout plus `sandbox.ExecGrace` (15 s): `Run`, `RunShell`, `Start` and the session's `Wait` and `Events` then return a `*sandbox.TimeoutError` (test with `sandbox.IsTimeout`), and the command may still be running. Each received event restarts the wait, and an exec without a timeout has no client deadline. `ExecResult.OK` is true when the exit code is 0. Go keeps `sb.Exec.Run` rather than a callable `sb.Exec(...)` because Go cannot call a struct field.
 
 A failing executable is not an error without `Check`: it is an `ExecResult` with its exit code (127 for a missing one). A stream that ends before the process exits is an error. The `ctx` passed to `Start` governs the stream for the whole session. Templates built before interactive exec reject `PTY` and kept-open stdin with a 400 (`sandbox.IsInvalidRequest`). The raw calls are `client.Sandboxes.StartExec`, `WriteExecStdin` and `ResizeExec`.
 
-The raw calls are `client.Sandboxes.StartCommand`, `ListCommands`, `StreamCommand`, `SignalCommand` and `WriteCommandStdin`. Output can only be read while a command runs: a command that exits before the stream attaches fails with a 404 (`sandbox.IsNotFound`).
+The raw calls are `client.Sandboxes.StartCommand`, `ListCommands`, `StreamCommand`, `SignalCommand` and `WriteCommandStdin`. `StartCommandWait` sends `wait=true` and returns the pid, base64-decoded stdout and stderr (1 MiB cap each), exit code, `TimedOut` and truncation flags in one request (`timeout_seconds` 0 means 60, max 900). `sb.Commands.Run` uses it when no `OnStdout`/`OnStderr` is set, so instant commands like `echo hi` work. If the API answers 400 "wait=true is unavailable" (older guest image), `Run` falls back to start+stream and remembers it per sandbox. With a callback, `Run` and `Command.Wait` stream output, which can only be read while a command runs: a command that exits before the stream attaches fails with a 404 (`sandbox.IsNotFound`).
 
 ### Agent sessions (managed harness)
 
@@ -358,20 +358,30 @@ On an `AgentSandbox`, `box.Exec.Run` and `box.Exec.RunShell` run through the har
 
 A bare sandbox has a `sb.Agent` stand-in: every call on it returns an `*UnsupportedError` and sends no request.
 
-Triggers run an agent on a schedule or from a webhook:
+Triggers run an agent on a schedule or from a webhook. Each create call returns a `*sandbox.Trigger` handle:
 
 ```go
 // A fresh session per run. The agent brings its own model key: trigger sessions get no managed key.
-out, err := c.Trigger(ctx, &sandbox.TriggerParams{
+t, err := c.Trigger(ctx, &sandbox.TriggerParams{
     Name: "standup", Prompt: "Write a status note", Cron: "0 9 * * 1-5", Timezone: "Asia/Kolkata",
     Agent:  &sandbox.Agent{Harness: "opencode", Secrets: map[string]string{"OPENAI_API_KEY": key}},
     Output: sandbox.Slack(webhookURL), // or sandbox.Email(addr)
 })
 // Bound to this session: each run resumes it. Pause: true pauses the session first.
-out, err = box.Trigger(ctx, &sandbox.TriggerParams{Name: "docs-sync", Prompt: "Sync the docs", Cron: "0 * * * *", Pause: true})
+t, err = box.Trigger(ctx, &sandbox.TriggerParams{Name: "docs-sync", Prompt: "Sync the docs", Cron: "0 * * * *", Pause: true})
+
+t.Pause(ctx); t.Resume(ctx)                    // status paused / active
+t.Update(ctx, &sandbox.TriggerUpdate{Prompt: "new prompt"})
+for e, err := range t.Executions(nil).All(ctx) { /* one per firing */ }
+e, err := t.Execution(ctx, "exec_9")           // status, failure reason, payload, output, session id
+t.CancelExecution(ctx, "exec_9")
+t.Delete(ctx)
+
+t, err = box.BoundTrigger(ctx)                 // the trigger bound to a session: c.TriggerForSandbox(ctx, sessionID)
+t, err = c.GetTrigger(ctx, id)                 // by id: no secret
 ```
 
-`Webhook: godo.HostedAgentWebhookProviderGitHub` (or GitLab, Custom) makes a webhook trigger; `out.WebhookSecret` is shown only once. `c.CronTrigger(ctx, expr, params)` generates a name when none is given.
+`Webhook: godo.HostedAgentWebhookProviderGitHub` (or GitLab, Custom) makes a webhook trigger. Its `t.URL` is the payload URL, and `t.Secret` is shown only once (`t.Setup()` prints both). `t.RotateSecret(ctx, nil)` issues a new secret and stores it in `t.Secret`; pass `&sandbox.RotateOptions{GracePeriodSeconds: &zero}` to retire the old one now. A trigger you look up has no secret. `c.CronTrigger(ctx, expr, params)` generates a name when none is given. A runnable program is in [`examples/agent-sandbox-triggers/`](examples/agent-sandbox-triggers/).
 
 #### Agent Sandbox spec: what is built
 
@@ -382,7 +392,7 @@ Anything the spec names that no API can honor yet returns an `*UnsupportedError`
 | `CreateAgent`, `box.Agent.Run/Send/Events/History/Approve/Reject/Defer`, `OnApproval` | Built |
 | `Permissions`, `Bash`, `Tool`, egress (`EgressNone`, `EgressUnrestricted`, `EgressHosts`, `EgressAllow`), plain `Secrets`, `Image` (`Coding`, `Named`) | Built on an agent. A bare sandbox takes egress as none, unrestricted or no hosts only |
 | `ExecStream` (`sb.Exec.Stream`, then `Chunks()` and `Wait()`), `Delete` | Built on both kinds. `PurgeHistory` is refused on both |
-| `Trigger`, `CronTrigger`, `Email`, `Slack` | Built |
+| `Trigger`, `CronTrigger`, `Email`, `Slack`, the `*Trigger` handle (`Pause`, `Resume`, `Update`, `RotateSecret`, `Delete`, `Executions`, `Execution`, `CancelExecution`), `GetTrigger`, `TriggerForSandbox` | Built |
 | `FromRegistry(ref).Build(ctx, c, name, nil)`, `ListImages`, `BuildError` | Built |
 | `Ubuntu`, `FromDockerfile`, `AptInstall`, `PipInstall`, `Run`, `WithHarness`, the other environments | Not built: using one returns an `*UnsupportedError` |
 | A `Secret` bound to `Hosts` or a `URL` | Not built: refused |
