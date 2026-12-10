@@ -64,6 +64,14 @@ type DropletSupportedBackupPolicy struct {
 // DropletSupportedBackupPolicies is a slice of DropletSupportedBackupPolicy.
 type DropletSupportedBackupPolicies []DropletSupportedBackupPolicy
 
+// DropletPendingReclaim is a wrapper for godo.DropletPendingReclaim.
+type DropletPendingReclaim struct {
+	*godo.DropletPendingReclaim
+}
+
+// DropletPendingReclaims is a slice of DropletPendingReclaim.
+type DropletPendingReclaims []DropletPendingReclaim
+
 // DropletsService is an interface for interacting with DigitalOcean's droplet api.
 type DropletsService interface {
 	List() (Droplets, error)
@@ -82,6 +90,7 @@ type DropletsService interface {
 	GetBackupPolicy(int) (*DropletBackupPolicy, error)
 	ListBackupPolicies() (DropletBackupPolicies, error)
 	ListSupportedBackupPolicies() (DropletSupportedBackupPolicies, error)
+	ListPendingReclaim() (DropletPendingReclaims, error)
 }
 
 type dropletsService struct {
@@ -235,6 +244,35 @@ func (ds *dropletsService) Kernels(id int) (Kernels, error) {
 	for i := range si {
 		a := si[i].(godo.Kernel)
 		list[i] = Kernel{Kernel: &a}
+	}
+
+	return list, nil
+}
+
+func (ds *dropletsService) ListPendingReclaim() (DropletPendingReclaims, error) {
+	f := func(opt *godo.ListOptions) ([]any, *godo.Response, error) {
+		list, resp, err := ds.client.Droplets.ListPendingReclaim(context.TODO(), opt)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		si := make([]any, len(list))
+		for i := range list {
+			si[i] = list[i]
+		}
+
+		return si, resp, err
+	}
+
+	si, err := PaginateResp(f)
+	if err != nil {
+		return nil, err
+	}
+
+	list := make(DropletPendingReclaims, len(si))
+	for i := range si {
+		r := si[i].(godo.DropletPendingReclaim)
+		list[i] = DropletPendingReclaim{DropletPendingReclaim: &r}
 	}
 
 	return list, nil

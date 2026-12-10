@@ -18,6 +18,7 @@ import (
 	"os"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/digitalocean/doctl"
 	"github.com/digitalocean/doctl/do"
@@ -53,7 +54,7 @@ var (
 func TestDropletCommand(t *testing.T) {
 	cmd := Droplet()
 	assert.NotNil(t, cmd)
-	assertCommandNames(t, cmd, "1-click", "actions", "backups", "backup-policies", "create", "delete", "get", "kernels", "list", "neighbors", "snapshots", "tag", "untag")
+	assertCommandNames(t, cmd, "1-click", "actions", "backups", "backup-policies", "create", "delete", "get", "kernels", "list", "list-pending-reclaim", "neighbors", "snapshots", "tag", "untag")
 }
 
 func TestDropletActionList(t *testing.T) {
@@ -416,6 +417,21 @@ func TestDropletKernelList(t *testing.T) {
 		config.Args = append(config.Args, "1")
 
 		err := RunDropletKernels(config)
+		assert.NoError(t, err)
+	})
+}
+
+func TestDropletListPendingReclaim(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		reclaims := do.DropletPendingReclaims{
+			{DropletPendingReclaim: &godo.DropletPendingReclaim{
+				DropletID:          testDroplet.ID,
+				EstimatedReclaimAt: time.Date(2026, 12, 9, 18, 30, 0, 0, time.UTC),
+			}},
+		}
+		tm.droplets.EXPECT().ListPendingReclaim().Return(reclaims, nil)
+
+		err := RunDropletListPendingReclaim(config)
 		assert.NoError(t, err)
 	})
 }
