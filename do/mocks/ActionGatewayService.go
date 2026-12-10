@@ -42,6 +42,35 @@ func (m *MockActionGatewayService) EXPECT() *MockActionGatewayServiceMockRecorde
 	return m.recorder
 }
 
+// AddToolbeltTools mocks base method.
+func (m *MockActionGatewayService) AddToolbeltTools(ctx context.Context, name string, req *godo.ActionGatewayToolbeltToolsRequest) (*godo.ActionGatewayToolbeltResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "AddToolbeltTools", ctx, name, req)
+	ret0, _ := ret[0].(*godo.ActionGatewayToolbeltResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// AddToolbeltTools indicates an expected call of AddToolbeltTools.
+func (mr *MockActionGatewayServiceMockRecorder) AddToolbeltTools(ctx, name, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "AddToolbeltTools", reflect.TypeOf((*MockActionGatewayService)(nil).AddToolbeltTools), ctx, name, req)
+}
+
+// ClearActorLimits mocks base method.
+func (m *MockActionGatewayService) ClearActorLimits(ctx context.Context, actorID string, req *godo.ActionGatewayClearLimitsRequest) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ClearActorLimits", ctx, actorID, req)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ClearActorLimits indicates an expected call of ClearActorLimits.
+func (mr *MockActionGatewayServiceMockRecorder) ClearActorLimits(ctx, actorID, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ClearActorLimits", reflect.TypeOf((*MockActionGatewayService)(nil).ClearActorLimits), ctx, actorID, req)
+}
+
 // CreateConnection mocks base method.
 func (m *MockActionGatewayService) CreateConnection(ctx context.Context, req *godo.ActionGatewayConnectionCreateRequest) (*godo.ActionGatewayConnectionResponse, error) {
 	m.ctrl.T.Helper()
@@ -87,6 +116,36 @@ func (mr *MockActionGatewayServiceMockRecorder) CreateEndpointVersion(ctx, endpo
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateEndpointVersion", reflect.TypeOf((*MockActionGatewayService)(nil).CreateEndpointVersion), ctx, endpointID, req)
 }
 
+// CreateMCPServer mocks base method.
+func (m *MockActionGatewayService) CreateMCPServer(ctx context.Context, req *godo.ActionGatewayMCPServerCreateRequest) (*godo.ActionGatewayMCPServerResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CreateMCPServer", ctx, req)
+	ret0, _ := ret[0].(*godo.ActionGatewayMCPServerResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CreateMCPServer indicates an expected call of CreateMCPServer.
+func (mr *MockActionGatewayServiceMockRecorder) CreateMCPServer(ctx, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateMCPServer", reflect.TypeOf((*MockActionGatewayService)(nil).CreateMCPServer), ctx, req)
+}
+
+// CreateOutputView mocks base method.
+func (m *MockActionGatewayService) CreateOutputView(ctx context.Context, req *godo.ActionGatewayOutputViewCreateRequest) (*godo.ActionGatewayOutputViewResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CreateOutputView", ctx, req)
+	ret0, _ := ret[0].(*godo.ActionGatewayOutputViewResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CreateOutputView indicates an expected call of CreateOutputView.
+func (mr *MockActionGatewayServiceMockRecorder) CreateOutputView(ctx, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateOutputView", reflect.TypeOf((*MockActionGatewayService)(nil).CreateOutputView), ctx, req)
+}
+
 // CreateProviderCredential mocks base method.
 func (m *MockActionGatewayService) CreateProviderCredential(ctx context.Context, req *godo.ActionGatewayProviderCredentialCreateRequest) (*godo.ActionGatewayProviderCredentialResponse, error) {
 	m.ctrl.T.Helper()
@@ -100,6 +159,36 @@ func (m *MockActionGatewayService) CreateProviderCredential(ctx context.Context,
 func (mr *MockActionGatewayServiceMockRecorder) CreateProviderCredential(ctx, req any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateProviderCredential", reflect.TypeOf((*MockActionGatewayService)(nil).CreateProviderCredential), ctx, req)
+}
+
+// CreateSession mocks base method.
+func (m *MockActionGatewayService) CreateSession(ctx context.Context, req *godo.ActionGatewaySessionCreateRequest) (*godo.ActionGatewaySessionCreateResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CreateSession", ctx, req)
+	ret0, _ := ret[0].(*godo.ActionGatewaySessionCreateResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CreateSession indicates an expected call of CreateSession.
+func (mr *MockActionGatewayServiceMockRecorder) CreateSession(ctx, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateSession", reflect.TypeOf((*MockActionGatewayService)(nil).CreateSession), ctx, req)
+}
+
+// CreateToolbelt mocks base method.
+func (m *MockActionGatewayService) CreateToolbelt(ctx context.Context, req *godo.ActionGatewayToolbeltCreateRequest) (*godo.ActionGatewayToolbeltResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CreateToolbelt", ctx, req)
+	ret0, _ := ret[0].(*godo.ActionGatewayToolbeltResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CreateToolbelt indicates an expected call of CreateToolbelt.
+func (mr *MockActionGatewayServiceMockRecorder) CreateToolbelt(ctx, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateToolbelt", reflect.TypeOf((*MockActionGatewayService)(nil).CreateToolbelt), ctx, req)
 }
 
 // DecideApproval mocks base method.
@@ -160,6 +249,36 @@ func (mr *MockActionGatewayServiceMockRecorder) DeleteEndpointVersion(ctx, versi
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteEndpointVersion", reflect.TypeOf((*MockActionGatewayService)(nil).DeleteEndpointVersion), ctx, versionID)
 }
 
+// DeleteMCPServer mocks base method.
+func (m *MockActionGatewayService) DeleteMCPServer(ctx context.Context, ref string) (*godo.ActionGatewayMCPServerResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteMCPServer", ctx, ref)
+	ret0, _ := ret[0].(*godo.ActionGatewayMCPServerResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteMCPServer indicates an expected call of DeleteMCPServer.
+func (mr *MockActionGatewayServiceMockRecorder) DeleteMCPServer(ctx, ref any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteMCPServer", reflect.TypeOf((*MockActionGatewayService)(nil).DeleteMCPServer), ctx, ref)
+}
+
+// DeleteOutputView mocks base method.
+func (m *MockActionGatewayService) DeleteOutputView(ctx context.Context, viewID string) (*godo.ActionGatewayOutputViewResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteOutputView", ctx, viewID)
+	ret0, _ := ret[0].(*godo.ActionGatewayOutputViewResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteOutputView indicates an expected call of DeleteOutputView.
+func (mr *MockActionGatewayServiceMockRecorder) DeleteOutputView(ctx, viewID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteOutputView", reflect.TypeOf((*MockActionGatewayService)(nil).DeleteOutputView), ctx, viewID)
+}
+
 // DeleteProviderCredential mocks base method.
 func (m *MockActionGatewayService) DeleteProviderCredential(ctx context.Context, id string) (*godo.ActionGatewayProviderCredentialResponse, error) {
 	m.ctrl.T.Helper()
@@ -175,6 +294,35 @@ func (mr *MockActionGatewayServiceMockRecorder) DeleteProviderCredential(ctx, id
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteProviderCredential", reflect.TypeOf((*MockActionGatewayService)(nil).DeleteProviderCredential), ctx, id)
 }
 
+// DeleteSession mocks base method.
+func (m *MockActionGatewayService) DeleteSession(ctx context.Context, urn string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteSession", ctx, urn)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteSession indicates an expected call of DeleteSession.
+func (mr *MockActionGatewayServiceMockRecorder) DeleteSession(ctx, urn any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteSession", reflect.TypeOf((*MockActionGatewayService)(nil).DeleteSession), ctx, urn)
+}
+
+// DeleteToolbelt mocks base method.
+func (m *MockActionGatewayService) DeleteToolbelt(ctx context.Context, name string) (*godo.ActionGatewayToolbeltResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteToolbelt", ctx, name)
+	ret0, _ := ret[0].(*godo.ActionGatewayToolbeltResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// DeleteToolbelt indicates an expected call of DeleteToolbelt.
+func (mr *MockActionGatewayServiceMockRecorder) DeleteToolbelt(ctx, name any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteToolbelt", reflect.TypeOf((*MockActionGatewayService)(nil).DeleteToolbelt), ctx, name)
+}
+
 // ExecuteCode mocks base method.
 func (m *MockActionGatewayService) ExecuteCode(ctx context.Context, target do.ActionGatewayDataPlaneTarget, req *do.ActionGatewayCodeRequest) (*do.ActionGatewayCodeResponse, error) {
 	m.ctrl.T.Helper()
@@ -188,6 +336,21 @@ func (m *MockActionGatewayService) ExecuteCode(ctx context.Context, target do.Ac
 func (mr *MockActionGatewayServiceMockRecorder) ExecuteCode(ctx, target, req any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ExecuteCode", reflect.TypeOf((*MockActionGatewayService)(nil).ExecuteCode), ctx, target, req)
+}
+
+// GetActorLimits mocks base method.
+func (m *MockActionGatewayService) GetActorLimits(ctx context.Context, actorID string) (*godo.ActionGatewayActorLimitsResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetActorLimits", ctx, actorID)
+	ret0, _ := ret[0].(*godo.ActionGatewayActorLimitsResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetActorLimits indicates an expected call of GetActorLimits.
+func (mr *MockActionGatewayServiceMockRecorder) GetActorLimits(ctx, actorID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetActorLimits", reflect.TypeOf((*MockActionGatewayService)(nil).GetActorLimits), ctx, actorID)
 }
 
 // GetConnection mocks base method.
@@ -235,6 +398,36 @@ func (mr *MockActionGatewayServiceMockRecorder) GetEndpointVersion(ctx, versionI
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetEndpointVersion", reflect.TypeOf((*MockActionGatewayService)(nil).GetEndpointVersion), ctx, versionID)
 }
 
+// GetMCPServer mocks base method.
+func (m *MockActionGatewayService) GetMCPServer(ctx context.Context, ref string) (*godo.ActionGatewayMCPServerResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetMCPServer", ctx, ref)
+	ret0, _ := ret[0].(*godo.ActionGatewayMCPServerResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetMCPServer indicates an expected call of GetMCPServer.
+func (mr *MockActionGatewayServiceMockRecorder) GetMCPServer(ctx, ref any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetMCPServer", reflect.TypeOf((*MockActionGatewayService)(nil).GetMCPServer), ctx, ref)
+}
+
+// GetOutputView mocks base method.
+func (m *MockActionGatewayService) GetOutputView(ctx context.Context, viewID string) (*godo.ActionGatewayOutputViewResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetOutputView", ctx, viewID)
+	ret0, _ := ret[0].(*godo.ActionGatewayOutputViewResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetOutputView indicates an expected call of GetOutputView.
+func (mr *MockActionGatewayServiceMockRecorder) GetOutputView(ctx, viewID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetOutputView", reflect.TypeOf((*MockActionGatewayService)(nil).GetOutputView), ctx, viewID)
+}
+
 // GetProviderCredential mocks base method.
 func (m *MockActionGatewayService) GetProviderCredential(ctx context.Context, id string) (*godo.ActionGatewayProviderCredentialResponse, error) {
 	m.ctrl.T.Helper()
@@ -263,6 +456,36 @@ func (m *MockActionGatewayService) GetToolHealth(ctx context.Context, slug strin
 func (mr *MockActionGatewayServiceMockRecorder) GetToolHealth(ctx, slug, opt any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetToolHealth", reflect.TypeOf((*MockActionGatewayService)(nil).GetToolHealth), ctx, slug, opt)
+}
+
+// GetToolbelt mocks base method.
+func (m *MockActionGatewayService) GetToolbelt(ctx context.Context, name string, opt *godo.ActionGatewayGetToolbeltOptions) (*godo.ActionGatewayGetToolbeltResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetToolbelt", ctx, name, opt)
+	ret0, _ := ret[0].(*godo.ActionGatewayGetToolbeltResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetToolbelt indicates an expected call of GetToolbelt.
+func (mr *MockActionGatewayServiceMockRecorder) GetToolbelt(ctx, name, opt any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetToolbelt", reflect.TypeOf((*MockActionGatewayService)(nil).GetToolbelt), ctx, name, opt)
+}
+
+// GetUser mocks base method.
+func (m *MockActionGatewayService) GetUser(ctx context.Context, userID string) (*godo.ActionGatewayUserResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetUser", ctx, userID)
+	ret0, _ := ret[0].(*godo.ActionGatewayUserResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetUser indicates an expected call of GetUser.
+func (mr *MockActionGatewayServiceMockRecorder) GetUser(ctx, userID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetUser", reflect.TypeOf((*MockActionGatewayService)(nil).GetUser), ctx, userID)
 }
 
 // InvokeTools mocks base method.
@@ -340,6 +563,51 @@ func (mr *MockActionGatewayServiceMockRecorder) ListEndpoints(ctx, opt any) *gom
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListEndpoints", reflect.TypeOf((*MockActionGatewayService)(nil).ListEndpoints), ctx, opt)
 }
 
+// ListMCPServerTools mocks base method.
+func (m *MockActionGatewayService) ListMCPServerTools(ctx context.Context, ref string) (*godo.ActionGatewayMCPServerToolsResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListMCPServerTools", ctx, ref)
+	ret0, _ := ret[0].(*godo.ActionGatewayMCPServerToolsResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListMCPServerTools indicates an expected call of ListMCPServerTools.
+func (mr *MockActionGatewayServiceMockRecorder) ListMCPServerTools(ctx, ref any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListMCPServerTools", reflect.TypeOf((*MockActionGatewayService)(nil).ListMCPServerTools), ctx, ref)
+}
+
+// ListMCPServers mocks base method.
+func (m *MockActionGatewayService) ListMCPServers(ctx context.Context) (*godo.ActionGatewayMCPServersResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListMCPServers", ctx)
+	ret0, _ := ret[0].(*godo.ActionGatewayMCPServersResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListMCPServers indicates an expected call of ListMCPServers.
+func (mr *MockActionGatewayServiceMockRecorder) ListMCPServers(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListMCPServers", reflect.TypeOf((*MockActionGatewayService)(nil).ListMCPServers), ctx)
+}
+
+// ListOutputViews mocks base method.
+func (m *MockActionGatewayService) ListOutputViews(ctx context.Context, opt *godo.ActionGatewayOutputViewListOptions) (*godo.ActionGatewayOutputViewsResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListOutputViews", ctx, opt)
+	ret0, _ := ret[0].(*godo.ActionGatewayOutputViewsResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListOutputViews indicates an expected call of ListOutputViews.
+func (mr *MockActionGatewayServiceMockRecorder) ListOutputViews(ctx, opt any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListOutputViews", reflect.TypeOf((*MockActionGatewayService)(nil).ListOutputViews), ctx, opt)
+}
+
 // ListProviderCredentials mocks base method.
 func (m *MockActionGatewayService) ListProviderCredentials(ctx context.Context, opt *godo.ActionGatewayProviderCredentialListOptions) (*godo.ActionGatewayProviderCredentialsResponse, error) {
 	m.ctrl.T.Helper()
@@ -385,6 +653,21 @@ func (mr *MockActionGatewayServiceMockRecorder) ListProviders(ctx any) *gomock.C
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListProviders", reflect.TypeOf((*MockActionGatewayService)(nil).ListProviders), ctx)
 }
 
+// ListSessions mocks base method.
+func (m *MockActionGatewayService) ListSessions(ctx context.Context, opt *godo.ActionGatewaySessionListOptions) (*godo.ActionGatewaySessionsResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListSessions", ctx, opt)
+	ret0, _ := ret[0].(*godo.ActionGatewaySessionsResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListSessions indicates an expected call of ListSessions.
+func (mr *MockActionGatewayServiceMockRecorder) ListSessions(ctx, opt any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListSessions", reflect.TypeOf((*MockActionGatewayService)(nil).ListSessions), ctx, opt)
+}
+
 // ListToolHealth mocks base method.
 func (m *MockActionGatewayService) ListToolHealth(ctx context.Context, opt *godo.ActionGatewayHealthOptions) (*godo.ActionGatewayToolHealthResponse, error) {
 	m.ctrl.T.Helper()
@@ -413,6 +696,51 @@ func (m *MockActionGatewayService) ListToolVersions(ctx context.Context, slug st
 func (mr *MockActionGatewayServiceMockRecorder) ListToolVersions(ctx, slug, opt any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListToolVersions", reflect.TypeOf((*MockActionGatewayService)(nil).ListToolVersions), ctx, slug, opt)
+}
+
+// ListToolbeltProviderTools mocks base method.
+func (m *MockActionGatewayService) ListToolbeltProviderTools(ctx context.Context, name, provider string, opt *godo.ActionGatewayToolbeltProviderOptions) (*godo.ActionGatewayToolbeltProviderToolsResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListToolbeltProviderTools", ctx, name, provider, opt)
+	ret0, _ := ret[0].(*godo.ActionGatewayToolbeltProviderToolsResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListToolbeltProviderTools indicates an expected call of ListToolbeltProviderTools.
+func (mr *MockActionGatewayServiceMockRecorder) ListToolbeltProviderTools(ctx, name, provider, opt any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListToolbeltProviderTools", reflect.TypeOf((*MockActionGatewayService)(nil).ListToolbeltProviderTools), ctx, name, provider, opt)
+}
+
+// ListToolbeltProviders mocks base method.
+func (m *MockActionGatewayService) ListToolbeltProviders(ctx context.Context, name string, opt *godo.ActionGatewayToolbeltProviderOptions) (*godo.ActionGatewayToolbeltProvidersResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListToolbeltProviders", ctx, name, opt)
+	ret0, _ := ret[0].(*godo.ActionGatewayToolbeltProvidersResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListToolbeltProviders indicates an expected call of ListToolbeltProviders.
+func (mr *MockActionGatewayServiceMockRecorder) ListToolbeltProviders(ctx, name, opt any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListToolbeltProviders", reflect.TypeOf((*MockActionGatewayService)(nil).ListToolbeltProviders), ctx, name, opt)
+}
+
+// ListToolbelts mocks base method.
+func (m *MockActionGatewayService) ListToolbelts(ctx context.Context, opt *godo.ActionGatewayToolbeltsListOptions) (*godo.ActionGatewayToolbeltsResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListToolbelts", ctx, opt)
+	ret0, _ := ret[0].(*godo.ActionGatewayToolbeltsResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListToolbelts indicates an expected call of ListToolbelts.
+func (mr *MockActionGatewayServiceMockRecorder) ListToolbelts(ctx, opt any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListToolbelts", reflect.TypeOf((*MockActionGatewayService)(nil).ListToolbelts), ctx, opt)
 }
 
 // ListToolkits mocks base method.
@@ -445,6 +773,36 @@ func (mr *MockActionGatewayServiceMockRecorder) ListTools(ctx, opt any) *gomock.
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListTools", reflect.TypeOf((*MockActionGatewayService)(nil).ListTools), ctx, opt)
 }
 
+// ListUsers mocks base method.
+func (m *MockActionGatewayService) ListUsers(ctx context.Context, opt *godo.ActionGatewayUsersListOptions) (*godo.ActionGatewayUsersResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListUsers", ctx, opt)
+	ret0, _ := ret[0].(*godo.ActionGatewayUsersResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListUsers indicates an expected call of ListUsers.
+func (mr *MockActionGatewayServiceMockRecorder) ListUsers(ctx, opt any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListUsers", reflect.TypeOf((*MockActionGatewayService)(nil).ListUsers), ctx, opt)
+}
+
+// PreviewOutputView mocks base method.
+func (m *MockActionGatewayService) PreviewOutputView(ctx context.Context, req *godo.ActionGatewayOutputViewPreviewRequest) (*godo.ActionGatewayOutputViewResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "PreviewOutputView", ctx, req)
+	ret0, _ := ret[0].(*godo.ActionGatewayOutputViewResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// PreviewOutputView indicates an expected call of PreviewOutputView.
+func (mr *MockActionGatewayServiceMockRecorder) PreviewOutputView(ctx, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PreviewOutputView", reflect.TypeOf((*MockActionGatewayService)(nil).PreviewOutputView), ctx, req)
+}
+
 // PromoteEndpointVersion mocks base method.
 func (m *MockActionGatewayService) PromoteEndpointVersion(ctx context.Context, endpointID string, req *godo.ActionGatewayEndpointPromotionRequest) (*godo.ActionGatewayEndpointPublishResponse, error) {
 	m.ctrl.T.Helper()
@@ -458,6 +816,36 @@ func (m *MockActionGatewayService) PromoteEndpointVersion(ctx context.Context, e
 func (mr *MockActionGatewayServiceMockRecorder) PromoteEndpointVersion(ctx, endpointID, req any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "PromoteEndpointVersion", reflect.TypeOf((*MockActionGatewayService)(nil).PromoteEndpointVersion), ctx, endpointID, req)
+}
+
+// RemoveToolbeltTools mocks base method.
+func (m *MockActionGatewayService) RemoveToolbeltTools(ctx context.Context, name string, req *godo.ActionGatewayToolbeltToolsRequest) (*godo.ActionGatewayToolbeltResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RemoveToolbeltTools", ctx, name, req)
+	ret0, _ := ret[0].(*godo.ActionGatewayToolbeltResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// RemoveToolbeltTools indicates an expected call of RemoveToolbeltTools.
+func (mr *MockActionGatewayServiceMockRecorder) RemoveToolbeltTools(ctx, name, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RemoveToolbeltTools", reflect.TypeOf((*MockActionGatewayService)(nil).RemoveToolbeltTools), ctx, name, req)
+}
+
+// ResyncMCPServer mocks base method.
+func (m *MockActionGatewayService) ResyncMCPServer(ctx context.Context, ref string, req *godo.ActionGatewayMCPServerResyncRequest) (*godo.ActionGatewayMCPServerResyncResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ResyncMCPServer", ctx, ref, req)
+	ret0, _ := ret[0].(*godo.ActionGatewayMCPServerResyncResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ResyncMCPServer indicates an expected call of ResyncMCPServer.
+func (mr *MockActionGatewayServiceMockRecorder) ResyncMCPServer(ctx, ref, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ResyncMCPServer", reflect.TypeOf((*MockActionGatewayService)(nil).ResyncMCPServer), ctx, ref, req)
 }
 
 // SearchDataPlaneTools mocks base method.
@@ -505,6 +893,36 @@ func (mr *MockActionGatewayServiceMockRecorder) SearchProviders(ctx, opt any) *g
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SearchProviders", reflect.TypeOf((*MockActionGatewayService)(nil).SearchProviders), ctx, opt)
 }
 
+// SearchSessions mocks base method.
+func (m *MockActionGatewayService) SearchSessions(ctx context.Context, opt *godo.ActionGatewaySessionSearchOptions) (*godo.ActionGatewaySearchSessionsResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SearchSessions", ctx, opt)
+	ret0, _ := ret[0].(*godo.ActionGatewaySearchSessionsResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SearchSessions indicates an expected call of SearchSessions.
+func (mr *MockActionGatewayServiceMockRecorder) SearchSessions(ctx, opt any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SearchSessions", reflect.TypeOf((*MockActionGatewayService)(nil).SearchSessions), ctx, opt)
+}
+
+// SearchToolbelts mocks base method.
+func (m *MockActionGatewayService) SearchToolbelts(ctx context.Context, opt *godo.ActionGatewayToolbeltsSearchOptions) (*godo.ActionGatewaySearchToolbeltsResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SearchToolbelts", ctx, opt)
+	ret0, _ := ret[0].(*godo.ActionGatewaySearchToolbeltsResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SearchToolbelts indicates an expected call of SearchToolbelts.
+func (mr *MockActionGatewayServiceMockRecorder) SearchToolbelts(ctx, opt any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SearchToolbelts", reflect.TypeOf((*MockActionGatewayService)(nil).SearchToolbelts), ctx, opt)
+}
+
 // SearchTools mocks base method.
 func (m *MockActionGatewayService) SearchTools(ctx context.Context, opt *godo.ActionGatewayToolSearchOptions) (*godo.ActionGatewaySearchToolsResponse, error) {
 	m.ctrl.T.Helper()
@@ -520,6 +938,20 @@ func (mr *MockActionGatewayServiceMockRecorder) SearchTools(ctx, opt any) *gomoc
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SearchTools", reflect.TypeOf((*MockActionGatewayService)(nil).SearchTools), ctx, opt)
 }
 
+// SetActorLimits mocks base method.
+func (m *MockActionGatewayService) SetActorLimits(ctx context.Context, actorID string, req *godo.ActionGatewaySetLimitsRequest) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SetActorLimits", ctx, actorID, req)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// SetActorLimits indicates an expected call of SetActorLimits.
+func (mr *MockActionGatewayServiceMockRecorder) SetActorLimits(ctx, actorID, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SetActorLimits", reflect.TypeOf((*MockActionGatewayService)(nil).SetActorLimits), ctx, actorID, req)
+}
+
 // UpdateEndpoint mocks base method.
 func (m *MockActionGatewayService) UpdateEndpoint(ctx context.Context, endpointID string, req *godo.ActionGatewayEndpointUpdateRequest) (*godo.ActionGatewayEndpointResponse, error) {
 	m.ctrl.T.Helper()
@@ -533,6 +965,36 @@ func (m *MockActionGatewayService) UpdateEndpoint(ctx context.Context, endpointI
 func (mr *MockActionGatewayServiceMockRecorder) UpdateEndpoint(ctx, endpointID, req any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateEndpoint", reflect.TypeOf((*MockActionGatewayService)(nil).UpdateEndpoint), ctx, endpointID, req)
+}
+
+// UpdateMCPServer mocks base method.
+func (m *MockActionGatewayService) UpdateMCPServer(ctx context.Context, ref string, req *godo.ActionGatewayMCPServerUpdateRequest) (*godo.ActionGatewayMCPServerResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateMCPServer", ctx, ref, req)
+	ret0, _ := ret[0].(*godo.ActionGatewayMCPServerResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpdateMCPServer indicates an expected call of UpdateMCPServer.
+func (mr *MockActionGatewayServiceMockRecorder) UpdateMCPServer(ctx, ref, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateMCPServer", reflect.TypeOf((*MockActionGatewayService)(nil).UpdateMCPServer), ctx, ref, req)
+}
+
+// UpdateMCPServerTools mocks base method.
+func (m *MockActionGatewayService) UpdateMCPServerTools(ctx context.Context, ref string, req *godo.ActionGatewayMCPServerToolsUpdateRequest) (*godo.ActionGatewayMCPServerToolsResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateMCPServerTools", ctx, ref, req)
+	ret0, _ := ret[0].(*godo.ActionGatewayMCPServerToolsResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpdateMCPServerTools indicates an expected call of UpdateMCPServerTools.
+func (mr *MockActionGatewayServiceMockRecorder) UpdateMCPServerTools(ctx, ref, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateMCPServerTools", reflect.TypeOf((*MockActionGatewayService)(nil).UpdateMCPServerTools), ctx, ref, req)
 }
 
 // UpdateProviderCredential mocks base method.
