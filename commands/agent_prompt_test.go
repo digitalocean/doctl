@@ -87,18 +87,18 @@ func promptStream(t *testing.T, tm *tcMocks, sse string) {
 			},
 		}, nil).AnyTimes()
 
-	tm.hostedAgents.EXPECT().
-		StreamSession(gomock.Any(), testPromptSessionID, gomock.Any()).
-		DoAndReturn(func(_ context.Context, _ string, opt *godo.HostedAgentSessionStreamOptions) (*godo.HostedAgentSessionStream, error) {
-			stream, _, err := client.HostedAgents.StreamSession(context.Background(), testPromptSessionID, opt)
+	tm.sandboxes.EXPECT().
+		StreamAgentEvents(gomock.Any(), testPromptSessionID, gomock.Any()).
+		DoAndReturn(func(_ context.Context, _ string, opt *godo.SandboxAgentEventsOptions) (*godo.HostedAgentSessionStream, error) {
+			stream, _, err := client.Sandboxes.StreamAgentEvents(context.Background(), testPromptSessionID, opt)
 			return stream, err
 		}).AnyTimes()
 }
 
 // expectSendInput asserts the text that reached the API and hands back a run ID.
 func expectSendInput(tm *tcMocks, want string) *gomock.Call {
-	return tm.hostedAgents.EXPECT().
-		SendInput(testPromptSessionID, gomock.Any()).
+	return tm.sandboxes.EXPECT().
+		StartAgentRun(testPromptSessionID, gomock.Any()).
 		DoAndReturn(func(_ string, req *godo.HostedAgentSendInputRequest) (*godo.HostedAgentSendInputResponse, error) {
 			if want != "" {
 				if req.Text != want {
@@ -219,16 +219,16 @@ func TestAgentsPromptSubscribesBeforeSending(t *testing.T) {
 			}, nil).AnyTimes()
 
 		subscribed := false
-		tm.hostedAgents.EXPECT().
-			StreamSession(gomock.Any(), testPromptSessionID, gomock.Any()).
-			DoAndReturn(func(_ context.Context, _ string, opt *godo.HostedAgentSessionStreamOptions) (*godo.HostedAgentSessionStream, error) {
+		tm.sandboxes.EXPECT().
+			StreamAgentEvents(gomock.Any(), testPromptSessionID, gomock.Any()).
+			DoAndReturn(func(_ context.Context, _ string, opt *godo.SandboxAgentEventsOptions) (*godo.HostedAgentSessionStream, error) {
 				subscribed = true
-				stream, _, err := client.HostedAgents.StreamSession(context.Background(), testPromptSessionID, opt)
+				stream, _, err := client.Sandboxes.StreamAgentEvents(context.Background(), testPromptSessionID, opt)
 				return stream, err
 			}).AnyTimes()
 
-		tm.hostedAgents.EXPECT().
-			SendInput(testPromptSessionID, gomock.Any()).
+		tm.sandboxes.EXPECT().
+			StartAgentRun(testPromptSessionID, gomock.Any()).
 			DoAndReturn(func(_ string, _ *godo.HostedAgentSendInputRequest) (*godo.HostedAgentSendInputResponse, error) {
 				assert.True(t, subscribed, "the stream must be open before the prompt is sent")
 				return &godo.HostedAgentSendInputResponse{RunID: testPromptRunID}, nil
@@ -347,8 +347,8 @@ func TestAgentsPromptAutoResolvesApprovalWithPolicy(t *testing.T) {
 		promptStream(t, tm, sse)
 		expectSendInput(tm, "")
 
-		tm.hostedAgents.EXPECT().
-			ResolveHITL(testPromptSessionID, "hitl_1", gomock.Any()).
+		tm.sandboxes.EXPECT().
+			ResolveAgentApproval(testPromptSessionID, "hitl_1", gomock.Any()).
 			DoAndReturn(func(_, _ string, req *godo.HostedAgentResolveHITLRequest) error {
 				assert.Equal(t, godo.HostedAgentHITLOutcomeApprove, req.Outcome)
 				return nil
@@ -402,13 +402,13 @@ func TestAgentsPromptResumesPausedSession(t *testing.T) {
 		}}
 		gomock.InOrder(
 			tm.hostedAgents.EXPECT().GetSession(testPromptSessionID).Return(paused, nil),
-			tm.hostedAgents.EXPECT().ResumeSession(testPromptSessionID).Return(nil),
+			tm.sandboxes.EXPECT().Resume(testPromptSessionID).Return(&do.Sandbox{}, nil),
 			tm.hostedAgents.EXPECT().GetSession(testPromptSessionID).Return(ready, nil),
 		)
-		tm.hostedAgents.EXPECT().
-			StreamSession(gomock.Any(), testPromptSessionID, gomock.Any()).
-			DoAndReturn(func(_ context.Context, _ string, opt *godo.HostedAgentSessionStreamOptions) (*godo.HostedAgentSessionStream, error) {
-				stream, _, err := client.HostedAgents.StreamSession(context.Background(), testPromptSessionID, opt)
+		tm.sandboxes.EXPECT().
+			StreamAgentEvents(gomock.Any(), testPromptSessionID, gomock.Any()).
+			DoAndReturn(func(_ context.Context, _ string, opt *godo.SandboxAgentEventsOptions) (*godo.HostedAgentSessionStream, error) {
+				stream, _, err := client.Sandboxes.StreamAgentEvents(context.Background(), testPromptSessionID, opt)
 				return stream, err
 			}).AnyTimes()
 		expectSendInput(tm, "hi")

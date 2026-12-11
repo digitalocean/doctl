@@ -476,7 +476,7 @@ func TestRunAgentsCreate_FromConfig_SendsWorkspaceInBody(t *testing.T) {
 func TestRunAgentsCreate_WorkspaceNeedsConfig(t *testing.T) {
 	dir := t.TempDir()
 	specPath := filepath.Join(dir, "agent.yaml")
-	require.NoError(t, os.WriteFile(specPath, []byte(sampleManifest), 0o644))
+	require.NoError(t, os.WriteFile(specPath, []byte(sampleSandboxManifest), 0o644))
 
 	cases := map[string]func(config *CmdConfig){
 		"spec": func(config *CmdConfig) {
@@ -492,7 +492,7 @@ func TestRunAgentsCreate_WorkspaceNeedsConfig(t *testing.T) {
 			config.Doit.Set(config.NS, doctl.ArgAgentTemplate, "sandbox")
 		},
 		"discovered agents.yaml": func(config *CmdConfig) {
-			require.NoError(t, os.WriteFile("agents.yaml", []byte(sampleManifest), 0o644))
+			require.NoError(t, os.WriteFile("agents.yaml", []byte(sampleSandboxManifest), 0o644))
 		},
 	}
 	for name, setup := range cases {
@@ -519,7 +519,7 @@ func TestRunAgentsLaunch_WorkspaceNeedsConfig(t *testing.T) {
 	stubInteractiveTerminal(t, true)
 	dir := t.TempDir()
 	specPath := filepath.Join(dir, "agent.yaml")
-	require.NoError(t, os.WriteFile(specPath, []byte(sampleManifest), 0o644))
+	require.NoError(t, os.WriteFile(specPath, []byte(sampleSandboxManifest), 0o644))
 
 	cases := map[string]func(config *CmdConfig){
 		"spec": func(config *CmdConfig) {
@@ -567,11 +567,11 @@ func TestRunAgentsLaunch_ExistingSessionRefusesWorkspace(t *testing.T) {
 func TestRunAgentsCreate_Spec_NoWorkspaceNoOptions(t *testing.T) {
 	dir := t.TempDir()
 	specPath := filepath.Join(dir, "agent.yaml")
-	require.NoError(t, os.WriteFile(specPath, []byte(sampleManifest), 0o644))
+	require.NoError(t, os.WriteFile(specPath, []byte(sampleSandboxManifest), 0o644))
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(gomock.Any(), nil).
+		tm.sandboxes.EXPECT().
+			Create(gomock.Any()).
 			Return(nil, assertCalledErr)
 
 		config.Doit.Set(config.NS, doctl.ArgAgentSpec, specPath)

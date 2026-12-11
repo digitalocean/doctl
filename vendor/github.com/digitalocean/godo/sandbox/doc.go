@@ -28,16 +28,15 @@
 // timeout as a time.Duration. Go keeps sb.Exec.Run because Go cannot call a
 // struct field.
 //
-// Client.CreateAgent creates an agent session instead of a bare sandbox and
-// returns an AgentSandbox. The sandbox API does not serve a session's sandbox,
-// so Exec runs through the harness (the same ExecResult, but no env, stdin or
-// streaming), Pause and Resume act on the session, and Commands, Files,
-// SandboxInfo, IsRunning and CreateSnapshot return an *UnsupportedError.
-// AgentSandbox.Agent is the harness API (Run, Send, Events and the session
-// calls), and Kill destroys the session.
+// Client.CreateAgent creates a sandbox with an agent in it (POST /v2/sandboxes
+// with an agent object) and returns an AgentSandbox. An AgentSandbox is a
+// Sandbox, so Exec, Files, Commands, snapshots, Pause and Resume all work on
+// it, and Kill deletes the sandbox. The sandbox ID is also the agent's session
+// ID. AgentSandbox.Agent is the agent (Run, Send, Events, History, approvals
+// and Cancel, on the sandbox API's agent routes).
 //
 //	box, err := c.CreateAgent(ctx, &sandbox.AgentParams{
-//		Agent: &sandbox.Agent{Harness: "opencode", Model: "anthropic-claude-sonnet-5.5"},
+//		Agent: &sandbox.Agent{Harness: "claude-code", Model: "anthropic-claude-sonnet-4"},
 //	})
 //	if err != nil { ... }
 //	defer box.Kill(ctx)

@@ -155,6 +155,11 @@ func TestHandleAttachByte_CtrlCCancelsTheTurnThenDetaches(t *testing.T) {
 	}
 }
 
+// cancelResponse is the sandbox agent/cancel answer for a cancel result.
+func cancelResponse(r do.HostedAgentCancelTurnResult) *godo.SandboxAgentCancelResponse {
+	return &godo.SandboxAgentCancelResponse{Outcome: godo.SandboxAgentCancelOutcome(r.Outcome), RunID: r.RunID}
+}
+
 func TestRunAgentsCancel(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -202,7 +207,7 @@ func TestRunAgentsCancel(t *testing.T) {
 			withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 				var out bytes.Buffer
 				config.Out = &out
-				tm.hostedAgents.EXPECT().CancelTurn(testPromptSessionID, tc.runID).Return(tc.result, tc.err)
+				tm.sandboxes.EXPECT().CancelAgentRun(testPromptSessionID, tc.runID).Return(cancelResponse(tc.result), tc.err)
 				config.Args = []string{testPromptSessionID}
 				if tc.runID != "" {
 					config.Doit.Set(config.NS, doctl.ArgAgentCancelRunID, "  "+tc.runID+" ")
@@ -253,7 +258,7 @@ func TestRunAgentsCancel_JSON(t *testing.T) {
 			withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 				var out bytes.Buffer
 				config.Out = &out
-				tm.hostedAgents.EXPECT().CancelTurn(testPromptSessionID, "").Return(tc.result, nil)
+				tm.sandboxes.EXPECT().CancelAgentRun(testPromptSessionID, "").Return(cancelResponse(tc.result), nil)
 				config.Args = []string{testPromptSessionID}
 
 				err := RunAgentsCancel(config)

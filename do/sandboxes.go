@@ -85,6 +85,19 @@ type SandboxesService interface {
 	MakeDirectory(sandboxID, path string) (*SandboxDirectoryCreated, error)
 	MoveFile(sandboxID, source, destination string) (*SandboxFileEntry, error)
 	RemoveFile(sandboxID, path string) error
+
+	// The agent of a sandbox created with SandboxCreateRequest.Agent. Its
+	// sandbox ID is also its harness-runtime session ID. None of these sends
+	// an idempotency key, so a retry repeats the call.
+
+	// StartAgentRun sends a prompt (POST agent/runs) and returns the run it started.
+	StartAgentRun(sandboxID string, input *godo.HostedAgentSendInputRequest) (*godo.HostedAgentSendInputResponse, error)
+	// StreamAgentEvents opens the agent's event stream (GET agent/events). The caller closes it.
+	StreamAgentEvents(ctx context.Context, sandboxID string, opt *godo.SandboxAgentEventsOptions) (*godo.HostedAgentSessionStream, error)
+	// ResolveAgentApproval answers a pending approval (POST agent/approvals/{id}).
+	ResolveAgentApproval(sandboxID, requestID string, body *godo.HostedAgentResolveHITLRequest) error
+	// CancelAgentRun stops the turn in flight (POST agent/cancel). An empty runID stops whichever turn runs.
+	CancelAgentRun(sandboxID, runID string) (*godo.SandboxAgentCancelResponse, error)
 }
 
 // SandboxFileEntry wraps a godo SandboxFileEntry.
@@ -242,6 +255,26 @@ func (s *sandboxesService) Rollback(sandboxID, snapshotID, idempotencyKey string
 
 func (s *sandboxesService) Fork(sandboxID string, count int, idempotencyKey string) (*godo.SandboxForkResponse, error) {
 	res, _, err := s.client.Sandboxes.Fork(idempotentContext(idempotencyKey), sandboxID, count)
+	return res, err
+}
+
+func (s *sandboxesService) StartAgentRun(sandboxID string, input *godo.HostedAgentSendInputRequest) (*godo.HostedAgentSendInputResponse, error) {
+	res, _, err := s.client.Sandboxes.StartAgentRun(context.TODO(), sandboxID, input)
+	return res, err
+}
+
+func (s *sandboxesService) StreamAgentEvents(ctx context.Context, sandboxID string, opt *godo.SandboxAgentEventsOptions) (*godo.HostedAgentSessionStream, error) {
+	stream, _, err := s.client.Sandboxes.StreamAgentEvents(ctx, sandboxID, opt)
+	return stream, err
+}
+
+func (s *sandboxesService) ResolveAgentApproval(sandboxID, requestID string, body *godo.HostedAgentResolveHITLRequest) error {
+	_, err := s.client.Sandboxes.ResolveAgentApproval(context.TODO(), sandboxID, requestID, body)
+	return err
+}
+
+func (s *sandboxesService) CancelAgentRun(sandboxID, runID string) (*godo.SandboxAgentCancelResponse, error) {
+	res, _, err := s.client.Sandboxes.CancelAgentRun(context.TODO(), sandboxID, &godo.SandboxAgentCancelRequest{RunID: runID})
 	return res, err
 }
 

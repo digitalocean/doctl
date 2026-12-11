@@ -46,48 +46,73 @@ type Permissions struct {
 	Deny    []ToolRule
 }
 
-// manifest returns the manifest "permissions" block.
+// manifest returns the manifest "permissions" block, for the harness manifest
+// of a trigger. That platform takes the last matching rule, so rules go out as
+// allow, then ask, then deny.
 func (p *Permissions) manifest() (map[string]any, error) {
-	switch p.Default {
-	case "", Allow, Ask, Deny:
-	default:
-		return nil, fmt.Errorf("sandbox: Permissions.Default must be %q, %q or %q", Allow, Ask, Deny)
-	}
-	var rules []map[string]any
-	for _, group := range []struct {
-		action PermissionAction
-		rules  []ToolRule
-	}{{Allow, p.Allow}, {Ask, p.Ask}, {Deny, p.Deny}} {
-		for _, r := range group.rules {
-			if strings.TrimSpace(r.Tool) == "" {
-				return nil, fmt.Errorf("sandbox: a %s rule needs a tool name", group.action)
-			}
-			for k, v := range r.Match {
-				if strings.TrimSpace(v) == "" {
-					return nil, fmt.Errorf("sandbox: the %s pattern of a %s rule must not be empty", k, group.action)
-				}
-			}
-			rule := map[string]any{"tool": r.Tool, "action": string(group.action)}
-			if len(r.Match) > 0 {
-				rule["match"] = r.Match
-			}
-			rules = append(rules, rule)
-		}
+	rules, err := p.rules(Allow, Ask, Deny)
+	if err != nil {
+		return nil, err
 	}
 	out := map[string]any{}
 	if p.Default != "" {
 		out["default"] = string(p.Default)
 	}
 	if len(rules) > 0 {
-		out["rules"] = rules
+		list := make([]map[string]any, len(rules))
+		for i, r := range rules {
+			list[i] = map[string]any{"tool": r.Tool, "action": r.Action}
+			if len(r.Match) > 0 {
+				list[i]["match"] = r.Match
+			}
+		}
+		out["rules"] = list
 	}
 	return out, nil
 }
 
+// agent returns the permissions of a sandbox's agent. The sandbox API applies
+// the first rule that matches, so rules go out as deny, then ask, then allow:
+// a deny always beats an allow.
+func (p *Permissions) agent() (*godo.SandboxAgentPermissions, error) {
+	rules, err := p.rules(Deny, Ask, Allow)
+	if err != nil {
+		return nil, err
+	}
+	return &godo.SandboxAgentPermissions{Default: string(p.Default), Rules: rules}, nil
+}
+
+// rules validates the permissions and returns the rules, the groups in the
+// given order.
+func (p *Permissions) rules(order ...PermissionAction) ([]godo.SandboxAgentPermissionRule, error) {
+	switch p.Default {
+	case "", Allow, Ask, Deny:
+	default:
+		return nil, fmt.Errorf("sandbox: Permissions.Default must be %q, %q or %q", Allow, Ask, Deny)
+	}
+	groups := map[PermissionAction][]ToolRule{Allow: p.Allow, Ask: p.Ask, Deny: p.Deny}
+	var rules []godo.SandboxAgentPermissionRule
+	for _, action := range order {
+		for _, r := range groups[action] {
+			if strings.TrimSpace(r.Tool) == "" {
+				return nil, fmt.Errorf("sandbox: a %s rule needs a tool name", action)
+			}
+			for k, v := range r.Match {
+				if strings.TrimSpace(v) == "" {
+					return nil, fmt.Errorf("sandbox: the %s pattern of a %s rule must not be empty", k, action)
+				}
+			}
+			rules = append(rules, godo.SandboxAgentPermissionRule{Tool: r.Tool, Match: r.Match, Action: string(action)})
+		}
+	}
+	return rules, nil
+}
+
 // Secret is a credential. A plain Secret{Value: v} becomes an environment
-// variable in the sandbox. Hosts or URL would bind it to destinations so the
-// agent never sees it, which no API supports yet: those are refused with an
-// *UnsupportedError.
+// variable in the sandbox. With URL, CreateAgent gives the agent a placeholder
+// and the sandbox's egress proxy sends the real value only on requests to that
+// https:// URL. URL works on an agent only: a bare sandbox refuses it. Hosts
+// has no home in either API and is refused with an *UnsupportedError.
 type Secret struct {
 	Value string
 	Hosts []string
@@ -147,6 +172,24 @@ func (e Egress) manifest() (any, error) {
 	default:
 		return map[string]any{"allow_hosts": append([]string{}, e.hosts...), "allow_ips": e.ips}, nil
 	}
+}
+
+// create returns the create-time form of the egress: the all-or-nothing
+// switch, or an allow list.
+func (e Egress) create() (allowInternet *bool, network *godo.SandboxNetwork, err error) {
+	if _, err := e.manifest(); err != nil {
+		return nil, nil, err
+	}
+	yes, no := true, false
+	switch {
+	case e.mode == "unrestricted":
+		return &yes, nil, nil
+	case e.mode == "none", e.mode == "allow" && len(e.hosts) == 0 && len(e.ips) == 0:
+		return &no, nil, nil
+	case e.mode == "allow":
+		return nil, &godo.SandboxNetwork{AllowHosts: append([]string{}, e.hosts...), AllowIPs: append([]string{}, e.ips...)}, nil
+	}
+	return nil, nil, nil
 }
 
 // internetAccess returns the all-or-nothing form a bare sandbox takes.

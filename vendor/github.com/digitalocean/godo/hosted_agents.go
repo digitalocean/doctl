@@ -2367,6 +2367,8 @@ type HostedAgentSessionStream struct {
 	err     error
 	done    bool
 	hasMore bool
+	// dedup, when set, drops an event whose event_id was already returned.
+	dedup *eventIDSet
 }
 
 // hasMoreComment is the SSE comment a history page (see
@@ -2418,6 +2420,9 @@ func (s *HostedAgentSessionStream) Next() bool {
 		}
 		if event.Kind == "" && ev.Event != "" {
 			event.Kind = HostedAgentEventKind(ev.Event)
+		}
+		if s.dedup != nil && event.EventID != "" && !s.dedup.add(event.EventID) {
+			continue
 		}
 		s.current = event
 		return true

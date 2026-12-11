@@ -8,25 +8,25 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
-
-	"github.com/digitalocean/godo"
 )
 
 // modelEnvVar is the agent environment variable that holds the model.
 const modelEnvVar = "HARNESS_INFERENCE_MODEL"
 
-// Agent describes the agent to run in a session: the harness, its model and
+// Agent describes the agent to run in a sandbox: the harness, its model and
 // its environment. It is the options form of a manifest.
 type Agent struct {
 	// Harness is the agent: "opencode", "claude-code", "codex" and so on.
 	// "sandbox" and "none" run no agent and are refused.
 	Harness string
-	// Model is set as HARNESS_INFERENCE_MODEL in the agent's environment.
+	// Model is a model id from the inference catalog. Empty uses the agent's
+	// default.
 	Model string
-	// Env are environment variables for the agent and its sandbox.
+	// Env are environment variables for the sandbox. The API gives them to the
+	// agent as secrets, so they are secret too.
 	Env map[string]string
-	// Secrets are credentials for the agent, such as a model key. They are
-	// not logged and not in the saved config.
+	// Secrets are credentials for the agent, such as a model key. A name cannot
+	// also be in Env.
 	Secrets map[string]string
 	// Permissions are the tool rules.
 	Permissions *Permissions
@@ -37,111 +37,84 @@ type Agent struct {
 type AgentParams struct {
 	// Agent is the agent to run.
 	Agent *Agent
-	// Manifest is a whole agent manifest, as YAML or JSON. It must name an
-	// agent (harness: opencode and so on). Image, Egress and Secrets belong in
-	// it, so they cannot be set alongside it.
+	// Manifest is a whole flat agent manifest, as YAML or JSON. It must name an
+	// agent (harness: claude-code and so on). It is split into the agent object
+	// and the create fields; a key with no place there returns an
+	// *UnsupportedError. Image, Egress and Secrets belong in it, so they cannot
+	// be set alongside it.
 	Manifest []byte
 
-	// Name is the session name, unique among the team's live sessions.
+	// Name is refused: a sandbox has no name.
 	Name string
-	// NoWait returns as soon as the session is allocated, without waiting for
-	// it to be ready.
+	// NoWait returns as soon as the sandbox is created, without waiting for it
+	// to be running. Create answers once the sandbox runs, so this rarely
+	// matters.
 	NoWait bool
-	// Wait sets how long to wait for the session to be ready (Timeout defaults
-	// to 10 minutes) and how often to poll it.
+	// Wait sets how long to wait for the sandbox to be running (Timeout
+	// defaults to 2 minutes) and how often to poll it.
 	Wait *WaitOptions
-	// ManageModelAccessKey mints the agent's DigitalOcean inference key. Nil
-	// means true: set it to false to bring your own.
+	// ManageModelAccessKey false is refused: the sandbox API has no managed
+	// key to turn off. Bring your own with Agent.Secrets.
 	ManageModelAccessKey *bool
 
-	// Image is what the agent's sandbox boots from. Only Coding and Named work.
+	// Image is what the agent's sandbox boots from. Only Coding (the default,
+	// "coding-" and the harness) and Named work. The template must carry the
+	// agent.
 	Image *Image
-	// Egress is where the sandbox may connect.
+	// Egress is where the sandbox may connect: none, unrestricted, or a host
+	// and IP allow list.
 	Egress Egress
-	// Secrets are credentials for the sandbox and agent, added to Agent.Secrets.
-	// A Secret bound to hosts is refused.
+	// Secrets are credentials for the agent, added to Agent.Secrets. A Secret
+	// with a URL is sent only to that URL. A Secret bound to hosts is refused.
 	Secrets map[string]Secret
 }
 
-// CreateAgent creates an agent session and returns once it is ready. It
-// calls the harness API (POST /v2/harness-runtime/sessions) and returns an
-// AgentSandbox. A session that fails or is not ready in time is destroyed
-// before the error returns.
+// CreateAgent creates a sandbox with an agent in it and returns once the
+// sandbox is running. It calls the sandbox create route (POST /v2/sandboxes)
+// with an agent object and returns an AgentSandbox. The sandbox ID is also the
+// agent's session ID. The template defaults to "coding-" and the harness
+// ("coding-claude-code"); set Image to use another one that carries the agent.
+// A sandbox that is not running in time is deleted before the error returns.
+//
+// A Manifest is split into the agent object and the create fields (template,
+// size_slug, env_vars, network, workspace_id, ingress_ports). A manifest key
+// that has no place in the create request returns an *UnsupportedError that
+// names it.
 func (c *Client) CreateAgent(ctx context.Context, params *AgentParams) (*AgentSandbox, error) {
 	if params == nil {
 		return nil, errors.New("sandbox: AgentParams is required")
 	}
-	manifest, err := params.manifest()
+	req, err := params.createRequest()
 	if err != nil {
 		return nil, err
 	}
-	managed := params.ManageModelAccessKey == nil || *params.ManageModelAccessKey
-	info, _, err := c.API.HostedAgents.CreateSessionFromManifest(ctx, manifest, &godo.HostedAgentManifestCreateOptions{
-		Name:                 params.Name,
-		ManageModelAccessKey: managed,
-	})
+	info, _, err := c.API.Sandboxes.Create(ctx, req)
 	if err != nil {
 		return nil, err
 	}
 	box := newAgentSandbox(c, *info)
-	box.ownsConfig = true
 	if !params.NoWait {
-		if err := box.Agent.WaitUntilReady(ctx, params.Wait); err != nil {
+		if err := box.WaitUntilRunning(ctx, params.Wait); err != nil {
 			// The caller never gets the box, so clean up here.
-			_ = box.Agent.Destroy(context.WithoutCancel(ctx))
+			_, _ = c.API.Sandboxes.Delete(context.WithoutCancel(ctx), box.ID())
 			return nil, err
 		}
 	}
 	return box, nil
 }
 
-// GetSession fetches an agent session by session ID through the harness API.
+// GetSession fetches an agent sandbox by its ID, which is also its session ID,
+// through the sandbox API. The sandbox may not have an agent: then the agent
+// calls fail with a not-found error.
 func (c *Client) GetSession(ctx context.Context, sessionID string) (*AgentSandbox, error) {
 	if strings.TrimSpace(sessionID) == "" {
 		return nil, errors.New("sandbox: session ID is required")
 	}
-	info, _, err := c.API.HostedAgents.GetSession(ctx, sessionID)
+	info, _, err := c.API.Sandboxes.Get(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	return newAgentSandbox(c, *info), nil
-}
-
-// ListSessionsParams are the options for ListSessions. Every field is optional.
-type ListSessionsParams struct {
-	// Status returns only sessions in this status.
-	Status godo.HostedAgentSessionStatus
-	// Name returns only sessions whose name matches.
-	Name string
-	// Limit is the page size.
-	Limit int
-	// NextToken resumes after the NextToken of an earlier Pages.
-	NextToken string
-}
-
-// ListSessions lists the team's agent sessions through the harness API.
-// Nothing is fetched until you read a page.
-func (c *Client) ListSessions(params *ListSessionsParams) *Pages[*AgentSandbox] {
-	if params == nil {
-		params = &ListSessionsParams{}
-	}
-	p := *params
-	return &Pages[*AgentSandbox]{
-		token: p.NextToken,
-		fetch: func(ctx context.Context, token string) ([]*AgentSandbox, string, error) {
-			list, _, err := c.API.HostedAgents.ListSessions(ctx, &godo.HostedAgentSessionListOptions{
-				Status: p.Status, Name: p.Name, PageSize: p.Limit, PageToken: token,
-			})
-			if err != nil {
-				return nil, "", err
-			}
-			out := make([]*AgentSandbox, len(list.Sessions))
-			for i := range list.Sessions {
-				out[i] = newAgentSandbox(c, list.Sessions[i])
-			}
-			return out, list.NextPageToken, nil
-		},
-	}
 }
 
 // manifest builds the YAML (JSON is YAML) the session is created from. It

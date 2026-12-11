@@ -56,7 +56,7 @@ var assertCalledErr = errors.New("reached the expected API call")
 func TestIsReadableFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "agents.yaml")
-	require.NoError(t, os.WriteFile(path, []byte(sampleFlatManifest), 0o644))
+	require.NoError(t, os.WriteFile(path, []byte(sampleSandboxManifest), 0o644))
 
 	assert.True(t, isReadableFile(path))
 	assert.True(t, isReadableFile("-"), `"-" names stdin, which is always readable`)
@@ -74,13 +74,13 @@ func TestRunAgentsLaunch_ManifestArgCreates(t *testing.T) {
 
 	dir := t.TempDir()
 	path := filepath.Join(dir, "agents.yaml")
-	require.NoError(t, os.WriteFile(path, []byte(sampleFlatManifest), 0o644))
+	require.NoError(t, os.WriteFile(path, []byte(sampleSandboxManifest), 0o644))
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		// No ListSessions expectation: reading this as a session name would
 		// have to look one up, and gomock fails the test if it does.
-		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(gomock.Any(), gomock.Any()).
+		tm.sandboxes.EXPECT().
+			Create(gomock.Any()).
 			Return(nil, assertCalledErr)
 
 		config.Args = []string{path}
@@ -194,9 +194,7 @@ func TestRunAgentsLaunch_PrintsAutoCreatedConfigNotice(t *testing.T) {
 			},
 		}
 		expectValidatePolicy(t, tm, "ask")
-		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(gomock.Any(), gomock.Any()).
-			Return(ready, nil)
+		expectAgentSandboxCreate(tm, ready)
 		tm.hostedAgents.EXPECT().
 			GetSession("sess_launch").
 			Return(ready, nil)
@@ -232,7 +230,7 @@ func TestRunAgentsLaunch_ResumesPausedSession(t *testing.T) {
 						Status:    godo.HostedAgentSessionStatusPaused,
 					},
 				}, nil),
-			tm.hostedAgents.EXPECT().ResumeSession("sess_paused").Return(nil),
+			tm.sandboxes.EXPECT().Resume("sess_paused").Return(&do.Sandbox{}, nil),
 			// Re-read after the resume: attaching with the stale paused
 			// session would banner and stream as though it never happened.
 			tm.hostedAgents.EXPECT().
@@ -618,16 +616,16 @@ func TestRunAgentsCreate_DryRunAndOnHITLConflict(t *testing.T) {
 func TestRunAgentsCreate_SecretReachesTheManifest(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "agents.yaml")
-	require.NoError(t, os.WriteFile(path, []byte("name: demo\nagent: opencode\n"), 0o644))
+	require.NoError(t, os.WriteFile(path, []byte("agent: opencode\n"), 0o644))
 
 	keyFile := filepath.Join(dir, "key")
 	require.NoError(t, os.WriteFile(keyFile, []byte("from-a-file\n"), 0o600))
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(gomock.Any(), gomock.Any()).
-			DoAndReturn(func(manifest []byte, _ *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
-				assert.Contains(t, string(manifest), "from-a-file",
+		tm.sandboxes.EXPECT().
+			Create(gomock.Any()).
+			DoAndReturn(func(req *godo.SandboxCreateRequest) (*do.Sandbox, error) {
+				assert.Equal(t, "from-a-file", req.Agent.Secrets["ANTHROPIC_API_KEY"].Value,
 					"the trailing newline should be trimmed off a @file value")
 				return nil, assertCalledErr
 			})
@@ -991,14 +989,14 @@ func TestWatchSessionHeadless_ResolvesAndStopsAtTerminalRun(t *testing.T) {
 	require.NoError(t, err)
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			StreamSession(gomock.Any(), "sess_x", gomock.Any()).
-			DoAndReturn(func(ctx context.Context, sessionID string, opt *godo.HostedAgentSessionStreamOptions) (*godo.HostedAgentSessionStream, error) {
-				return openHostedAgentStream(t, client, opt), nil
+		tm.sandboxes.EXPECT().
+			StreamAgentEvents(gomock.Any(), "sess_x", gomock.Any()).
+			DoAndReturn(func(ctx context.Context, sessionID string, opt *godo.SandboxAgentEventsOptions) (*godo.HostedAgentSessionStream, error) {
+				return openSandboxAgentStream(t, client, opt), nil
 			}).
 			Times(1)
-		tm.hostedAgents.EXPECT().
-			ResolveHITL("sess_x", "hitl_1", &godo.HostedAgentResolveHITLRequest{
+		tm.sandboxes.EXPECT().
+			ResolveAgentApproval("sess_x", "hitl_1", &godo.HostedAgentResolveHITLRequest{
 				Outcome: godo.HostedAgentHITLOutcomeApprove,
 				Source:  godo.HostedAgentResolutionSourceOutOfBand,
 			}).
@@ -1031,10 +1029,10 @@ func TestWatchSessionHeadless_DataFormFailsLoudly(t *testing.T) {
 	require.NoError(t, err)
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			StreamSession(gomock.Any(), "sess_x", gomock.Any()).
-			DoAndReturn(func(ctx context.Context, sessionID string, opt *godo.HostedAgentSessionStreamOptions) (*godo.HostedAgentSessionStream, error) {
-				return openHostedAgentStream(t, client, opt), nil
+		tm.sandboxes.EXPECT().
+			StreamAgentEvents(gomock.Any(), "sess_x", gomock.Any()).
+			DoAndReturn(func(ctx context.Context, sessionID string, opt *godo.SandboxAgentEventsOptions) (*godo.HostedAgentSessionStream, error) {
+				return openSandboxAgentStream(t, client, opt), nil
 			}).
 			Times(1)
 		// No ResolveHITL expectation: watchSessionHeadless must not call it.
@@ -1065,20 +1063,20 @@ func TestWatchSessionHeadless_ReplayedApprovalResolvedOnce(t *testing.T) {
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		gomock.InOrder(
-			tm.hostedAgents.EXPECT().
-				StreamSession(gomock.Any(), "sess_x", gomock.Any()).
-				DoAndReturn(func(ctx context.Context, sessionID string, opt *godo.HostedAgentSessionStreamOptions) (*godo.HostedAgentSessionStream, error) {
-					return openHostedAgentStream(t, firstClient, opt), nil
+			tm.sandboxes.EXPECT().
+				StreamAgentEvents(gomock.Any(), "sess_x", gomock.Any()).
+				DoAndReturn(func(ctx context.Context, sessionID string, opt *godo.SandboxAgentEventsOptions) (*godo.HostedAgentSessionStream, error) {
+					return openSandboxAgentStream(t, firstClient, opt), nil
 				}),
-			tm.hostedAgents.EXPECT().
-				StreamSession(gomock.Any(), "sess_x", gomock.Any()).
-				DoAndReturn(func(ctx context.Context, sessionID string, opt *godo.HostedAgentSessionStreamOptions) (*godo.HostedAgentSessionStream, error) {
+			tm.sandboxes.EXPECT().
+				StreamAgentEvents(gomock.Any(), "sess_x", gomock.Any()).
+				DoAndReturn(func(ctx context.Context, sessionID string, opt *godo.SandboxAgentEventsOptions) (*godo.HostedAgentSessionStream, error) {
 					assert.Equal(t, "evt-1", opt.ReplayFrom, "the reconnect must resume from the last event seen")
-					return openHostedAgentStream(t, replayClient, opt), nil
+					return openSandboxAgentStream(t, replayClient, opt), nil
 				}),
 		)
-		tm.hostedAgents.EXPECT().
-			ResolveHITL("sess_x", "hitl_1", gomock.Any()).
+		tm.sandboxes.EXPECT().
+			ResolveAgentApproval("sess_x", "hitl_1", gomock.Any()).
 			Return(nil).
 			Times(1)
 
@@ -1100,14 +1098,14 @@ func TestWatchSessionHeadless_ResolveFailureSurfaces(t *testing.T) {
 	require.NoError(t, err)
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			StreamSession(gomock.Any(), "sess_x", gomock.Any()).
-			DoAndReturn(func(ctx context.Context, sessionID string, opt *godo.HostedAgentSessionStreamOptions) (*godo.HostedAgentSessionStream, error) {
-				return openHostedAgentStream(t, client, opt), nil
+		tm.sandboxes.EXPECT().
+			StreamAgentEvents(gomock.Any(), "sess_x", gomock.Any()).
+			DoAndReturn(func(ctx context.Context, sessionID string, opt *godo.SandboxAgentEventsOptions) (*godo.HostedAgentSessionStream, error) {
+				return openSandboxAgentStream(t, client, opt), nil
 			}).
 			Times(1)
-		tm.hostedAgents.EXPECT().
-			ResolveHITL("sess_x", "hitl_1", gomock.Any()).
+		tm.sandboxes.EXPECT().
+			ResolveAgentApproval("sess_x", "hitl_1", gomock.Any()).
 			Return(errors.New("403 forbidden"))
 
 		config.Out = io.Discard
@@ -1125,8 +1123,8 @@ func TestWatchSessionHeadless_TerminalStreamErrorStopsCleanly(t *testing.T) {
 	stubReconnectSleep(t)
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			StreamSession(gomock.Any(), "sess_x", gomock.Any()).
+		tm.sandboxes.EXPECT().
+			StreamAgentEvents(gomock.Any(), "sess_x", gomock.Any()).
 			Return(nil, terminalStreamErr()).
 			Times(1)
 
@@ -1152,10 +1150,10 @@ func TestWatchSessionHeadless_SkipsNoiseEvents(t *testing.T) {
 	require.NoError(t, err)
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			StreamSession(gomock.Any(), "sess_x", gomock.Any()).
-			DoAndReturn(func(ctx context.Context, sessionID string, opt *godo.HostedAgentSessionStreamOptions) (*godo.HostedAgentSessionStream, error) {
-				return openHostedAgentStream(t, client, opt), nil
+		tm.sandboxes.EXPECT().
+			StreamAgentEvents(gomock.Any(), "sess_x", gomock.Any()).
+			DoAndReturn(func(ctx context.Context, sessionID string, opt *godo.SandboxAgentEventsOptions) (*godo.HostedAgentSessionStream, error) {
+				return openSandboxAgentStream(t, client, opt), nil
 			}).
 			Times(1)
 
@@ -1188,7 +1186,7 @@ func TestRunAgentsCreate_OnHITLWatchesPastReady(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		dir := t.TempDir()
 		manifestPath := filepath.Join(dir, "agents.yaml")
-		require.NoError(t, os.WriteFile(manifestPath, []byte(sampleFlatManifest), 0o644))
+		require.NoError(t, os.WriteFile(manifestPath, []byte(sampleSandboxManifest), 0o644))
 
 		ready := &do.HostedAgentSession{
 			HostedAgentSession: &godo.HostedAgentSession{
@@ -1197,20 +1195,18 @@ func TestRunAgentsCreate_OnHITLWatchesPastReady(t *testing.T) {
 				Status:    godo.HostedAgentSessionStatusReady,
 			},
 		}
-		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(gomock.Any(), nil).
-			Return(ready, nil)
+		expectAgentSandboxCreate(tm, ready)
 		tm.hostedAgents.EXPECT().
 			GetSession("sess_x").
 			Return(ready, nil)
-		tm.hostedAgents.EXPECT().
-			StreamSession(gomock.Any(), "sess_x", gomock.Any()).
-			DoAndReturn(func(ctx context.Context, sessionID string, opt *godo.HostedAgentSessionStreamOptions) (*godo.HostedAgentSessionStream, error) {
-				return openHostedAgentStream(t, client, opt), nil
+		tm.sandboxes.EXPECT().
+			StreamAgentEvents(gomock.Any(), "sess_x", gomock.Any()).
+			DoAndReturn(func(ctx context.Context, sessionID string, opt *godo.SandboxAgentEventsOptions) (*godo.HostedAgentSessionStream, error) {
+				return openSandboxAgentStream(t, client, opt), nil
 			}).
 			Times(1)
-		tm.hostedAgents.EXPECT().
-			ResolveHITL("sess_x", "hitl_1", &godo.HostedAgentResolveHITLRequest{
+		tm.sandboxes.EXPECT().
+			ResolveAgentApproval("sess_x", "hitl_1", &godo.HostedAgentResolveHITLRequest{
 				Outcome: godo.HostedAgentHITLOutcomeApprove,
 				Source:  godo.HostedAgentResolutionSourceOutOfBand,
 			}).

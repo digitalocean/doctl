@@ -5,7 +5,7 @@ go 1.26.10
 require (
 	github.com/blang/semver v3.5.1+incompatible
 	github.com/creack/pty v1.1.21
-	github.com/digitalocean/godo v1.248.1-0.20261211071542-7c4f64677d7b
+	github.com/digitalocean/godo v1.248.1-0.20261211085328-dd0b456a9d69
 	github.com/docker/cli v24.0.5+incompatible
 	github.com/docker/docker v25.0.6+incompatible
 	github.com/docker/docker-credential-helpers v0.7.0 // indirect

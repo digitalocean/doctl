@@ -35,24 +35,24 @@ func textOutput(t *testing.T) {
 	t.Cleanup(func() { Output = prev })
 }
 
-func testCheckpoint() godo.HostedAgentCheckpoint {
-	return godo.HostedAgentCheckpoint{
-		CheckpointID: "cp_e9afcc6b10d3",
-		SessionID:    "sess_abc123",
-		Status:       godo.HostedAgentCheckpointStatusReady,
-		Kind:         godo.HostedAgentCheckpointKindExplicit,
-		Label:        "j5-ckpt",
-		SizeBytes:    84000000000,
-	}
+// testSnapshot is testCheckpoint as the sandbox snapshot a checkpoint is.
+func testAgentCheckpointSnapshot() do.SandboxSnapshot {
+	return do.SandboxSnapshot{SandboxSnapshot: &godo.SandboxSnapshot{
+		ID:        "cp_e9afcc6b10d3",
+		SandboxID: "sess_abc123",
+		Name:      "j5-ckpt",
+		State:     godo.SandboxSnapshotStateComplete,
+		SizeBytes: "84000000000",
+	}}
 }
 
 func TestRunAgentsCheckpointList_FormatSelectsColumns(t *testing.T) {
 	textOutput(t)
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			ListCheckpoints("sess_abc123", gomock.Any()).
-			Return([]godo.HostedAgentCheckpoint{testCheckpoint()}, "", nil)
+		tm.sandboxes.EXPECT().
+			ListSnapshots("sess_abc123").
+			Return(do.SandboxSnapshots{testAgentCheckpointSnapshot()}, nil)
 
 		var buf bytes.Buffer
 		config.Out = &buf
@@ -75,9 +75,9 @@ func TestRunAgentsCheckpointList_NoHeaderDropsTheHeaderRow(t *testing.T) {
 	textOutput(t)
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			ListCheckpoints("sess_abc123", gomock.Any()).
-			Return([]godo.HostedAgentCheckpoint{testCheckpoint()}, "", nil)
+		tm.sandboxes.EXPECT().
+			ListSnapshots("sess_abc123").
+			Return(do.SandboxSnapshots{testAgentCheckpointSnapshot()}, nil)
 
 		var buf bytes.Buffer
 		config.Out = &buf
@@ -96,9 +96,9 @@ func TestRunAgentsCheckpointList_ColumnsKeepPageTokenOffStdout(t *testing.T) {
 	textOutput(t)
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			ListCheckpoints("sess_abc123", gomock.Any()).
-			Return([]godo.HostedAgentCheckpoint{testCheckpoint()}, "next_page_cursor", nil)
+		tm.sandboxes.EXPECT().
+			ListSnapshots("sess_abc123").
+			Return(do.SandboxSnapshots{testAgentCheckpointSnapshot()}, nil)
 
 		var buf bytes.Buffer
 		config.Out = &buf
@@ -115,9 +115,9 @@ func TestRunAgentsCheckpointList_DefaultsToTheCard(t *testing.T) {
 	textOutput(t)
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			ListCheckpoints("sess_abc123", gomock.Any()).
-			Return([]godo.HostedAgentCheckpoint{testCheckpoint()}, "", nil)
+		tm.sandboxes.EXPECT().
+			ListSnapshots("sess_abc123").
+			Return(do.SandboxSnapshots{testAgentCheckpointSnapshot()}, nil)
 
 		var buf bytes.Buffer
 		config.Out = &buf
@@ -135,10 +135,10 @@ func TestRunAgentsCheckpointCreate_FormatSelectsColumns(t *testing.T) {
 	textOutput(t)
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		cp := testCheckpoint()
-		tm.hostedAgents.EXPECT().
-			CreateCheckpoint("sess_abc123", &godo.HostedAgentCheckpointCreateRequest{Label: "j5-ckpt"}).
-			Return(&cp, nil)
+		snap := testAgentCheckpointSnapshot()
+		tm.sandboxes.EXPECT().
+			CreateSnapshot("sess_abc123", &godo.SandboxSnapshotCreateRequest{Name: "j5-ckpt"}).
+			Return(&snap, nil)
 
 		var buf bytes.Buffer
 		config.Out = &buf

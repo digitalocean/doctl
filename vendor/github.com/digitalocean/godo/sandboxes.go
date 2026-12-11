@@ -72,6 +72,11 @@ type SandboxesService interface {
 	Fork(context.Context, string, int) (*SandboxForkResponse, *Response, error)
 	GetIngress(context.Context, string, int64) (*SandboxIngressURL, *Response, error)
 
+	StartAgentRun(context.Context, string, *HostedAgentSendInputRequest) (*HostedAgentSendInputResponse, *Response, error)
+	StreamAgentEvents(context.Context, string, *SandboxAgentEventsOptions) (*HostedAgentSessionStream, *Response, error)
+	ResolveAgentApproval(context.Context, string, string, *HostedAgentResolveHITLRequest) (*Response, error)
+	CancelAgentRun(context.Context, string, *SandboxAgentCancelRequest) (*SandboxAgentCancelResponse, *Response, error)
+
 	ListCommands(context.Context, string) ([]SandboxCommand, *Response, error)
 	StartCommand(context.Context, string, *SandboxCommandStartRequest) (int64, *Response, error)
 	StartCommandWait(context.Context, string, *SandboxCommandStartRequest) (*SandboxCommandResult, *Response, error)
@@ -196,6 +201,13 @@ type SandboxCreateRequest struct {
 	// sandbox are refused. Fixed for the life of the sandbox. The openhands
 	// template publishes none.
 	IngressPorts []int64 `json:"ingress_ports,omitempty"`
+	// Agent runs a managed coding agent in the sandbox. The template must
+	// carry that agent (for example "coding-claude-code" for harness
+	// "claude-code"). The sandbox ID is also the agent's session ID. It can be
+	// combined with WorkspaceID, but not with RestoreFromSnapshotID or Mounts.
+	// Use the StartAgentRun, StreamAgentEvents, ResolveAgentApproval and
+	// CancelAgentRun calls with the sandbox's ID.
+	Agent *SandboxAgent `json:"agent,omitempty"`
 }
 
 // SandboxMount is one Spaces/S3 FUSE mount attached during create.

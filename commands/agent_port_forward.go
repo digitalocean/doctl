@@ -286,7 +286,7 @@ func ensureSessionAwake(c *CmdConfig, sessionID string, verb string, showProgres
 // session as it was read (before any resume), for callers that need its
 // agent kind.
 func ensureSessionAwakeSession(c *CmdConfig, sessionID string, verb string, showProgress bool) (*do.HostedAgentSession, error) {
-	svc := c.HostedAgents()
+	svc := agentSessions(c)
 	sess, err := svc.GetSession(sessionID)
 	if err != nil {
 		return nil, beautifyAgentError(err)

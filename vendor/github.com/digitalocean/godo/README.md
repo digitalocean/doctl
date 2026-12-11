@@ -325,25 +325,25 @@ A failing executable is not an error without `Check`: it is an `ExecResult` with
 
 The raw calls are `client.Sandboxes.StartCommand`, `ListCommands`, `StreamCommand`, `SignalCommand` and `WriteCommandStdin`. `StartCommandWait` sends `wait=true` and returns the pid, base64-decoded stdout and stderr (1 MiB cap each), exit code, `TimedOut` and truncation flags in one request (`timeout_seconds` 0 means 60, max 900). `sb.Commands.Run` uses it when no `OnStdout`/`OnStderr` is set, so instant commands like `echo hi` work. If the API answers 400 "wait=true is unavailable" (older guest image), `Run` falls back to start+stream and remembers it per sandbox. With a callback, `Run` and `Command.Wait` stream output, which can only be read while a command runs: a command that exits before the stream attaches fails with a 404 (`sandbox.IsNotFound`).
 
-### Agent sessions (managed harness)
+### Agent sandboxes (managed agent)
 
-`c.CreateAgent` creates a harness session with an agent in it and returns an `*sandbox.AgentSandbox`. A bare `Sandbox` and an `AgentSandbox` are two kinds behind one idiom: `c.Create` calls the sandbox API (`/v2/sandboxes`), `c.CreateAgent` the harness API (`/v2/harness-runtime/sessions`). The token is read from `DIGITALOCEAN_ACCESS_TOKEN`, then `DIGITALOCEAN_TOKEN`.
+`c.CreateAgent` creates a sandbox with an agent in it and returns an `*sandbox.AgentSandbox`. It calls the sandbox create route (`POST /v2/sandboxes`) with an `agent` object, so an agent sandbox is a bare sandbox plus an agent: `c.Create` makes one without an agent. The sandbox ID is also the agent's session ID. The token is read from `DIGITALOCEAN_ACCESS_TOKEN`, then `DIGITALOCEAN_TOKEN`.
 
 ```go
 box, err := c.CreateAgent(ctx, &sandbox.AgentParams{
     Agent: &sandbox.Agent{
-        Harness: "opencode",
-        Model:   "anthropic-claude-sonnet-5.5", // sets HARNESS_INFERENCE_MODEL
+        Harness: "claude-code",
+        Model:   "anthropic-claude-sonnet-4",
         Permissions: &sandbox.Permissions{
             Default: sandbox.Ask,
             Allow:   []sandbox.ToolRule{sandbox.Tool("file.read"), sandbox.Bash("git *")},
             Deny:    []sandbox.ToolRule{sandbox.Bash("rm -rf *")},
         },
     },
-    Egress:  sandbox.EgressHosts("github.com", "api.openai.com"),
-    Secrets: map[string]sandbox.Secret{"GITHUB_TOKEN": {Value: token}},
+    Egress:  sandbox.EgressHosts("github.com", "api.anthropic.com"),
+    Secrets: map[string]sandbox.Secret{"GITHUB_TOKEN": {Value: token, URL: "https://api.github.com/"}},
 })
-defer box.Kill(ctx) // destroys the session, its sandbox, its saved config and its managed key
+defer box.Kill(ctx) // deletes the sandbox
 
 res, err := box.Agent.Run(ctx, "Fix the failing test", &sandbox.AgentRunOptions{
     OnText:     func(s string) { fmt.Print(s) },
@@ -352,9 +352,22 @@ res, err := box.Agent.Run(ctx, "Fix the failing test", &sandbox.AgentRunOptions{
 fmt.Println(res.Completed, res.Text, res.Usage)
 ```
 
-Pass `Manifest` (YAML or JSON bytes that name a `harness`) instead of `Agent` for a whole manifest. `c.GetSession(ctx, id)` and `c.ListSessions(params)` fetch sessions through the harness API only.
+The template defaults to `coding-` and the harness (`coding-claude-code`); `Image: sandbox.Named(...)` picks another template that carries the agent. The agent cannot be combined with `RestoreFromSnapshotID` or `Mounts` (the raw `godo.SandboxCreateRequest.Agent` is the same object). `AgentParams.Name` and `ManageModelAccessKey: false` are refused with an `*UnsupportedError`, because the sandbox API has neither. `Env` values go to the agent as secrets. A `Secret` with a `URL` is sent by the egress proxy only to that `https://` URL; one bound to `Hosts` is refused. Permission rules go out as deny, ask, then allow, because the API applies the first rule that matches.
 
-On an `AgentSandbox`, `box.Exec.Run` and `box.Exec.RunShell` run through the harness exec of the session and return the same `*ExecResult` as a bare sandbox (`Cwd`, `Timeout` and `Check` work; the duration is measured locally). The harness exec runs as root, but the agent runs as the user `agent` and cannot write files root creates under `/workspace`, so the command runs as `agent` by default, wrapped as `runuser -u agent -- <argv>` (a shell string becomes `runuser -u agent -- bash -lc <string>`; runuser sets `HOME=/home/agent`). Set `ExecOptions.User` to another user, or to `"root"` (or `"0"`) to run as the harness does with no wrapper; a value with whitespace is an error. This assumes the template's agent user is named `agent`: it is the constant `sandbox.DefaultAgentUser`. A bare sandbox returns an `*UnsupportedError` when `User` is set. `box.Agent.Exec` is the raw harness call, always root. `Pause` and `Resume` pause and resume the session. The sandbox API does not serve a session's sandbox, so the rest is refused with an `*UnsupportedError` and no request: `box.Commands()`, `box.Files()`, `box.SandboxInfo`, `box.IsRunning` (use `box.Agent.Refresh` and `box.Status()`), `box.CreateSnapshot`, `box.Exec.Start` and `box.Exec.Stream`. `ExecOptions` with `EnvVars`, `Stdin` or output callbacks are refused too. `Kill` and `Delete` destroy the session through the harness API and report `false` when it is already gone (the saved config is still deleted). `box.Agent` is the harness API: `Run`, `Send`, `Events`, `History`, `Approve`/`Reject`/`Defer`, the `OnApproval` handler field, and the session calls `Checkpoint`, `Fork`, `Rollback`, `Pause`, `Resume`, `Refresh`, `WaitUntilReady`, `Destroy`, `UpdateConfig` and `Exec`. `box.Agent.API()` returns the `godo` service for the rest (workspace transfers). Failed harness calls are the same `*godo.ErrorResponse` as sandbox calls, so `sandbox.IsNotFound` and the other helpers cover both.
+Pass `Manifest` (flat YAML or JSON bytes that name a `harness`, or `agent`) instead of `Agent` for a whole manifest. It is split into the `agent` object (`model`, `permissions`, `secrets`, `skills`, `tools`, `system_prompt`, `framework`, `inputs`, `runtime_config`, `openai_session_id`) and the create fields (`template`, `size_slug`, `env` or `env_vars`, `network` or `egress`, `workspace_id`, `ingress_ports`, `allow_internet_access`). `HARNESS_INFERENCE_MODEL` in `env` becomes `model`. A key with no home in the create request (`name`, `mounts`, a misspelled key, the `apiVersion` envelope) returns an `*UnsupportedError` that names it, and nothing is sent.
+
+Because an agent sandbox is a sandbox, everything on a bare `Sandbox` works on it, through the sandbox API on the sandbox ID: `box.Exec` (with env, stdin and streaming), `box.Files`, `box.Commands`, `CreateSnapshot`, `Fork`, `Rollback`, `GetPreviewURL`, `Pause`, `Resume`, `Refresh`, `IsRunning`, `WaitUntilRunning`, `SandboxInfo`, `Kill` and `Delete` (`PurgeHistory` is refused). `box.Exec` runs as root, not as the agent's user, so files it creates under `/workspace` may need a `chown` for the agent. A snapshot of an agent sandbox cannot start a new sandbox: use it with `Rollback`. `box.Agent` calls the agent routes (`/v2/sandboxes/{id}/agent/...`):
+
+| Call | Route |
+| --- | --- |
+| `Run`, `Send` | `POST agent/runs`, then (for `Run`) the events filtered to the run |
+| `Events`, `History` | `GET agent/events`, with `replay_only` for `History` |
+| `Approve`, `Reject`, `Defer`, `ResolveApproval`, `OnApproval` | `POST agent/approvals/{request_id}` |
+| `Cancel(ctx, runID)` | `POST agent/cancel`; the outcome is `acked`, `no_turn` or `unsupported` |
+
+Events are delivered at least once: the stream drops a repeated `event_id` and ignores keepalive comments, and `Events` does not reconnect on its own. `box.Agent` also has `Checkpoint` (a snapshot), `Fork`, `Rollback`, `Pause`, `Resume`, `Refresh`, `WaitUntilReady`, `Destroy` and `Exec`, which call the sandbox calls above. `c.GetSession(ctx, id)` reads the sandbox and wraps it as an `AgentSandbox`; `c.List` lists agent sandboxes together with bare ones (the records carry no agent marker). Only triggers use the harness API. A sandbox created without an agent answers 404 `session not found` on the agent calls. Failed calls are `*godo.ErrorResponse`, so `sandbox.IsNotFound` and the other helpers apply. The agent calls send no idempotency key.
+
+The raw calls are `client.Sandboxes.StartAgentRun`, `StreamAgentEvents`, `ResolveAgentApproval` and `CancelAgentRun`.
 
 A bare sandbox has a `sb.Agent` stand-in: every call on it returns an `*UnsupportedError` and sends no request.
 
@@ -390,16 +403,16 @@ Anything the spec names that no API can honor yet returns an `*UnsupportedError`
 | Spec | Status |
 | --- | --- |
 | `CreateAgent`, `box.Agent.Run/Send/Events/History/Approve/Reject/Defer`, `OnApproval` | Built |
-| `Permissions`, `Bash`, `Tool`, egress (`EgressNone`, `EgressUnrestricted`, `EgressHosts`, `EgressAllow`), plain `Secrets`, `Image` (`Coding`, `Named`) | Built on an agent. A bare sandbox takes egress as none, unrestricted or no hosts only |
-| `ExecStream` (`sb.Exec.Stream`, then `Chunks()` and `Wait()`), `Delete` | Built on both kinds. `PurgeHistory` is refused on both |
+| `Permissions`, `Bash`, `Tool`, egress (`EgressNone`, `EgressUnrestricted`, `EgressHosts`, `EgressAllow`), plain `Secrets`, `Image` (`Coding`, `Named`) | Built on an agent (a `Secret` with a `URL` too). A bare sandbox takes egress as none, unrestricted or no hosts only |
+| `ExecStream` (`sb.Exec.Stream`, then `Chunks()` and `Wait()`), `Delete` | Built on both kinds, agent sandboxes included. `PurgeHistory` is refused on both |
 | `Trigger`, `CronTrigger`, `Email`, `Slack`, the `*Trigger` handle (`Pause`, `Resume`, `Update`, `RotateSecret`, `Delete`, `Executions`, `Execution`, `CancelExecution`), `GetTrigger`, `TriggerForSandbox` | Built |
 | `FromRegistry(ref).Build(ctx, c, name, nil)`, `ListImages`, `BuildError` | Built |
 | `Ubuntu`, `FromDockerfile`, `AptInstall`, `PipInstall`, `Run`, `WithHarness`, the other environments | Not built: using one returns an `*UnsupportedError` |
-| A `Secret` bound to `Hosts` or a `URL` | Not built: refused |
-| `Agent.Detach` | Refused: the agent is fixed when the session is created |
+| A `Secret` bound to `Hosts` (or a `URL`, on a bare sandbox) | Not built: refused |
+| `Agent.Detach` | Refused: the agent is fixed when the sandbox is created |
 | `cpu`, `memory_gb`, `timeout`, `idle_timeout`, `on_idle`, `metadata`, `labels`, `workspace`, `profile`, `signals`, `mounts`, `gpu`, `managed` | No fields: the Go params have no such options, because no API takes them |
 
-Known limits: the sandbox API returns 404 "sandbox not found" for a session's sandbox ID on the test API, which is why an agent sandbox maps `box.Exec` to `box.Agent.Exec` and refuses the sandbox-API members. The harness exec returns no duration and takes no env, stdin or streaming. `Agent.Events` does not reconnect on its own, and there is no `Cancel` or port forward because godo has no such call. A runnable program is in [`examples/agent-sandbox/`](examples/agent-sandbox/).
+Known limits: `Agent.Events` does not reconnect on its own, and there is no port forward. A runnable program is in [`examples/agent-sandbox/`](examples/agent-sandbox/).
 
 ## Examples
 

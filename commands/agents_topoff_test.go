@@ -15,6 +15,7 @@ package commands
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -73,25 +74,34 @@ func TestResumeOnTopoffWireNames(t *testing.T) {
 	})
 }
 
+// expectResumeOnTopoffUpdate expects the session setting that --resume-on-topoff
+// becomes once the sandbox exists (its ID is the session ID).
+func expectResumeOnTopoffUpdate(t *testing.T, tm *tcMocks, sessionID string) {
+	t.Helper()
+	tm.hostedAgents.EXPECT().
+		UpdateSession(sessionID, gomock.Any()).
+		DoAndReturn(func(_ string, u *godo.HostedAgentSessionUpdateRequest) (*do.HostedAgentSession, error) {
+			require.NotNil(t, u.ResumeOnTopoff)
+			assert.True(t, *u.ResumeOnTopoff)
+			return &do.HostedAgentSession{HostedAgentSession: &godo.HostedAgentSession{SessionID: sessionID}}, nil
+		})
+}
+
 func TestRunAgentsCreate_ResumeOnTopoff(t *testing.T) {
 	dir := t.TempDir()
 	specPath := filepath.Join(dir, "agent.yaml")
-	require.NoError(t, os.WriteFile(specPath, []byte(sampleManifest), 0o644))
+	require.NoError(t, os.WriteFile(specPath, []byte(sampleSandboxManifest), 0o644))
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(
-				[]byte(sampleManifest),
-				&godo.HostedAgentManifestCreateOptions{ResumeOnTopoff: true},
-			).
-			Return(&do.HostedAgentSession{
-				HostedAgentSession: &godo.HostedAgentSession{
-					SessionID:      "sess_topoff",
-					AgentKind:      godo.HostedAgentKindOpenCode,
-					Status:         godo.HostedAgentSessionStatusProvisioning,
-					ResumeOnTopoff: true,
-				},
-			}, nil)
+		expectAgentSandboxCreate(tm, &do.HostedAgentSession{
+			HostedAgentSession: &godo.HostedAgentSession{
+				SessionID:      "sess_topoff",
+				AgentKind:      godo.HostedAgentKindOpenCode,
+				Status:         godo.HostedAgentSessionStatusProvisioning,
+				ResumeOnTopoff: true,
+			},
+		})
+		expectResumeOnTopoffUpdate(t, tm, "sess_topoff")
 		tm.hostedAgents.EXPECT().
 			GetSession("sess_topoff").
 			Return(&do.HostedAgentSession{
@@ -114,29 +124,28 @@ func TestRunAgentsCreate_ResumeOnTopoff(t *testing.T) {
 }
 
 // TestRunAgentsCreate_ResumeOnTopoffNotWrittenIntoManifest guards the reason
-// the option is a query parameter: a manifest that acquired a resume_on_topoff
+// the option is not a create field: a request that acquired a resume_on_topoff
 // key would be rejected by the server's strict decoder, and would carry
-// per-session spending consent into every Agent Config reuse.
+// per-session spending consent into every Agent Config reuse. It is set on the
+// session after the sandbox is created.
 func TestRunAgentsCreate_ResumeOnTopoffNotWrittenIntoManifest(t *testing.T) {
 	dir := t.TempDir()
 	specPath := filepath.Join(dir, "agent.yaml")
-	require.NoError(t, os.WriteFile(specPath, []byte(sampleManifest), 0o644))
+	require.NoError(t, os.WriteFile(specPath, []byte(sampleSandboxManifest), 0o644))
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(gomock.Any(), gomock.Any()).
-			DoAndReturn(func(manifest []byte, opt *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
-				assert.NotContains(t, string(manifest), "resume_on_topoff")
-				assert.NotContains(t, string(manifest), "resumeOnTopoff")
-				require.NotNil(t, opt)
-				assert.True(t, opt.ResumeOnTopoff)
-				return &do.HostedAgentSession{
-					HostedAgentSession: &godo.HostedAgentSession{
-						SessionID: "sess_topoff",
-						Status:    godo.HostedAgentSessionStatusReady,
-					},
-				}, nil
-			})
+		expectAgentSandboxCreateWith(tm, &do.HostedAgentSession{
+			HostedAgentSession: &godo.HostedAgentSession{
+				SessionID: "sess_topoff",
+				Status:    godo.HostedAgentSessionStatusReady,
+			},
+		}, func(req *godo.SandboxCreateRequest) {
+			b, err := json.Marshal(req)
+			require.NoError(t, err)
+			assert.NotContains(t, string(b), "resume_on_topoff")
+			assert.NotContains(t, string(b), "resumeOnTopoff")
+		})
+		expectResumeOnTopoffUpdate(t, tm, "sess_topoff")
 		tm.hostedAgents.EXPECT().
 			GetSession("sess_topoff").
 			Return(&do.HostedAgentSession{

@@ -75,7 +75,7 @@ func watchSessionHeadless(c *CmdConfig, sessionID string, outcome godo.HostedAge
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
-	svc := c.HostedAgents()
+	svc := agentSessions(c)
 	cursor := &eventCursor{}
 	// Resolving the same request twice is harmless server-side but noisy in the
 	// log, and SSE replay after a reconnect makes it likely.
