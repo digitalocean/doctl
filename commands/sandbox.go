@@ -85,7 +85,7 @@ func Sandbox() *Command {
 		"The subnet of --vpc-uuid. The VPC's default subnet is used when empty")
 	cmdSandboxCreate.Example = "The following example creates a sandbox from the default template and size: doctl sandbox create\n\n" +
 		"The following example creates a sandbox that runs a Claude Code agent on the coding-claude-code template: " +
-		"doctl sandbox create --agent claude-code --model <model> --agent-secret HARNESS_INFERENCE_API_KEY=$KEY --permission ask\n\n" +
+		"doctl sandbox create --agent claude-code --model <model> --permission ask\n\n" +
 		"The following example creates an agent sandbox from a manifest: doctl sandbox create --agent-spec agent.yaml --size mars-4vcpu-8gb\n\n" +
 		"The following example mounts a Spaces bucket read-only: doctl sandbox create " +
 		"--mount \"path=/workspace/data;bucket=my-bucket;endpoint=https://nyc3.digitaloceanspaces.com;access-key=$KEY;secret-key=$SECRET;read-only=true\"\n\n" +
