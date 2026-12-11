@@ -298,6 +298,7 @@ type tcMocks struct {
 	harbor                *domocks.MockHarborService
 	dedicatedInferences   *domocks.MockDedicatedInferenceService
 	inference             *domocks.MockInferenceService
+	ask                   *domocks.MockAskService
 	nfs                   *domocks.MockNfsService
 	nfsActions            *domocks.MockNfsActionsService
 	microVMs              *domocks.MockMicroVMsService
@@ -382,6 +383,7 @@ func withTestClient(t *testing.T, tFn testFn) {
 		harbor:                domocks.NewMockHarborService(ctrl),
 		dedicatedInferences:   domocks.NewMockDedicatedInferenceService(ctrl),
 		inference:             domocks.NewMockInferenceService(ctrl),
+		ask:                   domocks.NewMockAskService(ctrl),
 		nfs:                   domocks.NewMockNfsService(ctrl),
 		nfsActions:            domocks.NewMockNfsActionsService(ctrl),
 		microVMs:              domocks.NewMockMicroVMsService(ctrl),
@@ -460,6 +462,7 @@ func withTestClient(t *testing.T, tFn testFn) {
 		Harbor:              func() do.HarborService { return tm.harbor },
 		DedicatedInferences: func() do.DedicatedInferenceService { return tm.dedicatedInferences },
 		Inference:           func() do.InferenceService { return tm.inference },
+		Ask:                 func() do.AskService { return tm.ask },
 		Nfs:                 func() do.NfsService { return tm.nfs },
 		NfsActions:          func() do.NfsActionsService { return tm.nfsActions },
 		MicroVMs:            func() do.MicroVMsService { return tm.microVMs },

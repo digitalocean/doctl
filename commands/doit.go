@@ -240,6 +240,7 @@ func addCommands() {
 	DoitCmd.AddCommand(ActionGateway())
 	DoitCmd.AddCommand(Secrets())
 	DoitCmd.AddCommand(Signals())
+	DoitCmd.AddCommand(Ask())
 }
 
 func computeCmd() *Command {
