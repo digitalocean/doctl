@@ -80,6 +80,7 @@ type MicroVMsService interface {
 
 	ListCheckpoints(microVMID string) (MicroVMCheckpoints, error)
 	CreateCheckpoint(microVMID string, req *godo.MicroVMCheckpointCreateRequest) (*MicroVMCheckpoint, error)
+	CreateCheckpointFromImage(req *godo.MicroVMCheckpointFromImageCreateRequest) (*MicroVMCheckpoint, error)
 	GetCheckpoint(id string) (*MicroVMCheckpoint, error)
 	DeleteCheckpoint(id string) error
 
@@ -271,6 +272,14 @@ func (s *microVMsService) ListCheckpoints(microVMID string) (MicroVMCheckpoints,
 
 func (s *microVMsService) CreateCheckpoint(microVMID string, req *godo.MicroVMCheckpointCreateRequest) (*MicroVMCheckpoint, error) {
 	cp, _, err := s.client.MicroVMs.CreateCheckpoint(context.TODO(), microVMID, req)
+	if err != nil {
+		return nil, err
+	}
+	return &MicroVMCheckpoint{MicroVMCheckpoint: cp}, nil
+}
+
+func (s *microVMsService) CreateCheckpointFromImage(req *godo.MicroVMCheckpointFromImageCreateRequest) (*MicroVMCheckpoint, error) {
+	cp, _, err := s.client.MicroVMs.CreateCheckpointFromImage(context.TODO(), req)
 	if err != nil {
 		return nil, err
 	}

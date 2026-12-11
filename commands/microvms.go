@@ -326,7 +326,7 @@ func microVMCheckpoints() *Command {
 			Aliases: []string{"checkpoints", "cp"},
 			Short:   "Manage MicroVM checkpoints",
 			Long: `The subcommands under ` + "`" + `doctl compute microvm checkpoint` + "`" + ` manage ` +
-				`checkpoints — persisted memory and disk state captured from a MicroVM.`,
+				`checkpoints — persisted memory and disk state captured from a MicroVM, or prepared from a container image.`,
 		},
 	}
 
@@ -348,6 +348,32 @@ func microVMCheckpoints() *Command {
 		Writer, aliasOpt("c"), displayerType(&displayers.MicroVMCheckpoint{}))
 	AddStringFlag(cmdCreate, "name", "", "",
 		"Optional human-readable name for the checkpoint")
+
+	cmdFromImage := CmdBuilder(cmd, RunMicroVMCheckpointCreateFromImage, "create-from-image",
+		"Prepare a checkpoint from a container image",
+		"Pulls and unpacks an OCI image into a checkpoint without starting it. "+
+			"The image, region, and size are fixed by the checkpoint. "+
+			"Each MicroVM created from it with `doctl compute microvm create --checkpoint-id` starts the container with no image pull, "+
+			"and sets its own environment, entrypoint, command, and ports. "+
+			"Without `--wait` the checkpoint is returned in `CHECKPOINT_CREATING`; check on it with `doctl compute microvm checkpoint get`.",
+		Writer, displayerType(&displayers.MicroVMCheckpoint{}))
+	AddStringFlag(cmdFromImage, "oci-ref", "", "",
+		"OCI reference of the container image to prepare", requiredOpt())
+	AddStringFlag(cmdFromImage, doctl.ArgRegionSlug, "", "",
+		"A `slug` specifying the region to prepare the checkpoint in, such as `nyc1`", requiredOpt())
+	AddIntFlag(cmdFromImage, "cpu", "", 0,
+		"Number of vCPUs that MicroVMs created from the checkpoint get", requiredOpt())
+	AddIntFlag(cmdFromImage, "memory", "", 0,
+		"Memory in MiB that MicroVMs created from the checkpoint get", requiredOpt())
+	AddStringFlag(cmdFromImage, "name", "", "",
+		"Optional human-readable name for the checkpoint")
+	AddStringFlag(cmdFromImage, "registry-credential", "", "",
+		"The login for a private `--oci-ref` image in a registry other than DigitalOcean Container Registry, in `USERNAME=PASSWORD` form. "+
+			"`USERNAME=-` reads the password from stdin and `USERNAME=@path` reads it from a file, so the password stays out of shell history "+
+			"(e.g. `aws ecr get-login-password | doctl compute microvm checkpoint create-from-image ... --registry-credential AWS=-`). "+
+			"The login is used for the one image pull and is not stored after it.")
+	AddWaitFlags(cmdFromImage, false,
+		"Wait until the checkpoint is available or has failed before returning")
 
 	cmdDelete := CmdBuilder(cmd, RunMicroVMCheckpointDelete, "delete <checkpoint-id>...",
 		"Delete one or more MicroVM checkpoints",
@@ -1007,6 +1033,106 @@ func RunMicroVMCheckpointCreate(c *CmdConfig) error {
 		return err
 	}
 	return c.Display(&displayers.MicroVMCheckpoint{Checkpoints: do.MicroVMCheckpoints{*cp}})
+}
+
+// RunMicroVMCheckpointCreateFromImage prepares a checkpoint from an OCI image
+// and, with --wait, waits for it to settle.
+func RunMicroVMCheckpointCreateFromImage(c *CmdConfig) error {
+	ociRef, err := c.Doit.GetString(c.NS, "oci-ref")
+	if err != nil {
+		return err
+	}
+	region, err := c.Doit.GetString(c.NS, doctl.ArgRegionSlug)
+	if err != nil {
+		return err
+	}
+	cpu, err := c.Doit.GetInt(c.NS, "cpu")
+	if err != nil {
+		return err
+	}
+	memory, err := c.Doit.GetInt(c.NS, "memory")
+	if err != nil {
+		return err
+	}
+	name, err := c.Doit.GetString(c.NS, "name")
+	if err != nil {
+		return err
+	}
+	registryCredential, err := c.Doit.GetString(c.NS, "registry-credential")
+	if err != nil {
+		return err
+	}
+	wait, err := c.Doit.GetBool(c.NS, doctl.ArgCommandWait)
+	if err != nil {
+		return err
+	}
+	if ociRef == "" || region == "" {
+		return fmt.Errorf("--oci-ref and --region are required")
+	}
+	if cpu <= 0 || memory <= 0 {
+		return fmt.Errorf("--cpu and --memory are required")
+	}
+
+	req := &godo.MicroVMCheckpointFromImageCreateRequest{
+		Name:   name,
+		Source: &godo.MicroVMCheckpointImageSource{OCIRef: ociRef},
+		Region: region,
+		Size:   &godo.MicroVMSizeRequest{CPU: uint32(cpu), Memory: uint32(memory)},
+	}
+	if registryCredential != "" {
+		cred, err := parseRegistryCredential(registryCredential)
+		if err != nil {
+			return err
+		}
+		req.Source.RegistryCredential = cred
+	}
+
+	// A retried create whose first attempt was accepted would prepare two
+	// checkpoints; see microVMsWithoutRetries.
+	creator, err := microVMsWithoutRetries(c)
+	if err != nil {
+		return err
+	}
+	cp, err := creator.CreateCheckpointFromImage(req)
+	if err != nil {
+		return err
+	}
+	if !wait {
+		return c.Display(&displayers.MicroVMCheckpoint{Checkpoints: do.MicroVMCheckpoints{*cp}})
+	}
+
+	w, err := newWaiter(c)
+	if err != nil {
+		return err
+	}
+	if err := waitForMicroVMCheckpoint(w, c.MicroVMs(), cp); err != nil {
+		return err
+	}
+	if err := c.Display(&displayers.MicroVMCheckpoint{Checkpoints: do.MicroVMCheckpoints{*cp}}); err != nil {
+		return err
+	}
+	if cp.Status == godo.MicroVMCheckpointStatusFailed {
+		return fmt.Errorf("checkpoint %s failed: %s", cp.ID, cp.FailureReason)
+	}
+	return nil
+}
+
+// waitForMicroVMCheckpoint polls a checkpoint until it is no longer creating.
+// It updates cp in place.
+func waitForMicroVMCheckpoint(w waiter, svc do.MicroVMsService, cp *do.MicroVMCheckpoint) error {
+	op := waitOp{
+		Activity: fmt.Sprintf("Preparing checkpoint %s from %s", cp.ID, cp.OCIRef),
+		Subject:  fmt.Sprintf("checkpoint %s to be prepared", cp.ID),
+		Success:  fmt.Sprintf("Checkpoint %s has settled", cp.ID),
+	}
+	return w.wait(op, func() (bool, string, error) {
+		got, err := svc.GetCheckpoint(cp.ID)
+		if err != nil {
+			return false, "", err
+		}
+		*cp = *got
+		return cp.Status != godo.MicroVMCheckpointStatusCreating, "", nil
+	})
 }
 
 // RunMicroVMCheckpointDelete deletes one or more checkpoints.

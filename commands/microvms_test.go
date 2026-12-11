@@ -94,7 +94,7 @@ func TestMicroVMURLCommand(t *testing.T) {
 func TestMicroVMCheckpointCommand(t *testing.T) {
 	cmd := microVMCheckpoints()
 	assert.NotNil(t, cmd)
-	assertCommandNames(t, cmd, "create", "delete", "get", "list")
+	assertCommandNames(t, cmd, "create", "create-from-image", "delete", "get", "list")
 }
 
 func TestMicroVMsList(t *testing.T) {
@@ -887,6 +887,67 @@ func TestMicroVMCheckpointCreate(t *testing.T) {
 		config.Doit.Set(config.NS, "name", "named")
 		err := RunMicroVMCheckpointCreate(config)
 		require.NoError(t, err)
+	})
+}
+
+func setCheckpointFromImageFlags(config *CmdConfig) {
+	config.Doit.Set(config.NS, "oci-ref", "registry.example.com/app:v1")
+	config.Doit.Set(config.NS, doctl.ArgRegionSlug, "nyc3")
+	config.Doit.Set(config.NS, "cpu", 2)
+	config.Doit.Set(config.NS, "memory", 4096)
+}
+
+func TestMicroVMCheckpointCreateFromImage(t *testing.T) {
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(tokenFile, []byte("file-token\n"), 0o600))
+
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		keepMicroVMMock(t)
+		tm.microVMs.EXPECT().CreateCheckpointFromImage(&godo.MicroVMCheckpointFromImageCreateRequest{
+			Name: "app-v1",
+			Source: &godo.MicroVMCheckpointImageSource{
+				OCIRef:             "registry.example.com/app:v1",
+				RegistryCredential: &godo.MicroVMRegistryCredential{Username: "robot", Password: "file-token"},
+			},
+			Region: "nyc3",
+			Size:   &godo.MicroVMSizeRequest{CPU: 2, Memory: 4096},
+		}).Return(&testMicroVMCheckpoint, nil)
+
+		setCheckpointFromImageFlags(config)
+		config.Doit.Set(config.NS, "name", "app-v1")
+		config.Doit.Set(config.NS, "registry-credential", "robot=@"+tokenFile)
+		require.NoError(t, RunMicroVMCheckpointCreateFromImage(config))
+	})
+}
+
+func TestMicroVMCheckpointCreateFromImage_missingSize(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		setCheckpointFromImageFlags(config)
+		config.Doit.Set(config.NS, "memory", 0)
+		err := RunMicroVMCheckpointCreateFromImage(config)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "--cpu and --memory are required")
+	})
+}
+
+func TestMicroVMCheckpointCreateFromImage_waitReportsFailure(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		keepMicroVMMock(t)
+		creating := do.MicroVMCheckpoint{MicroVMCheckpoint: &godo.MicroVMCheckpoint{
+			ID: "chk-2", OCIRef: "registry.example.com/app:v1", Status: godo.MicroVMCheckpointStatusCreating,
+		}}
+		failed := do.MicroVMCheckpoint{MicroVMCheckpoint: &godo.MicroVMCheckpoint{
+			ID: "chk-2", OCIRef: "registry.example.com/app:v1", Status: godo.MicroVMCheckpointStatusFailed,
+			FailureReason: "image pull failed",
+		}}
+		tm.microVMs.EXPECT().CreateCheckpointFromImage(gomock.Any()).Return(&creating, nil)
+		tm.microVMs.EXPECT().GetCheckpoint("chk-2").Return(&failed, nil)
+
+		setCheckpointFromImageFlags(config)
+		config.Doit.Set(config.NS, doctl.ArgCommandWait, true)
+		err := RunMicroVMCheckpointCreateFromImage(config)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "image pull failed")
 	})
 }
 
