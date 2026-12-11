@@ -26,7 +26,7 @@ import (
 const sandboxAgentCreateHelp = "With `--agent <harness>` (such as claude-code, opencode or codex) or `--agent-spec <file>` it creates an agent sandbox " +
 	"(`POST /v2/sandboxes` with an `agent` object, the same request `doctl harness-runtime create` sends), and the template defaults to `coding-<harness>`. " +
 	"The sandbox ID is also the agent's session ID, so `doctl harness-runtime prompt`, `logs` and the other session commands take it. " +
-	"The API does not mint a model key for a sandbox-created agent: bring one with `--agent-secret`, for example `--agent-secret HARNESS_INFERENCE_API_KEY=<key>`. " +
+	"The API creates the agent's model key itself, so no key is needed. " +
 	"`--agent-spec` takes the manifest `doctl harness-runtime create` takes, mapped in part: a key the create request has no field for is refused by name. " +
 	"`--restore-from-snapshot` and `--mount` cannot be used with an agent. " +
 	"An agent create shows the Agent and Model columns unless you pass `--format`."
@@ -41,7 +41,7 @@ func addSandboxAgentFlags(cmd *Command) {
 	AddStringFlag(cmd, doctl.ArgInferenceModel, "", "",
 		"The agent's model id. Needs --agent")
 	AddStringSliceFlag(cmd, doctl.ArgSandboxAgentSecret, "", nil,
-		"A credential for the agent as NAME=VALUE, for example HARNESS_INFERENCE_API_KEY=<key>: the API does not mint a model key for a sandbox-created agent. "+
+		"A credential for the agent as NAME=VALUE, for example GITHUB_TOKEN=<token>. The model key is not one: the API creates it. "+
 			"Repeatable. NAME=@path reads the value from a file and NAME=- from stdin. Needs --agent")
 	AddStringFlag(cmd, doctl.ArgSandboxSystemPrompt, "", "",
 		"Standing instructions for the agent. Needs --agent")
