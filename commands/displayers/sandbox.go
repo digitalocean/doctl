@@ -34,6 +34,8 @@ func (s *Sandbox) JSON(out io.Writer) error {
 	return writeJSON(s.Sandboxes, out)
 }
 
+// Cols keeps the original five columns: Agent and Model are available through
+// --format only, so existing table consumers do not change.
 func (s *Sandbox) Cols() []string {
 	return []string{"ID", "Template", "State", "Size", "Created"}
 }
@@ -45,18 +47,27 @@ func (s *Sandbox) ColMap() map[string]string {
 		"State":    "State",
 		"Size":     "Size",
 		"Created":  "Created At",
+		"Agent":    "Agent",
+		"Model":    "Model",
 	}
 }
 
 func (s *Sandbox) KV() []map[string]any {
 	out := make([]map[string]any, 0, len(s.Sandboxes))
 	for _, sb := range s.Sandboxes {
+		// Both stay empty for a bare sandbox, which has no agent.
+		var agentHarness, agentModel string
+		if sb.Agent != nil {
+			agentHarness, agentModel = sb.Agent.Harness, sb.Agent.Model
+		}
 		out = append(out, map[string]any{
 			"ID":       sb.ID,
 			"Template": sb.Template,
 			"State":    FormatSandboxState(sb.State),
 			"Size":     sb.SizeSlug,
 			"Created":  sb.CreatedAt.UTC().Format(time.RFC3339),
+			"Agent":    agentHarness,
+			"Model":    agentModel,
 		})
 	}
 	return out

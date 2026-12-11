@@ -103,20 +103,6 @@ func (c *Client) CreateAgent(ctx context.Context, params *AgentParams) (*AgentSa
 	return box, nil
 }
 
-// GetSession fetches an agent sandbox by its ID, which is also its session ID,
-// through the sandbox API. The sandbox may not have an agent: then the agent
-// calls fail with a not-found error.
-func (c *Client) GetSession(ctx context.Context, sessionID string) (*AgentSandbox, error) {
-	if strings.TrimSpace(sessionID) == "" {
-		return nil, errors.New("sandbox: session ID is required")
-	}
-	info, _, err := c.API.Sandboxes.Get(ctx, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	return newAgentSandbox(c, *info), nil
-}
-
 // manifest builds the YAML (JSON is YAML) the session is created from. It
 // sends nothing: every check runs before the request.
 func (p *AgentParams) manifest() ([]byte, error) {

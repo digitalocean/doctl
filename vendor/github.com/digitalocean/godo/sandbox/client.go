@@ -20,6 +20,12 @@ const (
 	DefaultSize = "mars-2vcpu-4gb"
 
 	defaultAPIURL = "https://api.digitalocean.com"
+
+	// triggerAPIURL is the Harness API host every trigger call goes to when
+	// the API URL is the default. Triggers are the only calls that use the
+	// Harness API, and they run in the mem1 region. The region is fixed: it
+	// is not a Config field, a parameter or an option of any trigger call.
+	triggerAPIURL = "https://api-mem1.digitalocean.com"
 )
 
 // Config configures a Client. The zero value reads everything from the
@@ -29,7 +35,10 @@ type Config struct {
 	// then DIGITALOCEAN_TOKEN.
 	Token string
 	// APIURL is the API origin. Defaults to DIGITALOCEAN_API_URL, then
-	// https://api.digitalocean.com.
+	// https://api.digitalocean.com. With the default, trigger calls go to the
+	// mem1 Harness host https://api-mem1.digitalocean.com and everything else
+	// to the default host. A custom URL serves every call, triggers included.
+	// There is no region option: sandbox triggers always run in mem1.
 	APIURL string
 }
 
@@ -37,6 +46,19 @@ type Config struct {
 type Client struct {
 	// API is the underlying godo client, for anything this package does not cover.
 	API *godo.Client
+
+	// triggers serves the trigger calls. NewClient sets it to a client for the
+	// mem1 Harness host when the API URL is the default. When nil (a custom API
+	// URL, or a Client built by hand) trigger calls use API.
+	triggers *godo.Client
+}
+
+// triggerAPI is the godo client for trigger calls.
+func (c *Client) triggerAPI() *godo.Client {
+	if c.triggers != nil {
+		return c.triggers
+	}
+	return c.API
 }
 
 // NewClient returns a Client. A nil cfg reads the environment.
@@ -59,7 +81,17 @@ func NewClient(cfg *Config) (*Client, error) {
 		apiURL = os.Getenv("DIGITALOCEAN_API_URL")
 	}
 	api := godo.NewFromToken(token)
-	if apiURL != "" && apiURL != defaultAPIURL {
+	var triggers *godo.Client
+	if apiURL == "" || strings.TrimRight(apiURL, "/") == defaultAPIURL {
+		// Default API URL: sandbox calls keep it, trigger calls use mem1.
+		triggers = godo.NewFromToken(token)
+		u, err := url.Parse(triggerAPIURL + "/")
+		if err != nil {
+			return nil, fmt.Errorf("sandbox: invalid trigger API URL: %w", err)
+		}
+		triggers.BaseURL = u
+		triggers.UserAgent = "godo-sandbox " + triggers.UserAgent
+	} else {
 		u, err := url.Parse(strings.TrimRight(apiURL, "/") + "/")
 		if err != nil {
 			return nil, fmt.Errorf("sandbox: invalid API URL: %w", err)
@@ -67,7 +99,7 @@ func NewClient(cfg *Config) (*Client, error) {
 		api.BaseURL = u
 	}
 	api.UserAgent = "godo-sandbox " + api.UserAgent
-	return &Client{API: api}, nil
+	return &Client{API: api, triggers: triggers}, nil
 }
 
 // CreateParams are the options for Create. Every field is optional.
@@ -118,6 +150,10 @@ type CreateParams struct {
 	// characters. When empty, Create sends a new random key, the same one on
 	// every retry of that call. To retry across calls or processes, set your own.
 	IdempotencyKey string
+	// MaxTimeoutSeconds is the optional lifetime of the sandbox in whole
+	// seconds (60 to 86400), counted from when it becomes ready. When the
+	// deadline passes, the sandbox is deleted, whether running or paused.
+	MaxTimeoutSeconds *int32
 }
 
 // Create creates a sandbox. It returns once the sandbox is running. A nil
@@ -218,6 +254,7 @@ func (c *Client) Create(ctx context.Context, params *CreateParams) (*Sandbox, er
 		WorkspaceID:           params.WorkspaceID,
 		IngressPorts:          params.IngressPorts,
 		IdempotencyKey:        params.IdempotencyKey,
+		MaxTimeoutSeconds:     params.MaxTimeoutSeconds,
 	})
 	if err != nil {
 		return nil, err
@@ -225,7 +262,8 @@ func (c *Client) Create(ctx context.Context, params *CreateParams) (*Sandbox, er
 	return newSandbox(c, *info), nil
 }
 
-// Get fetches a sandbox by ID.
+// Get fetches a sandbox by ID. When sb.HasAgent() is true, sb.AsAgent() gives
+// the AgentSandbox, built from the same response with no further request.
 func (c *Client) Get(ctx context.Context, id string) (*Sandbox, error) {
 	info, _, err := c.API.Sandboxes.Get(ctx, id)
 	if err != nil {
@@ -240,7 +278,8 @@ func (c *Client) Files(sandboxID string) *Files {
 	return &Files{client: c, sandboxID: sandboxID}
 }
 
-// Connect fetches a sandbox by ID and resumes it if it is paused.
+// Connect fetches a sandbox by ID and resumes it if it is paused. Like Get, it
+// returns a *Sandbox: use AsAgent when HasAgent is true.
 func (c *Client) Connect(ctx context.Context, id string) (*Sandbox, error) {
 	sb, err := c.Get(ctx, id)
 	if err != nil {

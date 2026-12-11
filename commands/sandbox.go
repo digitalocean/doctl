@@ -94,7 +94,8 @@ func Sandbox() *Command {
 
 	cmdSandboxList := CmdBuilder(cmd, RunSandboxList, "list",
 		"List the sandboxes on your account",
-		"Lists the sandboxes on your account. Use `--state` to show only running, paused or creating sandboxes.",
+		"Lists the sandboxes on your account. Use `--state` to show only running, paused or creating sandboxes. "+
+			"Add `--format ID,State,Agent,Model` to show the harness and model of a sandbox created with an agent (empty for a bare sandbox); `-o json` includes the agent object (never its secrets).",
 		Writer, aliasOpt("ls"), displayerType(&displayers.Sandbox{}))
 	AddStringFlag(cmdSandboxList, doctl.ArgSandboxState, "", "",
 		"Show only sandboxes in this state: running, paused or creating")
@@ -102,10 +103,13 @@ func Sandbox() *Command {
 
 	cmdSandboxGet := CmdBuilder(cmd, RunSandboxGet, "get <sandbox-id>",
 		"Retrieve a sandbox",
-		"Retrieves the details of a sandbox: its ID, template, state, size and creation time.",
+		"Retrieves the details of a sandbox: its ID, template, state, size and creation time. "+
+			"For a sandbox created with an agent `--format` can add Agent and Model; `-o json` includes the whole agent object (never its secrets).",
 		Writer, aliasOpt("g"), displayerType(&displayers.Sandbox{}))
 	cmdSandboxGet.Example = "The following example retrieves a sandbox, showing only its ID and state: " +
-		"doctl sandbox get 01a0ef1a-d873-793d-ae6a-5dd6239be62a --format ID,State"
+		"doctl sandbox get 01a0ef1a-d873-793d-ae6a-5dd6239be62a --format ID,State\n\n" +
+		"The following example shows the agent harness and model of a sandbox: " +
+		"doctl sandbox get 01a0ef1a-d873-793d-ae6a-5dd6239be62a --format ID,Agent,Model"
 
 	cmdSandboxRollback := CmdBuilder(cmd, RunSandboxRollback, "rollback <sandbox-id>",
 		"Roll a sandbox back to a snapshot",

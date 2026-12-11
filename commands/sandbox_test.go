@@ -393,6 +393,8 @@ func TestSandboxDisplay(t *testing.T) {
 		"State":    "paused",
 		"Size":     "mars-2vcpu-4gb",
 		"Created":  "2026-11-20T12:00:00Z",
+		"Agent":    "",
+		"Model":    "",
 	}}, kv)
 	assert.Equal(t, []string{"ID", "Template", "State", "Size", "Created"}, sb.Cols())
 	assert.Equal(t, "Created At", sb.ColMap()["Created"])
@@ -458,5 +460,20 @@ func TestSandboxIdempotencyKeyFlags(t *testing.T) {
 		config.Doit.Set(config.NS, doctl.ArgSandboxIdempotencyKey, "key-w")
 		config.Doit.Set(config.NS, doctl.ArgSandboxWorkspaceSizeGiB, 1)
 		assert.NoError(t, RunSandboxWorkspaceCreate(config))
+	})
+}
+
+func TestSandboxGetAndListShowAgent(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		bare := testSandbox(godo.SandboxStateRunning)
+		withAgent := testSandbox(godo.SandboxStateRunning)
+		withAgent.Agent = &godo.SandboxAgent{Harness: "claude-code", Model: "claude-sonnet-4"}
+		tm.sandboxes.EXPECT().Get(testSandboxID).Return(&withAgent, nil)
+		tm.sandboxes.EXPECT().List(godo.SandboxState("")).Return(do.Sandboxes{bare, withAgent}, nil)
+		config.Args = []string{testSandboxID}
+
+		assert.NoError(t, RunSandboxGet(config))
+		config.Args = nil
+		assert.NoError(t, RunSandboxList(config))
 	})
 }

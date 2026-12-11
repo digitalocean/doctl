@@ -65,6 +65,7 @@ type SandboxesService interface {
 	List(context.Context, *SandboxListOptions) (*SandboxList, *Response, error)
 	Get(context.Context, string) (*Sandbox, *Response, error)
 	Create(context.Context, *SandboxCreateRequest) (*Sandbox, *Response, error)
+	Update(context.Context, string, *SandboxUpdateRequest) (*Sandbox, *Response, error)
 	Delete(context.Context, string) (*Response, error)
 	Pause(context.Context, string) (*Sandbox, *Response, error)
 	Resume(context.Context, string) (*Sandbox, *Response, error)
@@ -156,6 +157,16 @@ type Sandbox struct {
 	RestoredFromSnapshotID string `json:"restored_from_snapshot_id,omitempty"`
 	// WorkspaceID is the persistent workspace attached to the sandbox, if any.
 	WorkspaceID string `json:"workspace_id,omitempty"`
+	// MaxTimeoutSeconds is how long the sandbox may live, in seconds, before it
+	// is deleted. Present only when a lifetime was set at creation or by Update.
+	MaxTimeoutSeconds int32 `json:"max_timeout_seconds,omitempty"`
+	// ExpiresAt is when the sandbox will be deleted, running or paused. Present
+	// only while running or paused and MaxTimeoutSeconds is set.
+	ExpiresAt *Timestamp `json:"expires_at,omitempty"`
+	// Agent is the managed coding agent, set when the sandbox was created with
+	// one and nil for a bare sandbox. It is read-only. Secrets and RuntimeConfig
+	// are never returned, so they are always empty here.
+	Agent *SandboxAgent `json:"agent,omitempty"`
 }
 
 // SandboxCreateRequest represents a request to create a sandbox.
@@ -208,6 +219,19 @@ type SandboxCreateRequest struct {
 	// Use the StartAgentRun, StreamAgentEvents, ResolveAgentApproval and
 	// CancelAgentRun calls with the sandbox's ID.
 	Agent *SandboxAgent `json:"agent,omitempty"`
+	// MaxTimeoutSeconds is the optional lifetime of the sandbox in whole
+	// seconds (60 to 86400), counted from when it becomes ready. When the
+	// deadline passes, the sandbox is deleted, whether running or paused.
+	MaxTimeoutSeconds *int32 `json:"max_timeout_seconds,omitempty"`
+}
+
+// SandboxUpdateRequest represents a request to update mutable settings on a
+// running or paused durable sandbox. Every field is optional, but at least one
+// must be set.
+type SandboxUpdateRequest struct {
+	// MaxTimeoutSeconds sets a new lifetime in whole seconds (60 to 86400) and
+	// resets ExpiresAt to now + MaxTimeoutSeconds.
+	MaxTimeoutSeconds *int32 `json:"max_timeout_seconds,omitempty"`
 }
 
 // SandboxMount is one Spaces/S3 FUSE mount attached during create.
@@ -301,6 +325,17 @@ func (s *SandboxesServiceOp) Create(ctx context.Context, create *SandboxCreateRe
 		return nil, nil, errors.New("sandboxes: create request is required")
 	}
 	return s.doKeyed(ctx, http.MethodPost, sandboxesBasePath, create, createIdempotencyKey(ctx, create.IdempotencyKey))
+}
+
+// Update updates mutable settings on a running or paused durable sandbox.
+func (s *SandboxesServiceOp) Update(ctx context.Context, sandboxID string, update *SandboxUpdateRequest) (*Sandbox, *Response, error) {
+	if sandboxID == "" {
+		return nil, nil, errors.New("sandboxes: sandbox id is required")
+	}
+	if update == nil {
+		return nil, nil, errors.New("sandboxes: update request is required")
+	}
+	return s.do(ctx, http.MethodPatch, fmt.Sprintf("%s/%s", sandboxesBasePath, sandboxID), update)
 }
 
 // Delete deletes a sandbox.
