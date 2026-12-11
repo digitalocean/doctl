@@ -14,6 +14,7 @@ limitations under the License.
 package do
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
@@ -590,13 +591,13 @@ func (s *serverlessService) Cmd(command string, args []string) (*exec.Cmd, error
 func (s *serverlessService) Exec(cmd *exec.Cmd) (ServerlessOutput, error) {
 	output, err := cmd.Output()
 	if err != nil {
-		// Ignore "errors" that are just non-zero exit.  The
-		// serverless uses this as a secondary indicator but the output
-		// is still trustworthy (and includes error information inline)
 		if _, ok := err.(*exec.ExitError); !ok {
-			// Real error of some sort
 			return ServerlessOutput{}, err
 		}
+		if len(bytes.TrimSpace(output)) == 0 {
+			return ServerlessOutput{}, fmt.Errorf("serverless plugin exited without producing output (set DEBUG=1 to see plugin stderr): %w", err)
+		}
+		// The plugin can return structured error information even on a non-zero exit.
 	}
 	var result ServerlessOutput
 	err = json.Unmarshal(output, &result)
