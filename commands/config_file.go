@@ -183,9 +183,13 @@ func (c *configFile) write() error {
 		return err
 	}
 
-	defer f.Close()
-
 	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return errors.New("Unable to write configuration.")
+	}
+
+	// Close replaces the config file, so its error is the write's error.
+	if err := f.Close(); err != nil {
 		return errors.New("Unable to write configuration.")
 	}
 
