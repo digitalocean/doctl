@@ -116,6 +116,21 @@ func (mr *MockMicroVMsServiceMockRecorder) CreateCheckpoint(microVMID, req any) 
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateCheckpoint", reflect.TypeOf((*MockMicroVMsService)(nil).CreateCheckpoint), microVMID, req)
 }
 
+// CreateCheckpointFromImage mocks base method.
+func (m *MockMicroVMsService) CreateCheckpointFromImage(req *godo.MicroVMCheckpointFromImageCreateRequest) (*do.MicroVMCheckpoint, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CreateCheckpointFromImage", req)
+	ret0, _ := ret[0].(*do.MicroVMCheckpoint)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CreateCheckpointFromImage indicates an expected call of CreateCheckpointFromImage.
+func (mr *MockMicroVMsServiceMockRecorder) CreateCheckpointFromImage(req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateCheckpointFromImage", reflect.TypeOf((*MockMicroVMsService)(nil).CreateCheckpointFromImage), req)
+}
+
 // Delete mocks base method.
 func (m *MockMicroVMsService) Delete(id string) error {
 	m.ctrl.T.Helper()
