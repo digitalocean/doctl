@@ -21,6 +21,7 @@ import (
 	"github.com/digitalocean/doctl/do"
 	"github.com/digitalocean/godo"
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -235,4 +236,82 @@ func TestSandboxTriggerRotateSecretAndProviders(t *testing.T) {
 		require.NoError(t, RunAgentTriggersListProviders(config))
 		assert.Contains(t, buf.String(), "github")
 	})
+}
+
+func TestSandboxTriggerHasNoRegionFlag(t *testing.T) {
+	trigger := sandboxTriggerCmdForTest(t)
+	var walk func(c *cobra.Command)
+	walk = func(c *cobra.Command) {
+		assert.Nil(t, c.Flags().Lookup(doctl.ArgRegionSlug), "%s must not define --region", c.CommandPath())
+		assert.Nil(t, c.PersistentFlags().Lookup(doctl.ArgRegionSlug), "%s must not define --region", c.CommandPath())
+		for _, sub := range c.Commands() {
+			walk(sub)
+		}
+	}
+	walk(trigger)
+
+	// A --region on the command line is refused, not silently accepted.
+	ls, _, err := trigger.Find([]string{"ls"})
+	require.NoError(t, err)
+	assert.Error(t, ls.ParseFlags([]string{"--region", "nyc1"}))
+}
+
+func TestSandboxTriggerBaseURL(t *testing.T) {
+	cases := []struct{ name, apiURL, want string }{
+		{"unset maps to mem1", "", "https://api-mem1.digitalocean.com/"},
+		{"default URL maps to mem1", "https://api.digitalocean.com", "https://api-mem1.digitalocean.com/"},
+		{"default URL with slash maps to mem1", "https://api.digitalocean.com/", "https://api-mem1.digitalocean.com/"},
+		{"custom URL is kept", "https://ohr-agent.do-ai-test.run/", "https://ohr-agent.do-ai-test.run/"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			viper.Set("api-url", tc.apiURL)
+			t.Cleanup(func() { viper.Set("api-url", "") })
+			assert.Equal(t, tc.want, sandboxTriggerBaseURL())
+		})
+	}
+}
+
+// Trigger requests hit mem1 while the main client (sandbox calls) keeps the
+// normal host, and a harness-runtime region entry in config does not leak in.
+func TestSandboxTriggerClientHost(t *testing.T) {
+	viper.Set("api-url", "")
+	viper.Set(agentRegionFlagKey, "nyc1")
+	t.Cleanup(func() { viper.Set("api-url", ""); viper.Set(agentRegionFlagKey, "") })
+
+	trigger := sandboxTriggerCmdForTest(t)
+	ls, _, err := trigger.Find([]string{"ls"})
+	require.NoError(t, err)
+	setActiveCommand(t, ls)
+	assert.True(t, inSandboxTriggerTree(ls))
+
+	cfg := &CmdConfig{Doit: &doctl.LiveConfig{}}
+	opts, err := agentRegionClientOpts()
+	require.NoError(t, err)
+	assert.Empty(t, opts)
+	main, err := cfg.Doit.GetGodoClient(false, false, "fake-token", opts...)
+	require.NoError(t, err)
+	assert.Equal(t, "https://api.digitalocean.com/", main.BaseURL.String())
+
+	tc, err := sandboxTriggerGodoClient(cfg, "fake-token")
+	require.NoError(t, err)
+	assert.Equal(t, "https://api-mem1.digitalocean.com/", tc.BaseURL.String())
+
+	viper.Set("api-url", "https://ohr-agent.do-ai-test.run/")
+	tc, err = sandboxTriggerGodoClient(cfg, "fake-token")
+	require.NoError(t, err)
+	assert.Equal(t, "https://ohr-agent.do-ai-test.run/", tc.BaseURL.String())
+
+	assert.False(t, inSandboxTriggerTree(Sandbox().Command))
+}
+
+func sandboxTriggerCmdForTest(t *testing.T) *cobra.Command {
+	t.Helper()
+	for _, c := range Sandbox().Commands() {
+		if c.Name() == "trigger" {
+			return c
+		}
+	}
+	t.Fatal("trigger command not found")
+	return nil
 }
