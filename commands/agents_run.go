@@ -320,7 +320,7 @@ func launchExistingSession(c *CmdConfig, ref string) error {
 		return err
 	}
 
-	svc := c.HostedAgents()
+	svc := agentSessions(c)
 	sessionID, err := resolveSessionRef(svc, ref)
 	if err != nil {
 		return launchUnresolvableRefErr(ref, err)
@@ -811,6 +811,18 @@ func startSessionFromRawManifest(c *CmdConfig, raw []byte, resumeOnTopoff bool, 
 		prog.step("Validating configuration…")
 	}
 
+	// Refuse a manifest the sandbox create cannot take before anything is
+	// created for it, such as an OpenAI Agents session.
+	if useSandboxAgentCreate(raw) {
+		early, err := dropKeepWarmForCreate(raw)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := sandboxCreateFromManifest(early, ""); err != nil {
+			return nil, err
+		}
+	}
+
 	needsOpenAI, err := manifestNeedsOpenAIPrepare(raw)
 	if err != nil {
 		return nil, err
@@ -842,6 +854,15 @@ func startSessionFromRawManifest(c *CmdConfig, raw []byte, resumeOnTopoff bool, 
 	}
 	if err := reportAgentManifestValidation(validateAgentManifest(manifest)); err != nil {
 		return nil, err
+	}
+
+	// A session that runs an agent is a sandbox created with the `agent`
+	// object. Two kinds stay on the harness create: a manifest that asks the
+	// harness to mint the inference key (the sandbox create body has no such
+	// option, so the agent would start without one), and a bare sandbox with no
+	// agent in it, which the `agent` object cannot describe.
+	if useSandboxAgentCreate(manifest) {
+		return createAgentSandbox(c, manifest, openaiSessionID, resumeOnTopoff, prog)
 	}
 
 	var createOpt *godo.HostedAgentManifestCreateOptions
@@ -878,6 +899,70 @@ func startSessionFromRawManifest(c *CmdConfig, raw []byte, resumeOnTopoff bool, 
 		printSessionCreateWarnings(sess.Warnings)
 	}
 	return sess, nil
+}
+
+// useSandboxAgentCreate reports whether the expanded manifest is created with
+// POST /v2/sandboxes. See startSessionFromRawManifest for what stays on the
+// harness API.
+func useSandboxAgentCreate(manifest []byte) bool {
+	if manifestAgentIs(manifest, bareSandboxAgent) || manifestAgentIs(manifest, bareSandboxAgentAlt) {
+		return false
+	}
+	return !needsManagedModelAccessKey(manifest)
+}
+
+// createAgentSandbox creates the agent's sandbox (POST /v2/sandboxes with
+// `agent`). The sandbox ID is the session ID, so the session is read back from
+// the harness API and every later call addresses it by that ID.
+func createAgentSandbox(c *CmdConfig, manifest []byte, openaiSessionID string, resumeOnTopoff bool, prog *creationProgress) (*do.HostedAgentSession, error) {
+	manifest, err := dropKeepWarmForCreate(manifest)
+	if err != nil {
+		return nil, err
+	}
+	req, err := sandboxCreateFromManifest(manifest, openaiSessionID)
+	if err != nil {
+		return nil, err
+	}
+	if prog != nil {
+		prog.wait("Creating sandbox with agent…")
+	}
+	sb, err := c.Sandboxes().Create(req)
+	if err != nil {
+		if sessionLimitErr(err) {
+			msg, _, _ := agentAPIError(err)
+			return nil, fmt.Errorf("%s. Free a slot by removing one: run `doctl harness-runtime list` to find a session ID, then `doctl harness-runtime remove SESSION_ID`", strings.TrimRight(msg, "."))
+		}
+		return nil, err
+	}
+	sess := sessionForSandbox(c, sb.ID, sb.CreatedAt)
+	if resumeOnTopoff {
+		// Spending consent is a session setting, not a create field, and the
+		// sandbox ID is the session ID.
+		on := true
+		if _, err := c.HostedAgents().UpdateSession(sb.ID, &godo.HostedAgentSessionUpdateRequest{ResumeOnTopoff: &on}); err != nil {
+			return nil, fmt.Errorf("session %s was created but --%s could not be set: %w", sb.ID, doctl.ArgAgentResumeOnTopoff, err)
+		}
+	}
+	if prog != nil {
+		prog.ok(fmt.Sprintf("Session created · %s", displaySessionRef(sess)))
+	}
+	return sess, nil
+}
+
+// dropKeepWarmForCreate removes `keep_warm: false`, which --harness openhands
+// writes for the harness create. The sandbox create has no such field and no
+// keep-warm behaviour to turn off. A true value is not dropped: it is left for
+// the manifest check to refuse by name.
+func dropKeepWarmForCreate(manifest []byte) ([]byte, error) {
+	var doc map[string]any
+	if err := yaml.Unmarshal(manifest, &doc); err != nil || doc == nil {
+		return manifest, nil
+	}
+	if v, ok := doc["keep_warm"].(bool); !ok || v {
+		return manifest, nil
+	}
+	delete(doc, "keep_warm")
+	return yaml.Marshal(doc)
 }
 
 func manifestNeedsOpenAIPrepare(raw []byte) (bool, error) {

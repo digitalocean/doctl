@@ -30,7 +30,6 @@ import (
 	"github.com/digitalocean/godo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/mock/gomock"
 	yaml "gopkg.in/yaml.v2"
 )
 
@@ -91,8 +90,7 @@ spec:
 
 // sampleFlatOpenAIManifest is the flat-format equivalent of
 // sampleOpenAIManifest: top-level agent + config, no envelope.
-const sampleFlatOpenAIManifest = `name: codex-agentapi-session
-agent: codex-agentapi
+const sampleFlatOpenAIManifest = `agent: codex-agentapi
 config:
   agent:
     model: gpt-5.6-sol
@@ -199,7 +197,7 @@ func TestExtractOpenAICreateBody_Flat(t *testing.T) {
 }
 
 func TestPrepareOpenAISandboxStart_NonOpenAI(t *testing.T) {
-	id, overlay, err := prepareOpenAISandboxStart(context.Background(), []byte(sampleManifest))
+	id, overlay, err := prepareOpenAISandboxStart(context.Background(), []byte(sampleSandboxManifest))
 	require.NoError(t, err)
 	assert.Empty(t, id)
 	assert.Nil(t, overlay)
@@ -335,7 +333,9 @@ func TestHTTPOpenAIAgentsClient_CreateSession(t *testing.T) {
 	assert.Equal(t, "wss://example/remote", sess.RemoteURL)
 }
 
-func TestRunAgentsCreate_OpenAI(t *testing.T) {
+// The legacy envelope has no sandbox form. It is refused before the OpenAI
+// Agents session is created, so nothing is left behind.
+func TestRunAgentsCreate_OpenAIEnvelopeIsRefusedBeforeAnythingIsCreated(t *testing.T) {
 	dir := t.TempDir()
 	specPath := filepath.Join(dir, "agent.yaml")
 	require.NoError(t, os.WriteFile(specPath, []byte(sampleOpenAIManifest), 0o644))
@@ -344,53 +344,15 @@ func TestRunAgentsCreate_OpenAI(t *testing.T) {
 	orig := createOpenAIAgentsSession
 	t.Cleanup(func() { createOpenAIAgentsSession = orig })
 	createOpenAIAgentsSession = func(ctx context.Context, apiKey string, body json.RawMessage) (*openAIAgentsSession, error) {
-		return &openAIAgentsSession{ID: "sess_a91f3", EnvironmentID: "env_abc123"}, nil
+		t.Error("an OpenAI Agents session must not be created for a manifest that is refused")
+		return nil, errors.New("unexpected")
 	}
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(gomock.Any(), gomock.Any()).
-			DoAndReturn(func(manifest []byte, opt *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
-				require.NotNil(t, opt)
-				assert.Equal(t, "sess_a91f3", opt.OpenAISessionID)
-				assert.Contains(t, string(manifest), "CODEX_ENVIRONMENT_ID: env_abc123")
-				assert.Contains(t, string(manifest), "value: sk-test-key")
-				assert.Contains(t, string(manifest), "secrets:")
-				assert.NotContains(t, string(manifest), "${")
-				assert.NotContains(t, string(manifest), "openai:")
-				// Create body lives under runtime.config and is sent to DO.
-				assert.Contains(t, string(manifest), "gpt-5.6-sol")
-				assert.Contains(t, string(manifest), "config:")
-				return &do.HostedAgentSession{
-					HostedAgentSession: &godo.HostedAgentSession{
-						SessionID:           "sess_do_1",
-						Name:                "codex-agentapi-session",
-						AgentKind:           godo.HostedAgentKindOpenAICodex,
-						Status:              godo.HostedAgentSessionStatusReady,
-						OpenAISessionID:     "sess_a91f3",
-						OpenAIEnvironmentID: "env_abc123",
-					},
-				}, nil
-			})
-		tm.hostedAgents.EXPECT().
-			GetSession("sess_do_1").
-			Return(&do.HostedAgentSession{
-				HostedAgentSession: &godo.HostedAgentSession{
-					SessionID:           "sess_do_1",
-					Name:                "codex-agentapi-session",
-					AgentKind:           godo.HostedAgentKindOpenAICodex,
-					Status:              godo.HostedAgentSessionStatusReady,
-					OpenAISessionID:     "sess_a91f3",
-					OpenAIEnvironmentID: "env_abc123",
-				},
-			}, nil)
-
-		prev := sessionReadyPollInterval
-		sessionReadyPollInterval = time.Millisecond
-		defer func() { sessionReadyPollInterval = prev }()
-
 		config.Doit.Set(config.NS, doctl.ArgAgentSpec, specPath)
-		assert.NoError(t, RunAgentsCreate(config))
+		err := RunAgentsCreate(config)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `"apiVersion"`)
 	})
 }
 
@@ -407,31 +369,25 @@ func TestRunAgentsCreate_OpenAIFlat(t *testing.T) {
 	}
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(gomock.Any(), gomock.Any()).
-			DoAndReturn(func(manifest []byte, opt *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
-				require.NotNil(t, opt)
-				assert.Equal(t, "sess_flat1", opt.OpenAISessionID)
-				assert.Contains(t, string(manifest), "CODEX_ENVIRONMENT_ID: env_flat1")
-				assert.Contains(t, string(manifest), "CODEX_API_KEY: sk-test-key")
-				assert.Contains(t, string(manifest), "secrets:")
-				assert.NotContains(t, string(manifest), "${")
-				// The flat manifest carries no envelope and keeps its config
-				// block for DO.
-				assert.NotContains(t, string(manifest), "apiVersion")
-				assert.Contains(t, string(manifest), "gpt-5.6-sol")
-				assert.Contains(t, string(manifest), "config:")
-				return &do.HostedAgentSession{
-					HostedAgentSession: &godo.HostedAgentSession{
-						SessionID:           "sess_do_2",
-						Name:                "codex-agentapi-session",
-						AgentKind:           godo.HostedAgentKindOpenAICodex,
-						Status:              godo.HostedAgentSessionStatusReady,
-						OpenAISessionID:     "sess_flat1",
-						OpenAIEnvironmentID: "env_flat1",
-					},
-				}, nil
-			})
+		expectAgentSandboxCreateWith(tm, &do.HostedAgentSession{
+			HostedAgentSession: &godo.HostedAgentSession{
+				SessionID:           "sess_do_2",
+				Name:                "codex-agentapi-session",
+				AgentKind:           godo.HostedAgentKindOpenAICodex,
+				Status:              godo.HostedAgentSessionStatusReady,
+				OpenAISessionID:     "sess_flat1",
+				OpenAIEnvironmentID: "env_flat1",
+			},
+		}, func(req *godo.SandboxCreateRequest) {
+			assert.Equal(t, "sess_flat1", req.Agent.OpenAISessionID)
+			assert.Equal(t, "codex-agentapi", req.Agent.Harness)
+			assert.Equal(t, "env_flat1", req.EnvVars["CODEX_ENVIRONMENT_ID"])
+			assert.Equal(t, "sk-test-key", req.Agent.Secrets["CODEX_API_KEY"].Value)
+			// The flat manifest's config block is the agent's runtime_config.
+			b, err := json.Marshal(req.Agent.RuntimeConfig)
+			require.NoError(t, err)
+			assert.Contains(t, string(b), "gpt-5.6-sol")
+		})
 		tm.hostedAgents.EXPECT().
 			GetSession("sess_do_2").
 			Return(&do.HostedAgentSession{

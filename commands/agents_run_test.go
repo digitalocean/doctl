@@ -631,21 +631,19 @@ func TestRunAgentsCreate_HermesAsksForAManagedKeyAndADOModel(t *testing.T) {
 // be stored on the durable config.
 func TestRunAgentsCreate_HermesWithOpenAIKeySkipsManagedKey(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(gomock.Any(), nil).
-			DoAndReturn(func(manifest []byte, opt *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
-				assert.Contains(t, string(manifest), "harness: hermes")
-				assert.Contains(t, string(manifest), "OPENAI_API_KEY")
-				assert.Contains(t, string(manifest), "sk-openai")
-				assert.False(t, needsManagedModelAccessKey(manifest))
-				return &do.HostedAgentSession{
-					HostedAgentSession: &godo.HostedAgentSession{
-						SessionID: "sess_hermes_oai",
-						Name:      "hm",
-						Status:    godo.HostedAgentSessionStatusProvisioning,
-					},
-				}, nil
-			})
+		expectAgentSandboxCreateWith(tm, &do.HostedAgentSession{
+			HostedAgentSession: &godo.HostedAgentSession{
+				SessionID: "sess_hermes_oai",
+				Name:      "hm",
+				Status:    godo.HostedAgentSessionStatusProvisioning,
+			},
+		}, func(req *godo.SandboxCreateRequest) {
+			require.NotNil(t, req.Agent)
+			assert.Equal(t, "hermes", req.Agent.Harness)
+			assert.Equal(t, "coding-hermes", req.Template)
+			assert.Equal(t, "sk-openai", req.Agent.Secrets["OPENAI_API_KEY"].Value)
+			assert.Equal(t, defaultHermesModel, req.Agent.Model, "the model moves out of env into the agent")
+		})
 		tm.hostedAgents.EXPECT().
 			GetSession("sess_hermes_oai").
 			Return(&do.HostedAgentSession{
@@ -663,7 +661,6 @@ func TestRunAgentsCreate_HermesWithOpenAIKeySkipsManagedKey(t *testing.T) {
 		var buf bytes.Buffer
 		config.Out = &buf
 		config.Doit.Set(config.NS, doctl.ArgAgentHarness, "hermes")
-		config.Doit.Set(config.NS, doctl.ArgAgentName, "hm")
 		config.Doit.Set(config.NS, doctl.ArgAgentSecret, []string{openAIAPIKeyEnv + "=sk-openai"})
 
 		require.NoError(t, RunAgentsCreate(config))
@@ -729,9 +726,9 @@ func TestRunAgentsCreate_ModelRequiresHarness(t *testing.T) {
 func TestRunAgentsCreate_Harness(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(gomock.Any(), nil).
+			CreateSessionFromManifestWithManagedKey(gomock.Any(), nil).
 			DoAndReturn(func(manifest []byte, opt *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
-				assert.Contains(t, string(manifest), "harness: opencode")
+				assert.Contains(t, string(manifest), "harness: openhands")
 				assert.Contains(t, string(manifest), "repos:")
 				assert.Contains(t, string(manifest), "katanemo/plano")
 				assert.Contains(t, string(manifest), "name: demo")
@@ -759,7 +756,7 @@ func TestRunAgentsCreate_Harness(t *testing.T) {
 
 		var buf bytes.Buffer
 		config.Out = &buf
-		config.Doit.Set(config.NS, doctl.ArgAgentHarness, "opencode")
+		config.Doit.Set(config.NS, doctl.ArgAgentHarness, "openhands")
 		config.Doit.Set(config.NS, doctl.ArgAgentRepo, "https://github.com/katanemo/plano")
 		config.Doit.Set(config.NS, doctl.ArgAgentTriggerPrompt, "Review README")
 		config.Doit.Set(config.NS, doctl.ArgAgentName, "demo")
@@ -769,9 +766,9 @@ func TestRunAgentsCreate_Harness(t *testing.T) {
 			Return(&godo.HostedAgentProviderAuthStart{Provider: "github", Status: "success"}, nil)
 
 		// buildHarnessManifest embeds the prompt only for Codex, so an
-		// opencode session has to be told once it is ready.
-		tm.hostedAgents.EXPECT().
-			SendInput("sess_run_1", &godo.HostedAgentSendInputRequest{Text: "Review README"}).
+		// openhands session has to be told once it is ready.
+		tm.sandboxes.EXPECT().
+			StartAgentRun("sess_run_1", &godo.HostedAgentSendInputRequest{Text: "Review README"}).
 			Return(nil, nil)
 
 		require.NoError(t, RunAgentsCreate(config))
@@ -805,7 +802,6 @@ func TestRunAgentsCreate_ClaudeCodeMissingAnthropicKey(t *testing.T) {
 		var buf bytes.Buffer
 		config.Out = &buf
 		config.Doit.Set(config.NS, doctl.ArgAgentHarness, "claude-code")
-		config.Doit.Set(config.NS, doctl.ArgAgentName, "demo-claude")
 
 		err := RunAgentsCreate(config)
 		require.Error(t, err)
@@ -826,18 +822,15 @@ func TestRunAgentsCreate_ClaudeCodeSecretSatisfiesKey(t *testing.T) {
 	})
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(gomock.Any(), nil).
-			DoAndReturn(func(manifest []byte, _ *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
-				assert.Contains(t, string(manifest), "sk-ant-from-secret")
-				return &do.HostedAgentSession{
-					HostedAgentSession: &godo.HostedAgentSession{
-						SessionID: "sess_secret_key",
-						Name:      "demo-claude",
-						Status:    godo.HostedAgentSessionStatusProvisioning,
-					},
-				}, nil
-			})
+		expectAgentSandboxCreateWith(tm, &do.HostedAgentSession{
+			HostedAgentSession: &godo.HostedAgentSession{
+				SessionID: "sess_secret_key",
+				Name:      "demo-claude",
+				Status:    godo.HostedAgentSessionStatusProvisioning,
+			},
+		}, func(req *godo.SandboxCreateRequest) {
+			assert.Equal(t, "sk-ant-from-secret", req.Agent.Secrets["ANTHROPIC_API_KEY"].Value)
+		})
 		tm.hostedAgents.EXPECT().
 			GetSession("sess_secret_key").
 			Return(&do.HostedAgentSession{
@@ -853,7 +846,6 @@ func TestRunAgentsCreate_ClaudeCodeSecretSatisfiesKey(t *testing.T) {
 		defer func() { sessionReadyPollInterval = prev }()
 
 		config.Doit.Set(config.NS, doctl.ArgAgentHarness, "claude-code")
-		config.Doit.Set(config.NS, doctl.ArgAgentName, "demo-claude")
 		config.Doit.Set(config.NS, doctl.ArgAgentSecret, []string{"ANTHROPIC_API_KEY=sk-ant-from-secret"})
 
 		require.NoError(t, RunAgentsCreate(config))
@@ -869,26 +861,21 @@ func TestRunAgentsCreate_SecretPlaceholderExpandsFromEnv(t *testing.T) {
 	t.Cleanup(func() { Interactive = prevInteractive })
 
 	spec := t.TempDir() + "/agents.yaml"
-	require.NoError(t, os.WriteFile(spec, []byte(`name: syed-verify
-agent: opencode
+	require.NoError(t, os.WriteFile(spec, []byte(`agent: opencode
 secrets:
   OPENAI_API_KEY: ${OPENAI_API_KEY}
 `), 0o600))
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(gomock.Any(), nil).
-			DoAndReturn(func(manifest []byte, _ *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
-				assert.Contains(t, string(manifest), "sk-from-env")
-				assert.NotContains(t, string(manifest), "${OPENAI_API_KEY}")
-				return &do.HostedAgentSession{
-					HostedAgentSession: &godo.HostedAgentSession{
-						SessionID: "sess_syed",
-						Name:      "syed-verify",
-						Status:    godo.HostedAgentSessionStatusProvisioning,
-					},
-				}, nil
-			})
+		expectAgentSandboxCreateWith(tm, &do.HostedAgentSession{
+			HostedAgentSession: &godo.HostedAgentSession{
+				SessionID: "sess_syed",
+				Name:      "syed-verify",
+				Status:    godo.HostedAgentSessionStatusProvisioning,
+			},
+		}, func(req *godo.SandboxCreateRequest) {
+			assert.Equal(t, "sk-from-env", req.Agent.Secrets["OPENAI_API_KEY"].Value, "${VAR} is expanded before the request is built")
+		})
 		tm.hostedAgents.EXPECT().
 			GetSession("sess_syed").
 			Return(&do.HostedAgentSession{
@@ -911,7 +898,7 @@ secrets:
 func TestRunAgentsCreate_HarnessVerboseShowsRepoAndID(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(gomock.Any(), nil).
+			CreateSessionFromManifestWithManagedKey(gomock.Any(), nil).
 			DoAndReturn(func(manifest []byte, opt *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
 				return &do.HostedAgentSession{
 					HostedAgentSession: &godo.HostedAgentSession{
@@ -941,7 +928,7 @@ func TestRunAgentsCreate_HarnessVerboseShowsRepoAndID(t *testing.T) {
 
 		var buf bytes.Buffer
 		config.Out = &buf
-		config.Doit.Set(config.NS, doctl.ArgAgentHarness, "opencode")
+		config.Doit.Set(config.NS, doctl.ArgAgentHarness, "openhands")
 		config.Doit.Set(config.NS, doctl.ArgAgentRepo, "https://github.com/katanemo/plano")
 		config.Doit.Set(config.NS, doctl.ArgAgentName, "demo-verbose")
 

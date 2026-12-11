@@ -202,6 +202,7 @@ func useSessionLocationHost(c *CmdConfig, sess *do.HostedAgentSession) error {
 		return fmt.Errorf("unable to initialize DigitalOcean API client: %w", err)
 	}
 	c.HostedAgents = func() do.HostedAgentsService { return do.NewHostedAgentsService(godoClient) }
+	c.Sandboxes = func() do.SandboxesService { return do.NewSandboxesService(godoClient) }
 	return nil
 }
 
@@ -216,4 +217,13 @@ func reportSessionRegion(c *CmdConfig, sess *do.HostedAgentSession) {
 		return
 	}
 	fmt.Fprintln(c.Out, colorize("Region: "+sess.Region, colMuted))
+}
+
+// agentSessions is the service for the commands that act on one agent
+// sandbox. A sandbox created with an agent is a harness-runtime session with
+// the same ID, so reads (session lookup by name, status) stay on the harness
+// API while prompt, events, approvals, cancel, pause, resume and remove use
+// the sandbox API. See do.NewSandboxAgentSessions.
+func agentSessions(c *CmdConfig) do.HostedAgentsService {
+	return do.NewSandboxAgentSessions(c.HostedAgents(), c.Sandboxes())
 }

@@ -162,7 +162,7 @@ func (b *AgentSandbox) Trigger(ctx context.Context, p *TriggerParams) (*Trigger,
 	}
 	req := p.request()
 	req.SessionMode = godo.HostedAgentTriggerSessionModeReuse
-	req.BoundSessionID = b.Info.SessionID
+	req.BoundSessionID = b.Info.ID
 	return b.client.createTrigger(ctx, req)
 }
 
@@ -280,7 +280,7 @@ func (c *Client) TriggerForSandbox(ctx context.Context, sessionID string) (*Trig
 
 // BoundTrigger returns the trigger bound to this session. See TriggerForSandbox.
 func (b *AgentSandbox) BoundTrigger(ctx context.Context) (*Trigger, error) {
-	return b.client.TriggerForSandbox(ctx, b.Info.SessionID)
+	return b.client.TriggerForSandbox(ctx, b.Info.ID)
 }
 
 // Refresh reloads the record. The Secret is kept.

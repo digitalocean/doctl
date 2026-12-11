@@ -112,7 +112,7 @@ func RunAgentsPrompt(c *CmdConfig) error {
 		return err
 	}
 
-	svc := c.HostedAgents()
+	svc := agentSessions(c)
 	sessionID, err := resolveSessionRef(svc, c.Args[0])
 	if err != nil {
 		return err

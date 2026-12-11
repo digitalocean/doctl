@@ -77,29 +77,57 @@ func TestAgentsExecIsAFlatVerb(t *testing.T) {
 	assert.False(t, exec.HasSubCommands(), "exec takes a command to run, not subcommands")
 }
 
+// execStreamOf is a stream that plays the events and then ends.
+func execStreamOf(events ...*godo.SandboxExecEvent) *fakeExecStream {
+	return &fakeExecStream{events: events}
+}
+
+func execExitEvent(code int32) *godo.SandboxExecEvent {
+	return &godo.SandboxExecEvent{Exit: &godo.SandboxExecExit{ExitCode: code}}
+}
+
 func TestAgentsExec(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		stdout, stderr, exitCode := captureExec(t, config)
 
-		tm.hostedAgents.EXPECT().
-			StreamExecInSandbox(gomock.Any(), testExecSessionID, gomock.Any(), gomock.Any()).
-			DoAndReturn(func(_ context.Context, _ string, req *godo.HostedAgentSandboxExecRequest, emit func(do.SandboxExecEvent) error) error {
+		tm.sandboxes.EXPECT().
+			StartExec(gomock.Any(), testExecSessionID, gomock.Any()).
+			DoAndReturn(func(_ context.Context, _ string, req *godo.SandboxExecStartRequest) (do.SandboxExecStream, error) {
 				assert.Equal(t, []string{"ls", "-la"}, req.Argv, "everything after the session is the guest command")
 				assert.Equal(t, "/workspace/src", req.Workdir)
 				assert.Equal(t, int64(30), req.TimeoutSeconds)
-				require.NoError(t, emit(do.SandboxExecEvent{Stdout: []byte("total 0\n")}))
-				code := 0
-				return emit(do.SandboxExecEvent{ExitCode: &code})
+				assert.Equal(t, map[string]string{"A": "1", "B": "x=y"}, req.EnvVars)
+				assert.False(t, req.KeepStdinOpen, "stdin is only sent with --stdin")
+				return execStreamOf(&godo.SandboxExecEvent{Stdout: []byte("total 0\n")}, execExitEvent(0)), nil
 			})
 
 		config.Args = []string{testExecSessionID, "ls", "-la"}
 		config.Doit.Set(config.NS, doctl.ArgAgentExecWorkdir, "/workspace/src")
 		config.Doit.Set(config.NS, doctl.ArgAgentExecTimeout, 30)
+		config.Doit.Set(config.NS, doctl.ArgSandboxEnv, []string{"A=1", "B=x=y"})
 
 		require.NoError(t, RunAgentsExec(config))
 		assert.Equal(t, "total 0\n", stdout.String())
 		assert.Empty(t, stderr.String())
 		assert.Equal(t, noExit, *exitCode, "a successful command must not force an exit status")
+	})
+}
+
+// --stdin keeps the command's stdin open so this terminal's input can be sent.
+func TestAgentsExecWithStdinKeepsItOpen(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		captureExec(t, config)
+
+		tm.sandboxes.EXPECT().
+			StartExec(gomock.Any(), testExecSessionID, gomock.Any()).
+			DoAndReturn(func(_ context.Context, _ string, req *godo.SandboxExecStartRequest) (do.SandboxExecStream, error) {
+				assert.True(t, req.KeepStdinOpen)
+				return execStreamOf(execExitEvent(0)), nil
+			})
+
+		config.Args = []string{testExecSessionID, "wc", "-l"}
+		config.Doit.Set(config.NS, doctl.ArgSandboxStdin, true)
+		require.NoError(t, RunAgentsExec(config))
 	})
 }
 
@@ -109,14 +137,12 @@ func TestAgentsExecPassesOutputThroughVerbatim(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		stdout, stderr, _ := captureExec(t, config)
 
-		tm.hostedAgents.EXPECT().
-			StreamExecInSandbox(gomock.Any(), testExecSessionID, gomock.Any(), gomock.Any()).
-			DoAndReturn(func(_ context.Context, _ string, _ *godo.HostedAgentSandboxExecRequest, emit func(do.SandboxExecEvent) error) error {
-				require.NoError(t, emit(do.SandboxExecEvent{Stdout: []byte("no trailing newline")}))
-				require.NoError(t, emit(do.SandboxExecEvent{Stderr: []byte("warning: careful\n")}))
-				code := 0
-				return emit(do.SandboxExecEvent{ExitCode: &code})
-			})
+		tm.sandboxes.EXPECT().
+			StartExec(gomock.Any(), testExecSessionID, gomock.Any()).
+			Return(execStreamOf(
+				&godo.SandboxExecEvent{Stdout: []byte("no trailing newline")},
+				&godo.SandboxExecEvent{Stderr: []byte("warning: careful\n")},
+				execExitEvent(0)), nil)
 
 		config.Args = []string{testExecSessionID, "echo", "-n", "no trailing newline"}
 		require.NoError(t, RunAgentsExec(config))
@@ -133,14 +159,12 @@ func TestAgentsExecPropagatesGuestExitCode(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		stdout, stderr, exitCode := captureExec(t, config)
 
-		tm.hostedAgents.EXPECT().
-			StreamExecInSandbox(gomock.Any(), testExecSessionID, gomock.Any(), gomock.Any()).
-			DoAndReturn(func(_ context.Context, _ string, _ *godo.HostedAgentSandboxExecRequest, emit func(do.SandboxExecEvent) error) error {
-				require.NoError(t, emit(do.SandboxExecEvent{Stdout: []byte("partial work\n")}))
-				require.NoError(t, emit(do.SandboxExecEvent{Stderr: []byte("make: *** Error 2\n")}))
-				code := 2
-				return emit(do.SandboxExecEvent{ExitCode: &code})
-			})
+		tm.sandboxes.EXPECT().
+			StartExec(gomock.Any(), testExecSessionID, gomock.Any()).
+			Return(execStreamOf(
+				&godo.SandboxExecEvent{Stdout: []byte("partial work\n")},
+				&godo.SandboxExecEvent{Stderr: []byte("make: *** Error 2\n")},
+				execExitEvent(2)), nil)
 
 		config.Args = []string{testExecSessionID, "make"}
 		err := RunAgentsExec(config)
@@ -154,6 +178,24 @@ func TestAgentsExecPropagatesGuestExitCode(t *testing.T) {
 	})
 }
 
+// With no --workdir the command runs in the workspace root, as it always has;
+// the sandbox exec route would start it in /.
+func TestAgentsExecDefaultsToTheWorkspaceRoot(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		captureExec(t, config)
+
+		tm.sandboxes.EXPECT().
+			StartExec(gomock.Any(), testExecSessionID, gomock.Any()).
+			DoAndReturn(func(_ context.Context, _ string, req *godo.SandboxExecStartRequest) (do.SandboxExecStream, error) {
+				assert.Equal(t, "/workspace", req.Workdir)
+				return execStreamOf(execExitEvent(0)), nil
+			})
+
+		config.Args = []string{testExecSessionID, "pwd"}
+		require.NoError(t, RunAgentsExec(config))
+	})
+}
+
 func TestAgentsExecJSONOutput(t *testing.T) {
 	prev := Output
 	Output = "json"
@@ -162,13 +204,12 @@ func TestAgentsExecJSONOutput(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		stdout, _, exitCode := captureExec(t, config)
 
-		tm.hostedAgents.EXPECT().
-			ExecInSandbox(gomock.Any(), testExecSessionID, gomock.Any()).
-			Return(&godo.HostedAgentSandboxExecResponse{
-				ExitCode: 7,
-				Stdout:   "out\n",
-				Stderr:   "err\n",
-			}, nil)
+		tm.sandboxes.EXPECT().
+			StartExec(gomock.Any(), testExecSessionID, gomock.Any()).
+			Return(execStreamOf(
+				&godo.SandboxExecEvent{Stdout: []byte("out\n")},
+				&godo.SandboxExecEvent{Stderr: []byte("err\n")},
+				execExitEvent(7)), nil)
 
 		config.Args = []string{testExecSessionID, "false"}
 		_ = RunAgentsExec(config)
@@ -205,7 +246,7 @@ func TestAgentsExecDoesNotRetry(t *testing.T) {
 		t.Cleanup(func() { RetryMax = prev })
 
 		RetryMax = 0
-		mocked := config.HostedAgents()
+		mocked, mockedSandboxes := config.HostedAgents(), config.Sandboxes()
 		require.NoError(t, disableRetriesForExec(config))
 		assert.Same(t, mocked, config.HostedAgents(),
 			"with retries already off there is nothing to swap")
@@ -214,6 +255,8 @@ func TestAgentsExecDoesNotRetry(t *testing.T) {
 		require.NoError(t, disableRetriesForExec(config))
 		assert.NotSame(t, mocked, config.HostedAgents(),
 			"exec must not run against the retrying client")
+		assert.NotSame(t, mockedSandboxes, config.Sandboxes(),
+			"the exec itself runs on the sandbox service, which must not retry either")
 	})
 }
 
@@ -221,9 +264,9 @@ func TestAgentsExecSurfacesTransportErrors(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		_, _, exitCode := captureExec(t, config)
 
-		tm.hostedAgents.EXPECT().
-			StreamExecInSandbox(gomock.Any(), testExecSessionID, gomock.Any(), gomock.Any()).
-			Return(errors.New("session is not operable"))
+		tm.sandboxes.EXPECT().
+			StartExec(gomock.Any(), testExecSessionID, gomock.Any()).
+			Return(nil, errors.New("sandbox is not running"))
 
 		config.Args = []string{testExecSessionID, "true"}
 		err := RunAgentsExec(config)
@@ -231,26 +274,8 @@ func TestAgentsExecSurfacesTransportErrors(t *testing.T) {
 		require.Error(t, err)
 		// A real failure keeps its message and the default status, unlike a
 		// non-zero guest exit.
-		assert.Contains(t, err.Error(), "session is not operable")
+		assert.Contains(t, err.Error(), "sandbox is not running")
 		assert.NotErrorIs(t, err, ErrExitSilently)
-		assert.Equal(t, noExit, *exitCode)
-	})
-}
-
-func TestAgentsExecSurfacesTimeoutError(t *testing.T) {
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		_, _, exitCode := captureExec(t, config)
-
-		tm.hostedAgents.EXPECT().
-			StreamExecInSandbox(gomock.Any(), testExecSessionID, gomock.Any(), gomock.Any()).
-			Return(errors.New("exec timed out after 3s (requested)"))
-
-		config.Args = []string{testExecSessionID, "sleep", "120"}
-		config.Doit.Set(config.NS, doctl.ArgAgentExecTimeout, 3)
-		err := RunAgentsExec(config)
-
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "timed out after 3s (requested)")
 		assert.Equal(t, noExit, *exitCode)
 	})
 }

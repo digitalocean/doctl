@@ -487,7 +487,7 @@ func TestEnsureSessionAwakeForPortForward_ResumesPaused(t *testing.T) {
 						Status:    godo.HostedAgentSessionStatusPaused,
 					},
 				}, nil),
-			tm.hostedAgents.EXPECT().ResumeSession("sess_paused").Return(nil),
+			tm.sandboxes.EXPECT().Resume("sess_paused").Return(&do.Sandbox{}, nil),
 			tm.hostedAgents.EXPECT().
 				GetSession("sess_paused").
 				Return(&do.HostedAgentSession{

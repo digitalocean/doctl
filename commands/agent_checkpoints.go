@@ -15,7 +15,8 @@ package commands
 
 import (
 	"fmt"
-	"os"
+	"sort"
+	"strings"
 
 	"github.com/digitalocean/doctl"
 	"github.com/digitalocean/doctl/commands/displayers"
@@ -48,8 +49,10 @@ func AgentCheckpoints() *Command {
 		agentsCheckpointListHelpMD,
 		Writer, agentPrettyErrors(), aliasOpt("ls"),
 		displayerType(&displayers.HostedAgentCheckpoint{}))
-	AddIntFlag(cmdList, doctl.ArgAgentPageSize, "", 0, "Maximum number of checkpoints to return per page")
-	AddStringFlag(cmdList, doctl.ArgAgentPageToken, "", "", "Pagination cursor from a previous list response")
+	AddIntFlag(cmdList, doctl.ArgAgentPageSize, "", 0, "Deprecated and ignored: every checkpoint is listed")
+	AddStringFlag(cmdList, doctl.ArgAgentPageToken, "", "", "Deprecated and ignored: every checkpoint is listed")
+	cmdList.Flags().MarkDeprecated(doctl.ArgAgentPageSize, "checkpoints are sandbox snapshots and are always listed in full")
+	cmdList.Flags().MarkDeprecated(doctl.ArgAgentPageToken, "checkpoints are sandbox snapshots and are always listed in full")
 	cmdList.Example = `doctl harness-runtime checkpoint list sess_abc123`
 
 	CmdBuilder(cmd, RunAgentsCheckpointGet, "get <session> <checkpoint-id>",
@@ -67,7 +70,44 @@ func AgentCheckpoints() *Command {
 	return cmd
 }
 
-// RunAgentsCheckpointCreate creates an explicit checkpoint.
+// A checkpoint is a sandbox snapshot. Checkpoints use the sandbox snapshot
+// routes of the agent's sandbox (its ID is the session ID), fork and rollback
+// use the sandbox fork and rollback routes, and the names are the same as
+// before. A snapshot of an agent sandbox can only be used for rollback: it
+// cannot be restored into a new sandbox.
+
+// checkpointFromSnapshot shows a sandbox snapshot as a checkpoint.
+func checkpointFromSnapshot(s *godo.SandboxSnapshot) godo.HostedAgentCheckpoint {
+	cp := godo.HostedAgentCheckpoint{
+		CheckpointID: s.ID,
+		SessionID:    s.SandboxID,
+		Kind:         godo.HostedAgentCheckpointKindExplicit,
+		Label:        s.Name,
+		SizeBytes:    s.Size(),
+		CreatedAt:    s.CreatedAt,
+		ErrorMessage: s.ErrorMessage,
+	}
+	switch s.State {
+	case godo.SandboxSnapshotStateComplete:
+		cp.Status = godo.HostedAgentCheckpointStatusReady
+	case godo.SandboxSnapshotStateFailed:
+		cp.Status = godo.HostedAgentCheckpointStatusFailed
+	default:
+		cp.Status = godo.HostedAgentCheckpointStatusPending
+	}
+	return cp
+}
+
+// sessionForSandbox reads the session of an agent sandbox. The harness API
+// may not have it yet, so a failed read gives a session that holds only the ID.
+func sessionForSandbox(c *CmdConfig, id string, createdAt godo.Timestamp) *do.HostedAgentSession {
+	if sess, err := c.HostedAgents().GetSession(id); err == nil && sess != nil {
+		return sess
+	}
+	return &do.HostedAgentSession{HostedAgentSession: &godo.HostedAgentSession{SessionID: id, CreatedAt: createdAt}}
+}
+
+// RunAgentsCheckpointCreate creates an explicit checkpoint (a sandbox snapshot).
 func RunAgentsCheckpointCreate(c *CmdConfig) error {
 	if len(c.Args) < 1 {
 		return doctl.NewMissingArgsErr(c.NS)
@@ -80,19 +120,21 @@ func RunAgentsCheckpointCreate(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
-	cp, err := c.HostedAgents().CreateCheckpoint(sessionID, &godo.HostedAgentCheckpointCreateRequest{Label: label})
+	snap, err := c.Sandboxes().CreateSnapshot(sessionID, &godo.SandboxSnapshotCreateRequest{Name: label})
 	if err != nil {
 		return err
 	}
+	cp := checkpointFromSnapshot(snap.SandboxSnapshot)
 	if agentStructuredOutput(c) {
-		return c.Display(&displayers.HostedAgentCheckpoint{Checkpoints: []godo.HostedAgentCheckpoint{*cp}, Single: true})
+		return c.Display(&displayers.HostedAgentCheckpoint{Checkpoints: []godo.HostedAgentCheckpoint{cp}, Single: true})
 	}
 	stylingEnabled = detectStyling()
-	printCheckpointCard(c.Out, cp, true)
+	printCheckpointCard(c.Out, &cp, true)
 	return nil
 }
 
-// RunAgentsCheckpointList lists checkpoints for a session.
+// RunAgentsCheckpointList lists the checkpoints (snapshots) of a session,
+// newest first.
 func RunAgentsCheckpointList(c *CmdConfig) error {
 	if len(c.Args) < 1 {
 		return doctl.NewMissingArgsErr(c.NS)
@@ -101,35 +143,35 @@ func RunAgentsCheckpointList(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
-	opt := &godo.HostedAgentCheckpointListOptions{}
-	pageSize, err := c.Doit.GetInt(c.NS, doctl.ArgAgentPageSize)
+	snaps, err := c.Sandboxes().ListSnapshots(sessionID)
 	if err != nil {
 		return err
 	}
-	opt.PageSize = pageSize
-	pageToken, err := c.Doit.GetString(c.NS, doctl.ArgAgentPageToken)
-	if err != nil {
-		return err
+	checkpoints := make([]godo.HostedAgentCheckpoint, 0, len(snaps))
+	for _, s := range snaps {
+		checkpoints = append(checkpoints, checkpointFromSnapshot(s.SandboxSnapshot))
 	}
-	opt.PageToken = pageToken
-
-	checkpoints, next, err := c.HostedAgents().ListCheckpoints(sessionID, opt)
-	if err != nil {
-		return err
-	}
+	sort.SliceStable(checkpoints, func(i, j int) bool {
+		return checkpoints[i].CreatedAt.Time.After(checkpoints[j].CreatedAt.Time)
+	})
 	if agentStructuredOutput(c) {
-		if err := c.Display(&displayers.HostedAgentCheckpoint{Checkpoints: checkpoints}); err != nil {
-			return err
-		}
-		if next != "" {
-			fmt.Fprintf(os.Stderr, "Next page token: %s\n", next)
-		}
-		return nil
+		return c.Display(&displayers.HostedAgentCheckpoint{Checkpoints: checkpoints})
 	}
 	stylingEnabled = detectStyling()
 	printCheckpointsList(c.Out, checkpoints)
-	printAgentNextPage(c.Out, next)
 	return nil
+}
+
+// agentSnapshot reads one snapshot and checks that it belongs to the session.
+func agentSnapshot(c *CmdConfig, sessionID, snapshotID string) (*do.SandboxSnapshot, error) {
+	snap, err := c.Sandboxes().GetSnapshot(snapshotID)
+	if err != nil {
+		return nil, err
+	}
+	if snap.SandboxID != sessionID {
+		return nil, fmt.Errorf("checkpoint %s belongs to session %s, not %s", snapshotID, snap.SandboxID, sessionID)
+	}
+	return snap, nil
 }
 
 // RunAgentsCheckpointGet fetches one checkpoint.
@@ -141,15 +183,16 @@ func RunAgentsCheckpointGet(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
-	cp, err := c.HostedAgents().GetCheckpoint(sessionID, c.Args[1])
+	snap, err := agentSnapshot(c, sessionID, c.Args[1])
 	if err != nil {
 		return err
 	}
+	cp := checkpointFromSnapshot(snap.SandboxSnapshot)
 	if agentStructuredOutput(c) {
-		return c.Display(&displayers.HostedAgentCheckpoint{Checkpoints: []godo.HostedAgentCheckpoint{*cp}, Single: true})
+		return c.Display(&displayers.HostedAgentCheckpoint{Checkpoints: []godo.HostedAgentCheckpoint{cp}, Single: true})
 	}
 	stylingEnabled = detectStyling()
-	printCheckpointCard(c.Out, cp, false)
+	printCheckpointCard(c.Out, &cp, false)
 	return nil
 }
 
@@ -162,16 +205,22 @@ func RunAgentsCheckpointDelete(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
-	resp, err := c.HostedAgents().DeleteCheckpoint(sessionID, c.Args[1])
+	snap, err := agentSnapshot(c, sessionID, c.Args[1])
 	if err != nil {
 		return err
 	}
+	if err := c.Sandboxes().DeleteSnapshot(snap.ID); err != nil {
+		return err
+	}
 	stylingEnabled = detectStyling()
-	printAgentSuccess(c.Out, fmt.Sprintf("Deleted checkpoint %s", resp.CheckpointID))
+	printAgentSuccess(c.Out, fmt.Sprintf("Deleted checkpoint %s", snap.ID))
 	return nil
 }
 
-// RunAgentsFork forks a session into N independent children.
+// RunAgentsFork forks a session into N independent children, each a new
+// sandbox started from the current state of the session. The sandbox fork
+// route cannot start from an earlier checkpoint, so --from-checkpoint is
+// refused.
 func RunAgentsFork(c *CmdConfig) error {
 	if len(c.Args) < 1 {
 		return doctl.NewMissingArgsErr(c.NS)
@@ -184,6 +233,9 @@ func RunAgentsFork(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
+	if fromCP != "" {
+		return fmt.Errorf("--%s is not supported: a fork starts from the current state of the session. Roll the session back with `%s rollback` first, or fork now", doctl.ArgAgentFromCheckpoint, agentCLI)
+	}
 	count, err := c.Doit.GetInt(c.NS, doctl.ArgAgentForkCount)
 	if err != nil {
 		return err
@@ -191,18 +243,37 @@ func RunAgentsFork(c *CmdConfig) error {
 	if count < 0 || count > godo.HostedAgentForkMaxCount {
 		return fmt.Errorf("--count must be between 1 and %d (got %d); omit or use 0 for server default of 1", godo.HostedAgentForkMaxCount, count)
 	}
-	sessions, err := c.HostedAgents().ForkSession(sessionID, &godo.HostedAgentForkSessionRequest{
-		FromCheckpointID: fromCP,
-		Count:            count,
-	})
+	if count == 0 {
+		count = 1
+	}
+	res, err := c.Sandboxes().Fork(sessionID, count, "")
 	if err != nil {
 		return err
 	}
-	if agentStructuredOutput(c) {
-		return c.Display(&displayers.HostedAgentSession{Sessions: sessions})
+	sessions := make([]do.HostedAgentSession, 0, len(res.Forks))
+	var failed []string
+	for i, f := range res.Forks {
+		if f.Sandbox == nil {
+			msg := "no sandbox returned"
+			if f.Error != nil {
+				msg = f.Error.Message
+			}
+			failed = append(failed, fmt.Sprintf("fork %d: %s", i+1, msg))
+			continue
+		}
+		sessions = append(sessions, *sessionForSandbox(c, f.Sandbox.ID, f.Sandbox.CreatedAt))
 	}
-	stylingEnabled = detectStyling()
-	printSessionsList(c.Out, sessions)
+	if agentStructuredOutput(c) {
+		if err := c.Display(&displayers.HostedAgentSession{Sessions: sessions}); err != nil {
+			return err
+		}
+	} else {
+		stylingEnabled = detectStyling()
+		printSessionsList(c.Out, sessions)
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("some forks did not start: %s", strings.Join(failed, "; "))
+	}
 	return nil
 }
 
@@ -215,10 +286,11 @@ func RunAgentsRollback(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
-	sess, err := c.HostedAgents().RollbackToCheckpoint(sessionID, c.Args[1])
+	sb, err := c.Sandboxes().Rollback(sessionID, c.Args[1], "")
 	if err != nil {
 		return err
 	}
+	sess := sessionForSandbox(c, sb.ID, sb.CreatedAt)
 	if agentStructuredOutput(c) {
 		return c.Display(&displayers.HostedAgentSession{Sessions: []do.HostedAgentSession{*sess}, Single: true})
 	}

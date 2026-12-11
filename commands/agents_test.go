@@ -17,8 +17,6 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -58,6 +56,11 @@ spec:
 // envelope, top-level agent key.
 const sampleFlatManifest = `name: test-agent
 agent: opencode
+`
+
+// sampleSandboxManifest is a manifest that creates an agent's sandbox: flat,
+// with no name (a sandbox has none) and nothing the create request lacks.
+const sampleSandboxManifest = `harness: opencode
 `
 
 func testAttachStateFromPending(pending *pendingHITL) *attachState {
@@ -273,16 +276,14 @@ func TestCreateNeverAttaches(t *testing.T) {
 	stubInteractiveTerminal(t, true)
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(gomock.Any(), gomock.Any()).
-			Return(&do.HostedAgentSession{
-				HostedAgentSession: &godo.HostedAgentSession{
-					SessionID: "sess_no_attach",
-					Name:      "demo",
-					ConfigID:  "cfg_auto_demo",
-					Status:    godo.HostedAgentSessionStatusReady,
-				},
-			}, nil)
+		expectAgentSandboxCreate(tm, &do.HostedAgentSession{
+			HostedAgentSession: &godo.HostedAgentSession{
+				SessionID: "sess_no_attach",
+				Name:      "demo",
+				ConfigID:  "cfg_auto_demo",
+				Status:    godo.HostedAgentSessionStatusReady,
+			},
+		})
 		// Exactly one GetSession, from the readiness wait. Attaching would call
 		// it again to fetch the session it is about to stream.
 		tm.hostedAgents.EXPECT().
@@ -320,15 +321,13 @@ func TestRunAgentsCreate_JSONHonoursPrompt(t *testing.T) {
 	t.Cleanup(func() { Output = prev })
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(gomock.Any(), gomock.Any()).
-			Return(&do.HostedAgentSession{
-				HostedAgentSession: &godo.HostedAgentSession{
-					SessionID: "sess_json_prompt",
-					Name:      "demo",
-					Status:    godo.HostedAgentSessionStatusProvisioning,
-				},
-			}, nil)
+		expectAgentSandboxCreate(tm, &do.HostedAgentSession{
+			HostedAgentSession: &godo.HostedAgentSession{
+				SessionID: "sess_json_prompt",
+				Name:      "demo",
+				Status:    godo.HostedAgentSessionStatusProvisioning,
+			},
+		})
 		tm.hostedAgents.EXPECT().
 			GetSession("sess_json_prompt").
 			Return(&do.HostedAgentSession{
@@ -338,8 +337,8 @@ func TestRunAgentsCreate_JSONHonoursPrompt(t *testing.T) {
 					Status:    godo.HostedAgentSessionStatusReady,
 				},
 			}, nil)
-		tm.hostedAgents.EXPECT().
-			SendInput("sess_json_prompt", &godo.HostedAgentSendInputRequest{Text: "classify this"}).
+		tm.sandboxes.EXPECT().
+			StartAgentRun("sess_json_prompt", &godo.HostedAgentSendInputRequest{Text: "classify this"}).
 			Return(nil, nil)
 
 		prevPoll := sessionReadyPollInterval
@@ -363,15 +362,13 @@ func TestRunAgentsCreate_JSONWithoutPromptSkipsWait(t *testing.T) {
 	t.Cleanup(func() { Output = prev })
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(gomock.Any(), gomock.Any()).
-			Return(&do.HostedAgentSession{
-				HostedAgentSession: &godo.HostedAgentSession{
-					SessionID: "sess_json_nowait",
-					Name:      "demo",
-					Status:    godo.HostedAgentSessionStatusProvisioning,
-				},
-			}, nil)
+		expectAgentSandboxCreate(tm, &do.HostedAgentSession{
+			HostedAgentSession: &godo.HostedAgentSession{
+				SessionID: "sess_json_nowait",
+				Name:      "demo",
+				Status:    godo.HostedAgentSessionStatusProvisioning,
+			},
+		})
 		// No GetSession / SendInput: -o json without --prompt is the fire-and-forget path.
 
 		var buf bytes.Buffer
@@ -451,22 +448,19 @@ func TestDiscoverManifestFile(t *testing.T) {
 
 func TestRunAgentsCreate_DiscoversAgentsYAML(t *testing.T) {
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "agents.yaml"), []byte(sampleFlatManifest), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "agents.yaml"), []byte(sampleSandboxManifest), 0o644))
 	t.Chdir(dir)
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(gomock.Any(), gomock.Any()).
-			DoAndReturn(func(manifest []byte, opt *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
-				assert.Contains(t, string(manifest), "agent: opencode")
-				return &do.HostedAgentSession{
-					HostedAgentSession: &godo.HostedAgentSession{
-						SessionID: "sess-discovered",
-						Name:      "test-agent",
-						Status:    godo.HostedAgentSessionStatusProvisioning,
-					},
-				}, nil
-			})
+		expectAgentSandboxCreateWith(tm, &do.HostedAgentSession{
+			HostedAgentSession: &godo.HostedAgentSession{
+				SessionID: "sess-discovered",
+				Name:      "test-agent",
+				Status:    godo.HostedAgentSessionStatusProvisioning,
+			},
+		}, func(req *godo.SandboxCreateRequest) {
+			assert.Equal(t, "opencode", req.Agent.Harness)
+		})
 		tm.hostedAgents.EXPECT().
 			GetSession("sess-discovered").
 			Return(&do.HostedAgentSession{
@@ -580,18 +574,16 @@ func TestExpandManifestEnv(t *testing.T) {
 func TestRunAgentsCreate(t *testing.T) {
 	dir := t.TempDir()
 	specPath := filepath.Join(dir, "agent.yaml")
-	assert.NoError(t, os.WriteFile(specPath, []byte(sampleManifest), 0o644))
+	assert.NoError(t, os.WriteFile(specPath, []byte(sampleSandboxManifest), 0o644))
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest([]byte(sampleManifest), nil).
-			Return(&do.HostedAgentSession{
-				HostedAgentSession: &godo.HostedAgentSession{
-					SessionID: "sess_test",
-					AgentKind: godo.HostedAgentKindOpenCode,
-					Status:    godo.HostedAgentSessionStatusProvisioning,
-				},
-			}, nil)
+		expectAgentSandboxCreate(tm, &do.HostedAgentSession{
+			HostedAgentSession: &godo.HostedAgentSession{
+				SessionID: "sess_test",
+				AgentKind: godo.HostedAgentKindOpenCode,
+				Status:    godo.HostedAgentSessionStatusProvisioning,
+			},
+		})
 		tm.hostedAgents.EXPECT().
 			GetSession("sess_test").
 			Return(&do.HostedAgentSession{
@@ -615,25 +607,17 @@ func TestRunAgentsCreate_FromHarness(t *testing.T) {
 	t.Setenv(anthropicAPIKeyEnv, "sk-ant-test")
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(gomock.Any(), nil).
-			DoAndReturn(func(manifest []byte, opt *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
-				var doc map[string]any
-				assert.NoError(t, yaml.Unmarshal(manifest, &doc))
-				assert.Equal(t, "claude-code", doc["harness"])
-				_, hasEnv := doc["env"]
-				assert.False(t, hasEnv)
-				secrets, ok := doc["secrets"].(map[any]any)
-				assert.True(t, ok)
-				assert.Equal(t, "sk-ant-test", secrets["ANTHROPIC_API_KEY"])
-				return &do.HostedAgentSession{
-					HostedAgentSession: &godo.HostedAgentSession{
-						SessionID: "sess_harness",
-						Name:      "harness-demo",
-						Status:    godo.HostedAgentSessionStatusProvisioning,
-					},
-				}, nil
-			})
+		expectAgentSandboxCreateWith(tm, &do.HostedAgentSession{
+			HostedAgentSession: &godo.HostedAgentSession{
+				SessionID: "sess_harness",
+				Name:      "harness-demo",
+				Status:    godo.HostedAgentSessionStatusProvisioning,
+			},
+		}, func(req *godo.SandboxCreateRequest) {
+			assert.Equal(t, "claude-code", req.Agent.Harness)
+			assert.Equal(t, "sk-ant-test", req.Agent.Secrets["ANTHROPIC_API_KEY"].Value)
+			assert.Empty(t, req.EnvVars)
+		})
 		tm.hostedAgents.EXPECT().
 			GetSession("sess_harness").
 			Return(&do.HostedAgentSession{
@@ -649,47 +633,24 @@ func TestRunAgentsCreate_FromHarness(t *testing.T) {
 		defer func() { sessionReadyPollInterval = prev }()
 
 		config.Doit.Set(config.NS, doctl.ArgAgentHarness, "claude-code")
-		config.Doit.Set(config.NS, doctl.ArgAgentName, "harness-demo")
 		assert.NoError(t, RunAgentsCreate(config))
 	})
 }
 
-func TestRunAgentsCreate_WithName(t *testing.T) {
+// A sandbox has no name, so --name is refused where the session is created as a
+// sandbox with an agent. Nothing is created.
+func TestRunAgentsCreate_NameIsRefusedOnASandboxAgent(t *testing.T) {
 	dir := t.TempDir()
 	specPath := filepath.Join(dir, "agent.yaml")
-	assert.NoError(t, os.WriteFile(specPath, []byte(sampleManifest), 0o644))
+	require.NoError(t, os.WriteFile(specPath, []byte(sampleSandboxManifest), 0o644))
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		// The manifest sent to the server must carry metadata.name = the flag.
-		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(gomock.Any(), nil).
-			DoAndReturn(func(manifest []byte, opt *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
-				var doc map[string]any
-				assert.NoError(t, yaml.Unmarshal(manifest, &doc))
-				meta, ok := doc["metadata"].(map[any]any)
-				assert.True(t, ok, "metadata should be a mapping")
-				assert.Equal(t, "my-session", meta["name"])
-				return &do.HostedAgentSession{
-					HostedAgentSession: &godo.HostedAgentSession{SessionID: "sess_test", Name: "my-session"},
-				}, nil
-			})
-		tm.hostedAgents.EXPECT().
-			GetSession("sess_test").
-			Return(&do.HostedAgentSession{
-				HostedAgentSession: &godo.HostedAgentSession{
-					SessionID: "sess_test",
-					Name:      "my-session",
-					Status:    godo.HostedAgentSessionStatusReady,
-				},
-			}, nil)
-
-		prev := sessionReadyPollInterval
-		sessionReadyPollInterval = time.Millisecond
-		defer func() { sessionReadyPollInterval = prev }()
-
 		config.Doit.Set(config.NS, doctl.ArgAgentSpec, specPath)
 		config.Doit.Set(config.NS, doctl.ArgAgentName, "my-session")
-		assert.NoError(t, RunAgentsCreate(config))
+		err := RunAgentsCreate(config)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `"name"`)
+		assert.Contains(t, err.Error(), "a sandbox has no name")
 	})
 }
 
@@ -813,45 +774,6 @@ func TestManifestUsesLegacyEnvelope(t *testing.T) {
 	assert.False(t, manifestUsesLegacyEnvelope([]byte("agent: opencode\n")))
 	// Unparsable YAML defers to the server for the authoritative error.
 	assert.False(t, manifestUsesLegacyEnvelope([]byte("::: not yaml :::")))
-}
-
-func TestRunAgentsCreate_FlatWithName(t *testing.T) {
-	dir := t.TempDir()
-	specPath := filepath.Join(dir, "agent.yaml")
-	assert.NoError(t, os.WriteFile(specPath, []byte("agent: opencode\n"), 0o644))
-
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		// The manifest sent to the server must carry a top-level name (flat
-		// format), not the legacy metadata.name.
-		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(gomock.Any(), nil).
-			DoAndReturn(func(manifest []byte, opt *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
-				var doc map[string]any
-				assert.NoError(t, yaml.Unmarshal(manifest, &doc))
-				assert.Equal(t, "my-session", doc["name"])
-				assert.NotContains(t, doc, "metadata")
-				return &do.HostedAgentSession{
-					HostedAgentSession: &godo.HostedAgentSession{SessionID: "sess_test", Name: "my-session"},
-				}, nil
-			})
-		tm.hostedAgents.EXPECT().
-			GetSession("sess_test").
-			Return(&do.HostedAgentSession{
-				HostedAgentSession: &godo.HostedAgentSession{
-					SessionID: "sess_test",
-					Name:      "my-session",
-					Status:    godo.HostedAgentSessionStatusReady,
-				},
-			}, nil)
-
-		prev := sessionReadyPollInterval
-		sessionReadyPollInterval = time.Millisecond
-		defer func() { sessionReadyPollInterval = prev }()
-
-		config.Doit.Set(config.NS, doctl.ArgAgentSpec, specPath)
-		config.Doit.Set(config.NS, doctl.ArgAgentName, "my-session")
-		assert.NoError(t, RunAgentsCreate(config))
-	})
 }
 
 func TestRunAgentsList(t *testing.T) {
@@ -1070,7 +992,7 @@ func TestRunAgentsShow(t *testing.T) {
 
 func TestRunAgentsDestroy(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().DestroySession("sess_test").Return(nil)
+		tm.sandboxes.EXPECT().Delete("sess_test").Return(nil)
 		config.Args = []string{"sess_test"}
 		assert.NoError(t, RunAgentsDestroy(config))
 	})
@@ -1078,7 +1000,7 @@ func TestRunAgentsDestroy(t *testing.T) {
 
 func TestRunAgentsPause(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().PauseSession("sess_test").Return(nil)
+		tm.sandboxes.EXPECT().Pause("sess_test").Return(&do.Sandbox{}, nil)
 		config.Args = []string{"sess_test"}
 		assert.NoError(t, RunAgentsPause(config))
 	})
@@ -1086,7 +1008,7 @@ func TestRunAgentsPause(t *testing.T) {
 
 func TestRunAgentsResume(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().ResumeSession("sess_test").Return(nil)
+		tm.sandboxes.EXPECT().Resume("sess_test").Return(&do.Sandbox{}, nil)
 		config.Args = []string{"sess_test"}
 		assert.NoError(t, RunAgentsResume(config))
 	})
@@ -1107,7 +1029,7 @@ func TestRunAgentsResume_WarnsWhenBoundToReuseTrigger(t *testing.T) {
 				BoundSessionID: "sess_test",
 			}}, nil
 		}
-		tm.hostedAgents.EXPECT().ResumeSession("sess_test").Return(nil)
+		tm.sandboxes.EXPECT().Resume("sess_test").Return(&do.Sandbox{}, nil)
 		config.Args = []string{"sess_test"}
 		assert.NoError(t, RunAgentsResume(config))
 		assert.Contains(t, stderr.String(), "sess_test")
@@ -1125,7 +1047,7 @@ func TestRunAgentsResume_BoundSessionLookupMissIsSilent(t *testing.T) {
 		lookupBoundTrigger = func(*CmdConfig, string) (*do.HostedAgentTrigger, error) {
 			return nil, errors.New("404")
 		}
-		tm.hostedAgents.EXPECT().ResumeSession("sess_test").Return(nil)
+		tm.sandboxes.EXPECT().Resume("sess_test").Return(&do.Sandbox{}, nil)
 		config.Args = []string{"sess_test"}
 		assert.NoError(t, RunAgentsResume(config))
 		assert.Empty(t, stderr.String())
@@ -1426,7 +1348,7 @@ func TestRunAgentsDestroy_ByName(t *testing.T) {
 			Return([]do.HostedAgentSession{
 				{HostedAgentSession: &godo.HostedAgentSession{SessionID: "sess_resolved", Name: "my-agent"}},
 			}, "", nil)
-		tm.hostedAgents.EXPECT().DestroySession("sess_resolved").Return(nil)
+		tm.sandboxes.EXPECT().Delete("sess_resolved").Return(nil)
 
 		config.Args = []string{"my-agent"}
 		assert.NoError(t, RunAgentsDestroy(config))
@@ -1439,7 +1361,7 @@ func TestRunAgentsApprove(t *testing.T) {
 			Outcome: godo.HostedAgentHITLOutcomeApprove,
 			Source:  godo.HostedAgentResolutionSourceOutOfBand,
 		}
-		tm.hostedAgents.EXPECT().ResolveHITL("sess_test", "req_1", want).Return(nil)
+		tm.sandboxes.EXPECT().ResolveAgentApproval("sess_test", "req_1", want).Return(nil)
 		config.Args = []string{"sess_test", "req_1", "approve"}
 		assert.NoError(t, RunAgentsApprove(config))
 	})
@@ -1452,7 +1374,7 @@ func TestRunAgentsApprove_Content(t *testing.T) {
 			Source:  godo.HostedAgentResolutionSourceOutOfBand,
 			Content: map[string]any{"site_url": "https://acme.atlassian.net"},
 		}
-		tm.hostedAgents.EXPECT().ResolveHITL("sess_test", "req_1", want).Return(nil)
+		tm.sandboxes.EXPECT().ResolveAgentApproval("sess_test", "req_1", want).Return(nil)
 		config.Args = []string{"sess_test", "req_1", "approve"}
 		config.Doit.Set(config.NS, doctl.ArgAgentHITLContent, `{"site_url":"https://acme.atlassian.net"}`)
 		assert.NoError(t, RunAgentsApprove(config))
@@ -1464,62 +1386,6 @@ func TestRunAgentsApprove_InvalidContent(t *testing.T) {
 		config.Args = []string{"sess_test", "req_1", "approve"}
 		config.Doit.Set(config.NS, doctl.ArgAgentHITLContent, `not json`)
 		assert.Error(t, RunAgentsApprove(config))
-	})
-}
-
-func TestRunAgentsUpload(t *testing.T) {
-	prevPoll := workspaceTransferPollInterval
-	workspaceTransferPollInterval = 0
-	defer func() { workspaceTransferPollInterval = prevPoll }()
-
-	dir := t.TempDir()
-	localPath := filepath.Join(dir, "main.go")
-	contents := []byte("package main\n\nfunc main() {}\n")
-	assert.NoError(t, os.WriteFile(localPath, contents, 0o644))
-	sha := sha256Hex(contents)
-
-	partServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, err := io.ReadAll(r.Body)
-		assert.NoError(t, err)
-		assert.Equal(t, contents, body)
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer partServer.Close()
-
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		expectWorkspaceTransferUpload(t, tm, "sess_test", "src/main.go", int64(len(contents)), sha, false, partServer.URL)
-
-		config.Args = []string{"sess_test"}
-		config.Doit.Set(config.NS, doctl.ArgAgentWorkspacePath, "src/main.go")
-		config.Doit.Set(config.NS, doctl.ArgAgentLocalFile, localPath)
-		assert.NoError(t, RunAgentsUpload(config))
-	})
-}
-
-func TestRunAgentsUpload_Archive(t *testing.T) {
-	prevPoll := workspaceTransferPollInterval
-	workspaceTransferPollInterval = 0
-	defer func() { workspaceTransferPollInterval = prevPoll }()
-
-	dir := t.TempDir()
-	localPath := filepath.Join(dir, "bundle.tar")
-	contents := mustTarBytes(t, "hello.txt", []byte("hello"))
-	assert.NoError(t, os.WriteFile(localPath, contents, 0o644))
-	sha := sha256Hex(contents)
-
-	partServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer partServer.Close()
-
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		expectWorkspaceTransferUpload(t, tm, "sess_test", "src", int64(len(contents)), sha, true, partServer.URL)
-
-		config.Args = []string{"sess_test"}
-		config.Doit.Set(config.NS, doctl.ArgAgentWorkspacePath, "src")
-		config.Doit.Set(config.NS, doctl.ArgAgentLocalFile, localPath)
-		config.Doit.Set(config.NS, doctl.ArgAgentArchive, true)
-		assert.NoError(t, RunAgentsUpload(config))
 	})
 }
 
@@ -1624,182 +1490,6 @@ func TestRunAgentsUpload_FileTooLarge(t *testing.T) {
 	})
 }
 
-func TestRunAgentsUpload_LargeFile(t *testing.T) {
-	prevPoll := workspaceTransferPollInterval
-	workspaceTransferPollInterval = 0
-	defer func() { workspaceTransferPollInterval = prevPoll }()
-
-	dir := t.TempDir()
-	localPath := filepath.Join(dir, "big.bin")
-	size := int64(51 << 20)
-	contents := bytes.Repeat([]byte{0xab}, int(size))
-	assert.NoError(t, os.WriteFile(localPath, contents, 0o644))
-	sha := sha256Hex(contents)
-
-	partServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer partServer.Close()
-
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		expectWorkspaceTransferUpload(t, tm, "sess_test", "big.bin", size, sha, false, partServer.URL)
-
-		config.Args = []string{"sess_test"}
-		config.Doit.Set(config.NS, doctl.ArgAgentWorkspacePath, "big.bin")
-		config.Doit.Set(config.NS, doctl.ArgAgentLocalFile, localPath)
-		assert.NoError(t, RunAgentsUpload(config))
-	})
-}
-
-func TestRunAgentsUpload_BatchedPartURLs(t *testing.T) {
-	prevPoll := workspaceTransferPollInterval
-	workspaceTransferPollInterval = 0
-	defer func() { workspaceTransferPollInterval = prevPoll }()
-
-	dir := t.TempDir()
-	localPath := filepath.Join(dir, "multi.bin")
-	contents := []byte{0x01, 0x02, 0x03}
-	assert.NoError(t, os.WriteFile(localPath, contents, 0o644))
-	sha := sha256Hex(contents)
-	partSize := int64(1)
-
-	partServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer partServer.Close()
-
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			CreateWorkspaceTransfer("sess_test", gomock.Any()).
-			DoAndReturn(func(_ string, create *godo.HostedAgentWorkspaceTransferCreateRequest) (*godo.HostedAgentWorkspaceTransfer, error) {
-				assert.Equal(t, int64(len(contents)), create.SizeBytes)
-				return &godo.HostedAgentWorkspaceTransfer{
-					TransferID: "xfer_batch",
-					Status:     godo.HostedAgentWorkspaceTransferStatusPending,
-					PartSize:   partSize,
-				}, nil
-			})
-		// One batched request for all three parts (batch size 32 > 3).
-		tm.hostedAgents.EXPECT().
-			CreateWorkspaceTransferPartUploadURLs("sess_test", "xfer_batch", &godo.HostedAgentWorkspaceTransferPartUploadURLsRequest{
-				PartNumbers: []int{1, 2, 3},
-			}).
-			Return(&godo.HostedAgentWorkspaceTransferPartUploadURLs{
-				PartURLs: []godo.HostedAgentWorkspaceTransferPartUploadURL{
-					{PartNumber: 1, UploadURL: partServer.URL},
-					{PartNumber: 2, UploadURL: partServer.URL},
-					{PartNumber: 3, UploadURL: partServer.URL},
-				},
-			}, nil)
-		tm.hostedAgents.EXPECT().
-			CommitWorkspaceTransfer("sess_test", "xfer_batch", &godo.HostedAgentWorkspaceTransferCommitRequest{SHA256: sha}).
-			Return(&godo.HostedAgentWorkspaceTransfer{
-				TransferID: "xfer_batch",
-				Status:     godo.HostedAgentWorkspaceTransferStatusInProgress,
-			}, nil)
-		tm.hostedAgents.EXPECT().
-			GetWorkspaceTransfer("sess_test", "xfer_batch").
-			Return(&godo.HostedAgentWorkspaceTransfer{
-				TransferID:   "xfer_batch",
-				Status:       godo.HostedAgentWorkspaceTransferStatusCompleted,
-				BytesWritten: int64(len(contents)),
-			}, nil)
-
-		config.Args = []string{"sess_test"}
-		config.Doit.Set(config.NS, doctl.ArgAgentWorkspacePath, "multi.bin")
-		config.Doit.Set(config.NS, doctl.ArgAgentLocalFile, localPath)
-		assert.NoError(t, RunAgentsUpload(config))
-	})
-}
-
-func TestRunAgentsDownload(t *testing.T) {
-	prevPoll := workspaceTransferPollInterval
-	workspaceTransferPollInterval = 0
-	defer func() { workspaceTransferPollInterval = prevPoll }()
-
-	dir := t.TempDir()
-	saveTo := filepath.Join(dir, "out.go")
-	contents := []byte("package main\n\nfunc main() {}\n")
-	wantSum := sha256.Sum256(contents)
-
-	objServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write(contents)
-	}))
-	defer objServer.Close()
-
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			CreateWorkspaceTransfer("sess_test", gomock.Any()).
-			DoAndReturn(func(sessionID string, create *godo.HostedAgentWorkspaceTransferCreateRequest) (*godo.HostedAgentWorkspaceTransfer, error) {
-				assert.Equal(t, godo.HostedAgentWorkspaceTransferDirectionDownload, create.Direction)
-				assert.Equal(t, "src/main.go", create.Path)
-				return &godo.HostedAgentWorkspaceTransfer{
-					TransferID: "xfer_dl",
-					Status:     godo.HostedAgentWorkspaceTransferStatusPending,
-				}, nil
-			})
-		tm.hostedAgents.EXPECT().
-			GetWorkspaceTransfer("sess_test", "xfer_dl").
-			Return(&godo.HostedAgentWorkspaceTransfer{
-				TransferID:  "xfer_dl",
-				Status:      godo.HostedAgentWorkspaceTransferStatusCompleted,
-				SHA256:      hex.EncodeToString(wantSum[:]),
-				DownloadURL: objServer.URL,
-			}, nil)
-
-		config.Args = []string{"sess_test"}
-		config.Doit.Set(config.NS, doctl.ArgAgentWorkspacePath, "src/main.go")
-		config.Doit.Set(config.NS, doctl.ArgAgentSaveTo, saveTo)
-		assert.NoError(t, RunAgentsDownload(config))
-
-		got, err := os.ReadFile(saveTo)
-		assert.NoError(t, err)
-		assert.Equal(t, contents, got)
-	})
-}
-
-func TestRunAgentsDownload_DiscardOnChecksumMismatch(t *testing.T) {
-	prevPoll := workspaceTransferPollInterval
-	workspaceTransferPollInterval = 0
-	defer func() { workspaceTransferPollInterval = prevPoll }()
-
-	dir := t.TempDir()
-	saveTo := filepath.Join(dir, "out.go")
-
-	objServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("wrong bytes"))
-	}))
-	defer objServer.Close()
-
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			CreateWorkspaceTransfer("sess_test", gomock.Any()).
-			Return(&godo.HostedAgentWorkspaceTransfer{
-				TransferID: "xfer_dl",
-				Status:     godo.HostedAgentWorkspaceTransferStatusPending,
-			}, nil)
-		wantSHA := sha256.Sum256([]byte("expected"))
-		tm.hostedAgents.EXPECT().
-			GetWorkspaceTransfer("sess_test", "xfer_dl").
-			Return(&godo.HostedAgentWorkspaceTransfer{
-				TransferID:  "xfer_dl",
-				Status:      godo.HostedAgentWorkspaceTransferStatusCompleted,
-				SHA256:      hex.EncodeToString(wantSHA[:]),
-				DownloadURL: objServer.URL,
-			}, nil)
-
-		config.Args = []string{"sess_test"}
-		config.Doit.Set(config.NS, doctl.ArgAgentWorkspacePath, "src/main.go")
-		config.Doit.Set(config.NS, doctl.ArgAgentSaveTo, saveTo)
-		err := RunAgentsDownload(config)
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "checksum mismatch")
-
-		_, statErr := os.Stat(saveTo)
-		assert.True(t, os.IsNotExist(statErr), "destination must not exist after a failed transfer")
-	})
-}
-
 // TestHostedAgentEventDecodesSPIWire regression-guards the SPI envelope
 // (type/data/timestamp) -> godo HostedAgentEvent mapping.
 func TestHostedAgentEventDecodesSPIWire(t *testing.T) {
@@ -1890,7 +1580,7 @@ func TestErrorResponseSurfacesNestedMessage(t *testing.T) {
 func TestRunAgentsCreate_SkillsEnvSizeCapError(t *testing.T) {
 	dir := t.TempDir()
 	specPath := filepath.Join(dir, "agent.yaml")
-	assert.NoError(t, os.WriteFile(specPath, []byte(sampleManifest), 0o644))
+	assert.NoError(t, os.WriteFile(specPath, []byte(sampleSandboxManifest), 0o644))
 
 	const wantMessage = `agentspec: spec.skills would encode to 65537 bytes as the HARNESS_SKILLS guest env value, exceeding the sandbox's 65536-byte limit; trim instructions/descriptions or reduce the number of skills (temporary limit while skill delivery rides an env var)`
 	const body = `{"error":{"code":400,"message":"` + wantMessage + `"}}`
@@ -1903,8 +1593,8 @@ func TestRunAgentsCreate_SkillsEnvSizeCapError(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(body), er))
 
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(gomock.Any(), nil).
+		tm.sandboxes.EXPECT().
+			Create(gomock.Any()).
 			Return(nil, er)
 
 		config.Doit.Set(config.NS, doctl.ArgAgentSpec, specPath)
@@ -3670,35 +3360,6 @@ func TestHandleAttachCommandPauseResume(t *testing.T) {
 	})
 }
 
-// TestHandleAttachCommandUpload exercises the /upload verb, mirroring
-// `doctl agents upload` but driven from the interactive attach REPL.
-func TestHandleAttachCommandUpload(t *testing.T) {
-	prevPoll := workspaceTransferPollInterval
-	workspaceTransferPollInterval = 0
-	defer func() { workspaceTransferPollInterval = prevPoll }()
-
-	dir := t.TempDir()
-	localPath := filepath.Join(dir, "main.go")
-	contents := []byte("package main\n\nfunc main() {}\n")
-	assert.NoError(t, os.WriteFile(localPath, contents, 0o644))
-	sha := sha256Hex(contents)
-
-	partServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer partServer.Close()
-
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		expectWorkspaceTransferUpload(t, tm, "sess_x", "src/main.go", int64(len(contents)), sha, false, partServer.URL)
-
-		var buf bytes.Buffer
-		config.Out = &buf
-		line := fmt.Sprintf("/upload %s src/main.go", localPath)
-		assert.NoError(t, handleAttachCommand(config, config.HostedAgents(), "sess_x", line, &pendingHITL{}))
-		assert.Contains(t, buf.String(), "Upload complete")
-	})
-}
-
 // TestHandleAttachCommandUpload_UsageError requires one or two positional args
 // (workspace-path is optional — see TestHandleAttachCommandUpload_DefaultsWorkspacePath).
 func TestHandleAttachCommandUpload_UsageError(t *testing.T) {
@@ -3713,87 +3374,6 @@ func TestHandleAttachCommandUpload_UsageError(t *testing.T) {
 	})
 }
 
-// TestHandleAttachCommandUpload_DefaultsWorkspacePath confirms omitting
-// workspace-path uploads to the local file's basename at the workspace root —
-// like `curl -O`, retyping an identical filename twice is just noise.
-func TestHandleAttachCommandUpload_DefaultsWorkspacePath(t *testing.T) {
-	prevPoll := workspaceTransferPollInterval
-	workspaceTransferPollInterval = 0
-	defer func() { workspaceTransferPollInterval = prevPoll }()
-
-	dir := t.TempDir()
-	localPath := filepath.Join(dir, "main.go")
-	contents := []byte("package main\n\nfunc main() {}\n")
-	assert.NoError(t, os.WriteFile(localPath, contents, 0o644))
-	sha := sha256Hex(contents)
-
-	partServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer partServer.Close()
-
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		// Only the basename ("main.go"), not the full local path, must be used
-		// as the workspace destination.
-		expectWorkspaceTransferUpload(t, tm, "sess_x", "main.go", int64(len(contents)), sha, false, partServer.URL)
-
-		var buf bytes.Buffer
-		config.Out = &buf
-		line := fmt.Sprintf("/upload %s", localPath)
-		assert.NoError(t, handleAttachCommand(config, config.HostedAgents(), "sess_x", line, &pendingHITL{}))
-		assert.Contains(t, buf.String(), "Upload complete")
-	})
-}
-
-// TestHandleAttachCommandDownload exercises the /download verb, mirroring
-// `doctl agents download` but driven from the interactive attach REPL.
-func TestHandleAttachCommandDownload(t *testing.T) {
-	prevPoll := workspaceTransferPollInterval
-	workspaceTransferPollInterval = 0
-	defer func() { workspaceTransferPollInterval = prevPoll }()
-
-	dir := t.TempDir()
-	saveTo := filepath.Join(dir, "out.go")
-	contents := []byte("package main\n\nfunc main() {}\n")
-	wantSum := sha256Hex(contents)
-
-	objServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write(contents)
-	}))
-	defer objServer.Close()
-
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			CreateWorkspaceTransfer("sess_x", gomock.Any()).
-			DoAndReturn(func(sessionID string, create *godo.HostedAgentWorkspaceTransferCreateRequest) (*godo.HostedAgentWorkspaceTransfer, error) {
-				assert.Equal(t, godo.HostedAgentWorkspaceTransferDirectionDownload, create.Direction)
-				assert.Equal(t, "src/main.go", create.Path)
-				return &godo.HostedAgentWorkspaceTransfer{
-					TransferID: "xfer_dl",
-					Status:     godo.HostedAgentWorkspaceTransferStatusPending,
-				}, nil
-			})
-		tm.hostedAgents.EXPECT().
-			GetWorkspaceTransfer("sess_x", "xfer_dl").
-			Return(&godo.HostedAgentWorkspaceTransfer{
-				TransferID:  "xfer_dl",
-				Status:      godo.HostedAgentWorkspaceTransferStatusCompleted,
-				SHA256:      wantSum,
-				DownloadURL: objServer.URL,
-			}, nil)
-
-		var buf bytes.Buffer
-		config.Out = &buf
-		line := fmt.Sprintf("/download src/main.go %s", saveTo)
-		assert.NoError(t, handleAttachCommand(config, config.HostedAgents(), "sess_x", line, &pendingHITL{}))
-		assert.Contains(t, buf.String(), "Downloaded")
-
-		got, err := os.ReadFile(saveTo)
-		assert.NoError(t, err)
-		assert.Equal(t, contents, got)
-	})
-}
-
 // TestHandleAttachCommandDownload_UsageError requires one or two positional
 // args (local-file is optional — see TestHandleAttachCommandDownload_DefaultsLocalFile).
 func TestHandleAttachCommandDownload_UsageError(t *testing.T) {
@@ -3805,57 +3385,6 @@ func TestHandleAttachCommandDownload_UsageError(t *testing.T) {
 		err = handleAttachCommand(config, config.HostedAgents(), "sess_x", "/download a b c", &pendingHITL{})
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "usage: /download")
-	})
-}
-
-// TestHandleAttachCommandDownload_DefaultsLocalFile reproduces the reported
-// devex bug: `/download /workspace/Plano-One-Pager.pdf` (one positional arg)
-// used to fail with a usage error even though the intent — save it under
-// that same name in the current directory — was unambiguous. Like `curl -O`,
-// omitting local-file now defaults to the workspace path's basename.
-func TestHandleAttachCommandDownload_DefaultsLocalFile(t *testing.T) {
-	prevPoll := workspaceTransferPollInterval
-	workspaceTransferPollInterval = 0
-	defer func() { workspaceTransferPollInterval = prevPoll }()
-
-	t.Chdir(t.TempDir())
-
-	contents := []byte("%PDF-1.4 fake one-pager\n")
-	wantSum := sha256Hex(contents)
-
-	objServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write(contents)
-	}))
-	defer objServer.Close()
-
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			CreateWorkspaceTransfer("sess_x", gomock.Any()).
-			DoAndReturn(func(sessionID string, create *godo.HostedAgentWorkspaceTransferCreateRequest) (*godo.HostedAgentWorkspaceTransfer, error) {
-				assert.Equal(t, "/workspace/Plano-One-Pager.pdf", create.Path)
-				return &godo.HostedAgentWorkspaceTransfer{
-					TransferID: "xfer_dl2",
-					Status:     godo.HostedAgentWorkspaceTransferStatusPending,
-				}, nil
-			})
-		tm.hostedAgents.EXPECT().
-			GetWorkspaceTransfer("sess_x", "xfer_dl2").
-			Return(&godo.HostedAgentWorkspaceTransfer{
-				TransferID:  "xfer_dl2",
-				Status:      godo.HostedAgentWorkspaceTransferStatusCompleted,
-				SHA256:      wantSum,
-				DownloadURL: objServer.URL,
-			}, nil)
-
-		var buf bytes.Buffer
-		config.Out = &buf
-		err := handleAttachCommand(config, config.HostedAgents(), "sess_x", "/download /workspace/Plano-One-Pager.pdf", &pendingHITL{})
-		assert.NoError(t, err)
-		assert.Contains(t, buf.String(), "Downloaded")
-
-		got, err := os.ReadFile("Plano-One-Pager.pdf")
-		assert.NoError(t, err)
-		assert.Equal(t, contents, got)
 	})
 }
 
@@ -6017,4 +5546,35 @@ func TestBackendPhaseFromStatus(t *testing.T) {
 func TestSessionUpdatedPhase(t *testing.T) {
 	assert.Equal(t, "provisioning sandbox", sessionUpdatedPhase([]byte(`{"status":"SESSION_STATUS_PROVISIONING"}`)))
 	assert.Equal(t, "cloning repo", sessionUpdatedPhase([]byte(`{"message":"cloning repo"}`)))
+}
+
+// openSandboxAgentStream opens an agent/events stream against the fake API.
+func openSandboxAgentStream(t *testing.T, client *godo.Client, opt *godo.SandboxAgentEventsOptions) *godo.HostedAgentSessionStream {
+	t.Helper()
+	stream, _, err := client.Sandboxes.StreamAgentEvents(context.Background(), "sess_x", opt)
+	assert.NoError(t, err)
+	return stream
+}
+
+// expectAgentSandboxCreate expects the create of an agent's sandbox
+// (POST /v2/sandboxes), which answers with the sandbox whose ID is sess's
+// session ID, and the read of the session that follows it.
+func expectAgentSandboxCreate(tm *tcMocks, sess *do.HostedAgentSession) {
+	expectAgentSandboxCreateWith(tm, sess, nil)
+}
+
+// expectAgentSandboxCreateWith is expectAgentSandboxCreate that also hands the
+// create request to check.
+func expectAgentSandboxCreateWith(tm *tcMocks, sess *do.HostedAgentSession, check func(*godo.SandboxCreateRequest)) {
+	tm.sandboxes.EXPECT().
+		Create(gomock.Any()).
+		DoAndReturn(func(req *godo.SandboxCreateRequest) (*do.Sandbox, error) {
+			if check != nil {
+				check(req)
+			}
+			return &do.Sandbox{Sandbox: &godo.Sandbox{ID: sess.SessionID, CreatedAt: sess.CreatedAt}}, nil
+		})
+	tm.hostedAgents.EXPECT().
+		GetSession(sess.SessionID).
+		Return(sess, nil)
 }

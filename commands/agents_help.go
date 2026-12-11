@@ -79,9 +79,11 @@ These four are equivalent:
 ` + agentCLI + ` create agents.yaml
 ` + agentCLI + ` create -f agents.yaml
 ` + agentCLI + ` create --spec agents.yaml
-` + "```\n\n" + `With a manifest or ` + "`--harness`" + `, optionally pass ` + "`--gh-repo`" + ` and ` + "`--prompt`" + `. Example:
+` + "```\n\n" + `**How the session is created.** A manifest or ` + "`--harness`" + ` creates the session's sandbox with ` + "`POST /v2/sandboxes`" + ` and its ` + "`agent`" + ` object, on the template that carries the agent (` + "`coding-<harness>`" + ` unless the manifest sets ` + "`template`" + `). The sandbox ID is the session ID. The manifest is split into the agent object (` + "`model`, `permissions`, `secrets`, `tools`, `skills`, `system_prompt`, ...`" + `) and the sandbox fields (` + "`template`, `size_slug`, `env`, `egress`, `network`, `workspace_id`, `ingress_ports`" + `). A manifest key with no home in that request is refused by name rather than dropped: ` + "`name`" + ` (a sandbox has no name, so ` + "`--name`" + ` is refused too), ` + "`repos`" + ` (so ` + "`--gh-repo`" + ` too) and the legacy ` + "`apiVersion`" + ` envelope. ` + "`env`" + ` values are handed to the agent as secrets. Two kinds stay on the harness API: ` + "`--from-config`" + ` (a config is a harness resource, and it is the only source that takes ` + "`--name`" + ` and ` + "`--workspace`" + `), and a session with no agent (` + "`--template sandbox`" + `). So does a manifest that sets ` + "`HARNESS_INFERENCE_MODEL`" + ` without a key, for which the harness mints a DigitalOcean Inference key: ` + "`--harness openhands`" + ` and ` + "`--harness hermes`" + ` by default. ` + "`doctl sandbox create`" + ` makes the same sandbox without ` + "`agent`" + `.
+
+With a manifest or ` + "`--harness`" + `, optionally pass ` + "`--gh-repo`" + ` (only where the harness API creates the session, as above) and ` + "`--prompt`" + `. Example:
 ` + "```bash\n" + agentCLI + ` create --harness claude-code --gh-repo owner/repo --prompt "Review the README"
-` + "```\n\n" + `Flat manifests use a top-level ` + "`name`" + ` (or pass ` + "`--name`" + `, which writes that field). Minimal example:
+` + "```\n\n" + `Flat manifests use a top-level ` + "`harness`" + `. ` + "`name`" + ` (or ` + "`--name`" + `, which writes that field) is accepted only where the harness API creates the session. Minimal example:
 ` + "```yaml\n" + `name: my-session
 harness: opencode
 ` + "```\n\n" + `**Egress** (optional). Omitting ` + "`egress`" + ` leaves destinations unrestricted. Exactly one form:
@@ -112,12 +114,12 @@ When the resolved manifest sets ` + "`HARNESS_INFERENCE_MODEL`" + ` without ` + 
 **Surviving a low balance.** When a team's prepayment balance runs out, running sessions are paused. ` + "`--resume-on-topoff`" + ` opts this session in to being resumed automatically once the balance is topped off, so an unattended run picks up where it stopped instead of waiting for someone to notice:
 ` + "```bash\n" + agentCLI + ` create --spec agents.yaml --prompt "Fix the failing test" \
   --on-hitl approve --resume-on-topoff
-` + "```\n\n" + `It is off by default and is spending consent, so it is deliberately narrow: per-session (never inherited from an Agent Config, and never by a fork) and honoured only for a session paused for low balance whose last run had not finished. A session you paused yourself, or one that idled out, stays paused. It is not an ` + "`agents.yaml`" + ` field — pass the flag on each create, or change it later with ` + "`" + agentCLI + " update <session> --resume-on-topoff[=false]`" + `.
+` + "```\n\n" + `It is off by default and is spending consent, so it is deliberately narrow: per-session (never inherited from an Agent Config, and never by a fork) and honoured only for a session paused for low balance whose last run had not finished. A session you paused yourself, or one that idled out, stays paused. It is not an ` + "`agents.yaml`" + ` field — pass the flag on each create (it is set on the session right after the sandbox is created), or change it later with ` + "`" + agentCLI + " update <session> --resume-on-topoff[=false]`" + `.
 
 **Keeping files between sessions.** ` + "`--workspace <id>`" + ` gives a new session a persistent workspace made with ` + "`" + agentCLI + " workspace create`" + `, so the ` + "`/workspace`" + ` folder starts with what the last session saved. It works only with ` + "`--from-config`" + `: save the manifest as an Agent Config first with ` + "`" + agentCLI + " config create`" + `, then create the session from it. It is not an ` + "`agents.yaml`" + ` field, so pass it on each create. A workspace is held by one session at a time, so a new session can ask for it only once the previous one has been removed and its files are saved.
 ` + "```bash\n" + agentCLI + ` config create --spec agents.yaml --name reviewer
 ` + agentCLI + ` create --from-config reviewer --name review-2 --workspace <workspace-id>
-` + "```\n\n" + `Creating from a manifest or ` + "`--harness`" + ` also persists an Agent Config named after the session (shown as Config on the ready card). Start later sessions from it with ` + "`create --from-config`" + ` or ` + "`config start-session`" + `.
+` + "```\n\n" + `Creating through the harness API from a manifest (the cases listed above) also persists an Agent Config named after the session (shown as Config on the ready card). A sandbox created with ` + "`agent`" + ` does not; save the manifest with ` + "`" + agentCLI + " config create`" + ` to start later sessions from it with ` + "`create --from-config`" + ` or ` + "`config start-session`" + `.
 
 Use ` + "`-o json`" + ` for machine-readable create output without waiting. Combined with ` + "`--prompt`" + `, doctl still waits until the session is ready and delivers the prompt before printing JSON — otherwise the prompt would be dropped.`
 
@@ -156,17 +158,17 @@ const agentsListHelpMD = `List sessions visible to your team. Filter with ` + "`
 
 const agentsShowHelpMD = `Print details for one session. Pass the session ID or name.`
 
-const agentsLogsHelpMD = `Replay the session's event history, then exit. Very old or long histories may show only recent events.`
+const agentsLogsHelpMD = `Replay the session's event history, then exit. It reads the agent's event stream of the sandbox in replay-only mode (` + "`GET /v2/sandboxes/{id}/agent/events?replay_only=true`" + `), which writes a bounded transcript and closes. Very old or long histories may show only recent events.`
 
 const agentsApproveHelpMD = `Resolve a pending approval without attaching: ` + "`approve`" + `, ` + "`reject`" + `, or ` + "`defer`" + `. For an MCP elicitation that asks for values (a data form), pass ` + "`--content`" + ` with a JSON object matching what it requested — a plain ` + "`approve`" + ` with no ` + "`--content`" + ` is only correct for a yes/no approval or an OAuth link, not a form.`
 
-const agentsRemoveHelpMD = `Remove a session and tear down its workspace sandbox. Aliases: ` + "`destroy`" + `, ` + "`rm`" + `.
+const agentsRemoveHelpMD = `Remove a session and delete its sandbox (` + "`DELETE /v2/sandboxes/{id}`" + `). The agent config the session was created from, if any, is not deleted. Aliases: ` + "`destroy`" + `, ` + "`rm`" + `.
 
 A persistent workspace the session held is saved and kept. Removing a session never deletes a workspace; attach it to a new session with ` + "`--workspace`" + `, or delete it with ` + "`" + agentCLI + " workspace delete`" + `.`
 
-const agentsPauseHelpMD = `Pause a running session. The workspace is preserved — resume with ` + "`" + agentCLI + " resume`" + `.`
+const agentsPauseHelpMD = `Pause a running session by pausing its sandbox. The workspace is preserved — resume with ` + "`" + agentCLI + " resume`" + `.`
 
-const agentsResumeHelpMD = `Resume a previously paused session.`
+const agentsResumeHelpMD = `Resume a previously paused session by resuming its sandbox.`
 
 const agentsCancelHelpMD = `Stop the turn a session's agent is running and leave the session up and ready for the next prompt — what Ctrl-C does in ` + "`" + agentCLI + " attach`" + ` and ` + "`" + agentCLI + " prompt`" + `, from any terminal.
 
@@ -192,35 +194,35 @@ Two asymmetries are worth knowing. Revoking takes effect immediately for later t
 
 const agentsUploadHelpMD = `Copy a local file into the session workspace at ` + "`--workspace-path`" + ` (under ` + "`/workspace`" + `).
 
-Use ` + "`--archive`" + ` when uploading an uncompressed tar to extract at the destination. Maximum size 50 GiB.`
+A relative path is resolved against ` + "`/workspace`" + `; an absolute path is used as it is. Use ` + "`--archive`" + ` when uploading an uncompressed tar to extract at the destination. Maximum size 50 GiB. The transfer uses the sandbox files API.`
 
 const agentsDownloadHelpMD = `Copy a file from the session workspace to a local path (` + "`--save-to`" + `).
 
-Use ` + "`--archive`" + ` to download a directory as a tar archive. Maximum size 50 GiB.`
+A relative path is resolved against ` + "`/workspace`" + `. Use ` + "`--archive`" + ` to download a directory as a tar archive. Maximum size 50 GiB. The transfer uses the sandbox files API; the file is verified and only then moved to its destination.`
 
 const agentsFilesRootHelpMD = `Look inside a session's workspace: ` + "`" + `ls` + "`" + ` to see what is there, ` + "`" + `cat` + "`" + ` to read a file. Both take a path relative to the workspace root (` + "`/workspace`" + `), same as ` + "`--workspace-path`" + ` on ` + "`" + agentCLI + " upload`" + ` and ` + "`" + agentCLI + " download`" + `; an absolute path works too.
 
-These read the workspace through the session's sandbox, so they need a session that is running, and they inherit ` + "`" + agentCLI + " exec`" + `'s 1 MiB per stream cap. Use ` + "`" + agentCLI + " download`" + ` for anything larger, for a whole directory, or for binary files.`
+These read the workspace through the sandbox files API (the same routes as ` + "`doctl sandbox files`" + `), so they need a session whose sandbox is running. Use ` + "`" + agentCLI + " download`" + ` to save a file or a whole directory to disk.`
 
-const agentsFilesLsHelpMD = `List the contents of one directory in the session workspace. With no path, the workspace root is listed; given a file rather than a directory, that file is what you get, the same answer ` + "`ls`" + ` gives.
+const agentsFilesLsHelpMD = `List the contents of one directory in the session workspace. With no path, the workspace root is listed.
 
 The ` + "`Path`" + ` column is the path inside the workspace, so it can be handed straight to a follow-up ` + "`" + agentCLI + " files ls`" + `, ` + "`" + agentCLI + " files cat`" + `, ` + "`" + agentCLI + " download`" + `, or ` + "`" + agentCLI + " exec --workdir`" + `:
 ` + "```bash\n" + agentCLI + ` files ls my-session          # the workspace root
 ` + agentCLI + ` files ls my-session src      # one directory down
 ` + agentCLI + ` files ls my-session src -R   # and everything under it
-` + "```\n\n" + `Hidden entries are always included. Use ` + "`-o json`" + ` for the same listing as an array of objects.`
+` + "```\n\n" + `Hidden entries are always included. ` + "`-R`" + ` lists up to 64 levels down. Use ` + "`-o json`" + ` for the same listing as an array of objects.`
 
 const agentsFilesCatHelpMD = `Print a file from the session workspace to stdout.
 
-The file's bytes pass through unchanged and the guest's exit code becomes doctl's, so this composes in pipelines and ` + "`&&`" + ` chains — a missing file is a non-zero exit, not a partial read. Output is capped at 1 MiB; use ` + "`" + agentCLI + " download`" + ` for larger or binary files. With ` + "`-o json`" + ` the contents are wrapped in an object alongside the path and size.`
+The file's bytes pass through unchanged, so this composes in pipelines. A missing file is an error and prints nothing, not a partial read. The whole file is read into memory first, so use ` + "`" + agentCLI + " download`" + ` for a large one. With ` + "`-o json`" + ` the contents are wrapped in an object alongside the path and size.`
 
 const agentsAuthHelpMD = `Connect an external provider (e.g. GitHub) so sessions can clone and push to private repositories.
 
 Opens a browser to authorize unless ` + "`--no-browser`" + ` is set. The connection is shared by your team. Use ` + "`--no-wait`" + ` to print the URL and exit without waiting.`
 
-const agentsForkHelpMD = `Create up to 4 independent child sessions from a checkpoint, or from the current state if ` + "`--from-checkpoint`" + ` is omitted. Each child can be attached normally.`
+const agentsForkHelpMD = `Create up to 4 independent child sessions from the current state of the session. Each child is a new sandbox with its own agent session and can be attached normally. The sandbox fork route starts from the current state only, so ` + "`--from-checkpoint`" + ` is refused: roll back first, or fork now.`
 
-const agentsRollbackHelpMD = `Rewind a session to a prior checkpoint. The session ID stays the same.`
+const agentsRollbackHelpMD = `Rewind a session to a prior checkpoint (a sandbox snapshot of the session). The session ID stays the same.`
 
 const agentsStartProxyHelpMD = `Bridge a local coding-agent CLI to a hosted M.A.R.S session.
 
@@ -274,15 +276,17 @@ const agentsConfigStartSessionHelpMD = `Start a new session from a config ID. ` 
 
 const agentsExecHelpMD = `Run one command in a session's sandbox and print its output.
 
-Drives the sandbox directly rather than through its agent, so it works on a bare sandbox created with ` + "`--template sandbox`" + ` as well as on a managed-agent session.
+Drives the sandbox directly rather than through its agent, using the sandbox exec route (the same one ` + "`doctl sandbox exec`" + ` uses), so it works on a bare sandbox created with ` + "`--template sandbox`" + ` as well as on a managed-agent session. The command runs as the sandbox's default user.
 
 Separate the guest command from doctl's own flags with ` + "`--`" + `, or flags meant for the guest (` + "`ls -la`" + `) are parsed as doctl flags.
 
 Guest stdout and stderr pass through unchanged as they arrive, and the guest's exit code becomes doctl's, so this composes in pipelines and ` + "`&&`" + ` chains. Each call is independent: there is no shell session between calls, so ` + "`cd`" + ` does not carry over — use ` + "`--workdir`" + `, or run a shell explicitly (` + "`-- sh -c 'cd src && make'`" + `).
 
-` + "`--timeout`" + ` bounds how long the guest command may run (seconds). ` + "`0`" + ` uses the server default (currently 4 minutes for the buffered JSON path and 15 minutes when streaming). When the budget fires, the API returns HTTP 504 with a message naming which budget applied (` + "`default`" + ` / ` + "`requested`" + ` / ` + "`maximum`" + `).
+` + "`--env KEY=VALUE`" + ` (repeatable) sets an environment variable for the command; a comma separates values, so a value cannot contain one. ` + "`--stdin`" + ` sends this terminal's standard input to the command, for example ` + "`cat data.txt | " + agentCLI + ` exec my-session --stdin -- wc -l` + "`" + `.
 
-With ` + "`-o json`" + ` the full buffered response is emitted instead of the live streams (and that path remains capped at 1 MiB per stream). Against an older API that does not stream yet, text mode falls back to the buffered body automatically.`
+` + "`--timeout`" + ` bounds how long the guest command may run (seconds). ` + "`0`" + ` uses the server default. If the sandbox does not answer within that budget, doctl says so, and the command may still be running in the sandbox.
+
+With ` + "`-o json`" + ` the whole run is collected and emitted as one object (` + "`exit_code`, `stdout`, `stderr`" + `) instead of the live streams.`
 
 const agentsPromptHelpMD = `Send one prompt to an existing session, wait for the agent to finish, and print its answer. Headless execution: no TUI, no keyboard input.
 
@@ -316,11 +320,11 @@ const agentsTemplatesListBuildsHelpMD = `List build history for a template, newe
 
 const agentsTemplatesGetBuildHelpMD = `Print details for one template build.`
 
-const agentsCheckpointRootHelpMD = `Save points for a hosted agent session. Fork into new sessions or rollback the same session in place.`
+const agentsCheckpointRootHelpMD = `Save points for a hosted agent session. A checkpoint is a snapshot of the session's sandbox, so it also shows under ` + "`doctl sandbox snapshot list`" + `. Roll the same session back to one with ` + "`" + agentCLI + " rollback`" + `. A snapshot of an agent sandbox can only be used for rollback: it cannot be restored into a new sandbox.`
 
-const agentsCheckpointCreateHelpMD = `Create a checkpoint for a session. Can only be taken between agent turns. Optional ` + "`--label`" + ` for a human-readable name.`
+const agentsCheckpointCreateHelpMD = `Create a checkpoint (sandbox snapshot) for a session. Optional ` + "`--label`" + ` for a human-readable name, kept as the snapshot's name. The snapshot is taken in the background: check its status with ` + "`checkpoint get`" + `.`
 
-const agentsCheckpointListHelpMD = `List checkpoints for a session, newest first.`
+const agentsCheckpointListHelpMD = `List the checkpoints (sandbox snapshots) of a session, newest first. All of them are listed; there is no paging.`
 
 const agentsCheckpointGetHelpMD = `Print details for one checkpoint.`
 

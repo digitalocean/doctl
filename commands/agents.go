@@ -566,10 +566,11 @@ func Agents() *Command {
 		Writer, agentsNS(aliasOpt("get"),
 			displayerType(&displayers.HostedAgentSession{}))...)
 
-	CmdBuilder(cmd, RunAgentsLogs, "logs <session>",
+	cmdLogs := CmdBuilder(cmd, RunAgentsLogs, "logs <session>",
 		"Replay the event history for a session",
 		agentsLogsHelpMD,
 		Writer, agentsNS()...)
+	cmdLogs.Example = agentCLI + ` logs sess_abc123; ` + agentCLI + ` logs my-session`
 
 	cmdApprove := CmdBuilder(cmd, RunAgentsApprove, "approve <session> <request-id> <approve|reject|defer>",
 		"Resolve a pending HITL request out of band",
@@ -588,7 +589,7 @@ func Agents() *Command {
 		"Pause a session",
 		agentsPauseHelpMD,
 		Writer, agentsNS()...)
-	cmdPause.Example = `doctl harness-runtime pause sess_abc123`
+	cmdPause.Example = `doctl harness-runtime pause sess_abc123; doctl harness-runtime pause my-session`
 
 	cmdCancel := CmdBuilder(cmd, RunAgentsCancel, "cancel <session>",
 		"Stop the turn a session's agent is running",
@@ -625,7 +626,7 @@ func Agents() *Command {
 	AddStringFlag(cmdUpload, doctl.ArgAgentWorkspacePath, "", "", "Destination path inside the workspace root (/workspace)", requiredOpt())
 	AddStringFlag(cmdUpload, doctl.ArgAgentLocalFile, "", "", "Path to the local file to upload", requiredOpt())
 	AddBoolFlag(cmdUpload, doctl.ArgAgentArchive, "", false, "Treat the local file as an uncompressed tar archive to extract at the destination (not .tgz / .tar.gz)")
-	cmdUpload.Example = `doctl harness-runtime upload sess_abc123 --local-file ./main.go --workspace-path src/main.go`
+	cmdUpload.Example = `doctl harness-runtime upload sess_abc123 --local-file ./main.go --workspace-path src/main.go; doctl harness-runtime upload my-session --local-file ./src.tar --workspace-path src --archive`
 
 	cmdDownload := CmdBuilder(cmd, RunAgentsDownload, "download <session>",
 		"Download a file from a session workspace",
@@ -634,7 +635,7 @@ func Agents() *Command {
 	AddStringFlag(cmdDownload, doctl.ArgAgentWorkspacePath, "", "", "Source path inside the workspace root (/workspace)", requiredOpt())
 	AddStringFlag(cmdDownload, doctl.ArgAgentSaveTo, "", "", "Local file path to write the download to", requiredOpt())
 	AddBoolFlag(cmdDownload, doctl.ArgAgentArchive, "", false, "Tar-stream the directory at the source path")
-	cmdDownload.Example = `doctl harness-runtime download sess_abc123 --workspace-path src/main.go --save-to ./main.go`
+	cmdDownload.Example = `doctl harness-runtime download sess_abc123 --workspace-path src/main.go --save-to ./main.go; doctl harness-runtime download my-session --workspace-path src --save-to ./src.tar --archive`
 
 	cmdExec := CmdBuilder(cmd, RunAgentsExec, "exec <session> -- <command> [args...]",
 		"Run a command in a session's sandbox",
@@ -643,7 +644,9 @@ func Agents() *Command {
 			displayerType(&displayers.HostedAgentSandboxExec{}))...)
 	AddStringFlag(cmdExec, doctl.ArgAgentExecWorkdir, "", "", "Absolute guest directory to run in (defaults to the workspace root)")
 	AddIntFlag(cmdExec, doctl.ArgAgentExecTimeout, "", 0, "Maximum seconds the command may run (0 uses the server default)")
-	cmdExec.Example = `doctl harness-runtime exec sess_abc123 -- ls -la; doctl harness-runtime exec my-session --workdir /workspace/src -- go test ./...; doctl harness-runtime exec my-session --timeout 30 -- make build`
+	AddStringSliceFlag(cmdExec, doctl.ArgSandboxEnv, "", nil, "An environment variable for the command, as KEY=VALUE. Repeat the flag for more than one; a comma separates values, so a value cannot contain one")
+	AddBoolFlag(cmdExec, doctl.ArgSandboxStdin, "", false, "Send this terminal's standard input to the command")
+	cmdExec.Example = `doctl harness-runtime exec sess_abc123 -- ls -la; doctl harness-runtime exec my-session --workdir /workspace/src -- go test ./...; doctl harness-runtime exec my-session --timeout 30 -- make build; doctl harness-runtime exec my-session --env GOFLAGS=-mod=vendor --env CI=1 -- go test ./...; cat data.txt | doctl harness-runtime exec my-session --stdin -- wc -l`
 
 	cmdPrompt := CmdBuilder(cmd, RunAgentsPrompt, "prompt <session> <prompt>...",
 		"Send one prompt to a session and print the answer",
@@ -671,13 +674,14 @@ func Agents() *Command {
 			displayerType(&displayers.HostedAgentSession{}))...)
 	AddStringFlag(cmdFork, doctl.ArgAgentFromCheckpoint, "", "", "Checkpoint ID to fork from (omit to checkpoint now first)")
 	AddIntFlag(cmdFork, doctl.ArgAgentForkCount, "", 1, "Number of child sessions to create (1–4)")
-	cmdFork.Example = `doctl harness-runtime fork sess_abc123 --from-checkpoint cp_9f2c1a4b --count 2`
+	cmdFork.Example = `doctl harness-runtime fork sess_abc123; doctl harness-runtime fork my-session --count 2 -o json`
 
-	CmdBuilder(cmd, RunAgentsRollback, "rollback <session> <checkpoint-id>",
+	cmdRollback := CmdBuilder(cmd, RunAgentsRollback, "rollback <session> <checkpoint-id>",
 		"Roll a session back to a checkpoint in place",
 		agentsRollbackHelpMD,
 		Writer, agentsNS(
 			displayerType(&displayers.HostedAgentSession{}))...)
+	cmdRollback.Example = `doctl harness-runtime checkpoint create sess_abc123 --label before-refactor; doctl harness-runtime rollback sess_abc123 cp_9f2c1a4b`
 
 	cmdPortForward := CmdBuilder(cmd, RunAgentsPortForward, "port-forward <session> [<local-port>:]<remote-port> [...]",
 		"Forward local TCP ports into the session's sandbox",
@@ -745,9 +749,9 @@ func addAgentCreationFlags(cmd *Command) {
 	AddStringFlag(cmd, doctl.ArgAgentSpec, "f", "", `Path to an agent manifest in YAML or JSON, equivalently given as a positional argument or --file. Defaults to ./agents.yaml when present. Prefer flat format (top-level name + harness), e.g. "name: my-session\nharness: opencode"; agent is the original name of harness and still works. Legacy apiVersion/kind/metadata/spec envelopes still work. Set to "-" to read from stdin. ${VAR} references are resolved from the local environment. Mutually exclusive with --harness and --from-config.`)
 	acceptFileAliasFor(cmd)
 	AddStringFlag(cmd, doctl.ArgAgentFromConfig, "", "", "Name or ID of an existing Agent Config to create the session from. Requires --name. Mutually exclusive with --harness and --spec.")
-	AddStringFlag(cmd, doctl.ArgAgentRepo, "", "", "GitHub repository to clone into the workspace (https://github.com/org/repo or org/repo). Only with --harness or --spec.")
+	AddStringFlag(cmd, doctl.ArgAgentRepo, "", "", "GitHub repository to clone into the workspace (https://github.com/org/repo or org/repo). Only with --harness or --spec, and refused where the session is created as a sandbox with an agent (its create request has no repository list): see create --help.")
 	AddStringFlag(cmd, doctl.ArgAgentTriggerPrompt, "", "", "Initial prompt to send once the session is ready")
-	AddStringFlag(cmd, doctl.ArgAgentName, "", "", "Name for the new session. On flat manifests sets top-level name; on legacy envelopes sets metadata.name. If omitted, the server auto-generates a name. Must be unique among your team's active sessions. Required with --from-config.")
+	AddStringFlag(cmd, doctl.ArgAgentName, "", "", "Name for the new session. On flat manifests sets top-level name; on legacy envelopes sets metadata.name. If omitted, the server auto-generates a name. Must be unique among your team's active sessions. Required with --from-config. Refused where the session is created as a sandbox with an agent (a sandbox has no name): see create --help.")
 	AddStringSliceFlag(cmd, doctl.ArgAgentSecret, "", nil, agentSecretFlagDesc)
 	AddStringFlag(cmd, doctl.ArgAgentPermission, "", defaultHarnessPermission, agentPermissionFlagDesc)
 	AddStringFlag(cmd, doctl.ArgAgentTemplate, "", "", agentTemplateFlagDesc)
@@ -1453,7 +1457,7 @@ func sendInitialPrompt(c *CmdConfig, sessionID string, src *agentCreationSource)
 	if src.prompt == "" || manifestIncludesPrompt(src.manifest, src.prompt) {
 		return nil
 	}
-	if _, err := c.HostedAgents().SendInput(sessionID, &godo.HostedAgentSendInputRequest{Text: src.prompt}); err != nil {
+	if _, err := agentSessions(c).SendInput(sessionID, &godo.HostedAgentSendInputRequest{Text: src.prompt}); err != nil {
 		return fmt.Errorf("sending initial prompt: %w", err)
 	}
 	return nil
@@ -1537,7 +1541,7 @@ func RunAgentsStartProxy(c *CmdConfig) error {
 		return err
 	}
 
-	svc := c.HostedAgents()
+	svc := agentSessions(c)
 	sessionID, err := resolveSessionRef(svc, sessionRef)
 	if err != nil {
 		return err
@@ -2180,7 +2184,7 @@ func RunAgentsDestroy(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
-	if err := c.HostedAgents().DestroySession(sessionID); err != nil {
+	if err := agentSessions(c).DestroySession(sessionID); err != nil {
 		return err
 	}
 	stylingEnabled = detectStyling()
@@ -2194,7 +2198,7 @@ func RunAgentsPause(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
-	if err := c.HostedAgents().PauseSession(sessionID); err != nil {
+	if err := agentSessions(c).PauseSession(sessionID); err != nil {
 		return err
 	}
 	stylingEnabled = detectStyling()
@@ -2217,7 +2221,7 @@ func RunAgentsCancel(c *CmdConfig) error {
 		return err
 	}
 	runID = strings.TrimSpace(runID)
-	res, err := c.HostedAgents().CancelTurn(sessionID, runID)
+	res, err := agentSessions(c).CancelTurn(sessionID, runID)
 	if err != nil {
 		return beautifyAgentError(err)
 	}
@@ -2260,7 +2264,7 @@ func RunAgentsResume(c *CmdConfig) error {
 		return err
 	}
 	warnBoundReuseSession(c, sessionID)
-	if err := c.HostedAgents().ResumeSession(sessionID); err != nil {
+	if err := agentSessions(c).ResumeSession(sessionID); err != nil {
 		return err
 	}
 	stylingEnabled = detectStyling()
@@ -2543,18 +2547,8 @@ func completeProviderAuth(c *CmdConfig, svc do.HostedAgentsService, provider str
 // Tests may lower this to avoid allocating a 50 GiB file on disk.
 var maxWorkspaceTransferBytes int64 = 50 << 30 // 50 GiB
 
-// workspaceObjectHTTPClient performs direct PUT/GET against presigned object
-// URLs returned by the staged transfer APIs. No client timeout so large
-// transfers are not cut off by an arbitrary deadline.
-var workspaceObjectHTTPClient = &http.Client{}
-
-// workspaceTransferPollInterval is how often GetTransfer is polled after commit
-// (upload) or create (download). Tests may shorten this.
-var workspaceTransferPollInterval = time.Second
-
 // RunAgentsUpload sends a local file (or tar archive) into a session's
-// workspace sandbox via the workspace transfer API. The SHA-256 of the payload
-// is computed up front and forwarded so the guest can verify what it received.
+// workspace sandbox through the sandbox files API.
 func RunAgentsUpload(c *CmdConfig) error {
 	sessionID, err := sessionIDArg(c)
 	if err != nil {
@@ -2607,17 +2601,28 @@ func runWorkspaceUpload(c *CmdConfig, sessionID, localFile, workspacePath string
 		}
 	}
 
-	// Hash the payload before sending so integrity can be verified end-to-end;
-	// rewind afterward so the same bytes stream as the body / parts.
-	sum, err := hashFile(f)
+	// godo hashes the payload and verifies it end to end.
+	abs := workspaceAbsPath(workspacePath)
+	res, err := c.Sandboxes().UploadFile(sessionID, abs, f, isArchive)
 	if err != nil {
-		return fmt.Errorf("hashing upload file: %w", err)
+		return err
 	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		return fmt.Errorf("rewinding upload file: %w", err)
+	written := res.BytesWritten
+	if written == 0 {
+		written = info.Size()
 	}
-
-	return workspaceTransferUpload(c, sessionID, workspacePath, f, info.Size(), isArchive, sum)
+	if agentStructuredOutput(c) {
+		return c.Display(&displayers.HostedAgentWorkspaceUpload{
+			Uploads: []*godo.HostedAgentWorkspaceUploadResponse{{
+				Path:         workspacePath,
+				BytesWritten: written,
+			}},
+			Single: true,
+		})
+	}
+	stylingEnabled = detectStyling()
+	printWorkspaceUploadCard(c.Out, workspacePath, written)
+	return nil
 }
 
 // validateArchiveUpload checks that --archive payloads are an uncompressed tar
@@ -2660,195 +2665,10 @@ func hashFile(r io.Reader) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// workspacePartUploadURLBatchSize is how many part numbers doctl requests per
-// CreatePartUploadURLs call. OHS supports batching; requesting one-by-one adds
-// unnecessary round-trips for multi-GiB uploads.
-const workspacePartUploadURLBatchSize = 32
-
-// workspaceTransferUpload implements upload via /workspace/transfers:
-// CreateTransfer → batched CreatePartUploadURLs + PUT → CommitTransfer → poll GetTransfer.
-func workspaceTransferUpload(c *CmdConfig, sessionID, workspacePath string, f *os.File, size int64, isArchive bool, sha256hex string) error {
-	svc := c.HostedAgents()
-	create, err := svc.CreateWorkspaceTransfer(sessionID, &godo.HostedAgentWorkspaceTransferCreateRequest{
-		Direction: godo.HostedAgentWorkspaceTransferDirectionUpload,
-		Path:      workspacePath,
-		IsArchive: isArchive,
-		SizeBytes: size,
-		SHA256:    sha256hex,
-	})
-	if err != nil {
-		return err
-	}
-	if create.PartSize <= 0 {
-		return fmt.Errorf("workspace transfer returned invalid part_size %d", create.PartSize)
-	}
-
-	transferID := create.TransferID
-	cancel := func(reason string) {
-		_, _ = svc.CancelWorkspaceTransfer(sessionID, transferID, &godo.HostedAgentWorkspaceTransferCancelRequest{Reason: reason})
-	}
-
-	totalParts := int((size + create.PartSize - 1) / create.PartSize)
-	for startPart := 1; startPart <= totalParts; startPart += workspacePartUploadURLBatchSize {
-		endPart := startPart + workspacePartUploadURLBatchSize - 1
-		if endPart > totalParts {
-			endPart = totalParts
-		}
-		partNumbers := make([]int, 0, endPart-startPart+1)
-		for n := startPart; n <= endPart; n++ {
-			partNumbers = append(partNumbers, n)
-		}
-
-		urlsByPart, err := workspacePartUploadURLs(svc, sessionID, transferID, partNumbers)
-		if err != nil {
-			cancel("failed to obtain part upload URLs")
-			return fmt.Errorf("obtaining upload URLs for parts %d-%d: %w", startPart, endPart, err)
-		}
-
-		for partNumber := startPart; partNumber <= endPart; partNumber++ {
-			offset := int64(partNumber-1) * create.PartSize
-			partLen := create.PartSize
-			if remaining := size - offset; remaining < partLen {
-				partLen = remaining
-			}
-			section := io.NewSectionReader(f, offset, partLen)
-
-			uploadURL := urlsByPart[partNumber]
-			if uploadURL == "" {
-				cancel("failed to obtain part upload URL")
-				return fmt.Errorf("part upload URLs response missing part %d", partNumber)
-			}
-			if err := putWorkspaceObject(uploadURL, section, partLen); err != nil {
-				// URL may have expired; refresh once and retry the same part.
-				uploadURL, retryErr := workspacePartUploadURL(svc, sessionID, transferID, partNumber)
-				if retryErr != nil {
-					cancel("part upload failed")
-					return fmt.Errorf("uploading part %d: %w (refresh URL: %v)", partNumber, err, retryErr)
-				}
-				if _, seekErr := section.Seek(0, io.SeekStart); seekErr != nil {
-					cancel("part upload failed")
-					return fmt.Errorf("rewinding part %d: %w", partNumber, seekErr)
-				}
-				if retryPut := putWorkspaceObject(uploadURL, section, partLen); retryPut != nil {
-					cancel("part upload failed")
-					return fmt.Errorf("uploading part %d: %w", partNumber, retryPut)
-				}
-			}
-		}
-	}
-
-	if _, err := svc.CommitWorkspaceTransfer(sessionID, transferID, &godo.HostedAgentWorkspaceTransferCommitRequest{
-		SHA256: sha256hex,
-	}); err != nil {
-		cancel("commit failed")
-		return fmt.Errorf("committing workspace upload: %w", err)
-	}
-
-	xfer, err := pollWorkspaceTransfer(svc, sessionID, transferID)
-	if err != nil {
-		return err
-	}
-
-	written := xfer.BytesWritten
-	if written == 0 {
-		written = size
-	}
-	if agentStructuredOutput(c) {
-		return c.Display(&displayers.HostedAgentWorkspaceUpload{
-			Uploads: []*godo.HostedAgentWorkspaceUploadResponse{{
-				Path:         workspacePath,
-				BytesWritten: written,
-			}},
-			Single: true,
-		})
-	}
-	stylingEnabled = detectStyling()
-	printWorkspaceUploadCard(c.Out, workspacePath, written)
-	return nil
-}
-
-// workspacePartUploadURLs mints presigned PUT URLs for one or more 1-based parts.
-func workspacePartUploadURLs(svc do.HostedAgentsService, sessionID, transferID string, partNumbers []int) (map[int]string, error) {
-	if len(partNumbers) == 0 {
-		return nil, fmt.Errorf("part_numbers must not be empty")
-	}
-	out, err := svc.CreateWorkspaceTransferPartUploadURLs(sessionID, transferID, &godo.HostedAgentWorkspaceTransferPartUploadURLsRequest{
-		PartNumbers: partNumbers,
-	})
-	if err != nil {
-		return nil, err
-	}
-	urlsByPart := make(map[int]string, len(partNumbers))
-	for _, part := range out.PartURLs {
-		if part.PartNumber > 0 && part.UploadURL != "" {
-			urlsByPart[part.PartNumber] = part.UploadURL
-		}
-	}
-	for _, n := range partNumbers {
-		if urlsByPart[n] == "" {
-			return nil, fmt.Errorf("part upload URLs response missing part %d", n)
-		}
-	}
-	return urlsByPart, nil
-}
-
-// workspacePartUploadURL mints a presigned PUT URL for a single 1-based part.
-func workspacePartUploadURL(svc do.HostedAgentsService, sessionID, transferID string, partNumber int) (string, error) {
-	urls, err := workspacePartUploadURLs(svc, sessionID, transferID, []int{partNumber})
-	if err != nil {
-		return "", err
-	}
-	return urls[partNumber], nil
-}
-
-// putWorkspaceObject PUTs part bytes to a presigned object URL.
-func putWorkspaceObject(uploadURL string, body io.Reader, contentLength int64) error {
-	req, err := http.NewRequest(http.MethodPut, uploadURL, body)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/octet-stream")
-	req.ContentLength = contentLength
-
-	resp, err := workspaceObjectHTTPClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	io.Copy(io.Discard, resp.Body)
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("presigned upload returned HTTP %d", resp.StatusCode)
-	}
-	return nil
-}
-
-// pollWorkspaceTransfer waits until a staged transfer reaches a terminal status.
-func pollWorkspaceTransfer(svc do.HostedAgentsService, sessionID, transferID string) (*godo.HostedAgentWorkspaceTransfer, error) {
-	for {
-		xfer, err := svc.GetWorkspaceTransfer(sessionID, transferID)
-		if err != nil {
-			return nil, err
-		}
-		switch xfer.Status {
-		case godo.HostedAgentWorkspaceTransferStatusCompleted:
-			return xfer, nil
-		case godo.HostedAgentWorkspaceTransferStatusFailed:
-			msg := xfer.ErrorMessage
-			if msg == "" {
-				msg = "unknown error"
-			}
-			return nil, fmt.Errorf("workspace transfer failed: %s", msg)
-		default:
-			time.Sleep(workspaceTransferPollInterval)
-		}
-	}
-}
-
-// RunAgentsDownload fetches a file (or tar archive) from a session workspace via
-// the workspace transfer API: CreateTransfer → poll GetTransfer for download_url
-// + sha256 → GET the presigned URL → verify digest. Bytes are written to a
-// temporary file first and only moved into place once verification succeeds; a
-// failed transfer is discarded.
+// RunAgentsDownload fetches a file (or tar archive) from a session workspace
+// through the sandbox files API; godo checks the digest and size. Bytes are
+// written to a temporary file first and only moved into place once the transfer
+// succeeds; a failed transfer is discarded.
 func RunAgentsDownload(c *CmdConfig) error {
 	sessionID, err := sessionIDArg(c)
 	if err != nil {
@@ -2868,13 +2688,13 @@ func RunAgentsDownload(c *CmdConfig) error {
 		return err
 	}
 
-	return runWorkspaceDownload(c, c.HostedAgents(), sessionID, workspacePath, saveTo, asArchive)
+	return runWorkspaceDownload(c, c.Sandboxes(), sessionID, workspacePath, saveTo, asArchive)
 }
 
 // runWorkspaceDownload fetches a file (or tar archive) from a session
 // workspace sandbox. Shared by `doctl agents download` and the interactive
 // attach `/download` command.
-func runWorkspaceDownload(c *CmdConfig, svc do.HostedAgentsService, sessionID, workspacePath, saveTo string, asArchive bool) error {
+func runWorkspaceDownload(c *CmdConfig, svc do.SandboxesService, sessionID, workspacePath, saveTo string, asArchive bool) error {
 	written, err := workspaceTransferDownload(svc, sessionID, workspacePath, saveTo, asArchive)
 	if err != nil {
 		return err
@@ -2885,76 +2705,29 @@ func runWorkspaceDownload(c *CmdConfig, svc do.HostedAgentsService, sessionID, w
 	return nil
 }
 
-// workspaceTransferDownload implements download via /workspace/transfers:
-// CreateTransfer → poll GetTransfer → GET download_url → verify sha256.
-func workspaceTransferDownload(svc do.HostedAgentsService, sessionID, workspacePath, saveTo string, asArchive bool) (int64, error) {
-	create, err := svc.CreateWorkspaceTransfer(sessionID, &godo.HostedAgentWorkspaceTransferCreateRequest{
-		Direction: godo.HostedAgentWorkspaceTransferDirectionDownload,
-		Path:      workspacePath,
-		AsArchive: asArchive,
-	})
-	if err != nil {
-		return 0, err
-	}
-
-	xfer, err := pollWorkspaceTransfer(svc, sessionID, create.TransferID)
-	if err != nil {
-		return 0, err
-	}
-	if xfer.DownloadURL == "" {
-		return 0, fmt.Errorf("workspace transfer completed without a download_url")
-	}
-
-	return downloadWorkspaceObject(xfer.DownloadURL, saveTo, xfer.SHA256)
-}
-
-// downloadWorkspaceObject GETs a presigned URL into saveTo and optionally
-// verifies the SHA-256 digest from GetTransfer (no DOWSSHA1 body footer).
-func downloadWorkspaceObject(downloadURL, saveTo, wantSHA256 string) (int64, error) {
-	req, err := http.NewRequest(http.MethodGet, downloadURL, nil)
-	if err != nil {
-		return 0, err
-	}
-	resp, err := workspaceObjectHTTPClient.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		io.Copy(io.Discard, resp.Body)
-		return 0, fmt.Errorf("presigned download returned HTTP %d", resp.StatusCode)
-	}
-
-	dir := filepath.Dir(saveTo)
-	tmp, err := os.CreateTemp(dir, ".doctl-download-*")
+// workspaceTransferDownload downloads into a temp file beside saveTo and
+// renames it into place when the transfer is complete.
+func workspaceTransferDownload(svc do.SandboxesService, sessionID, workspacePath, saveTo string, asArchive bool) (int64, error) {
+	tmp, err := os.CreateTemp(filepath.Dir(saveTo), ".doctl-download-*")
 	if err != nil {
 		return 0, fmt.Errorf("creating temp file: %w", err)
 	}
 	tmpName := tmp.Name()
-	cleanup := func() {
+	if _, err := svc.DownloadFile(sessionID, workspaceAbsPath(workspacePath), tmp, asArchive); err != nil {
 		tmp.Close()
 		os.Remove(tmpName)
+		return 0, err
 	}
-
-	h := sha256.New()
-	written, copyErr := io.Copy(tmp, io.TeeReader(resp.Body, h))
-	if copyErr != nil {
-		cleanup()
-		return 0, fmt.Errorf("downloading workspace file: %w", copyErr)
+	written, err := tmp.Seek(0, io.SeekCurrent)
+	if err != nil {
+		tmp.Close()
+		os.Remove(tmpName)
+		return 0, err
 	}
 	if err := tmp.Close(); err != nil {
 		os.Remove(tmpName)
 		return 0, fmt.Errorf("flushing download: %w", err)
 	}
-
-	if wantSHA256 != "" {
-		got := hex.EncodeToString(h.Sum(nil))
-		if !strings.EqualFold(got, wantSHA256) {
-			os.Remove(tmpName)
-			return 0, fmt.Errorf("workspace download checksum mismatch: got %s, want %s", got, wantSHA256)
-		}
-	}
-
 	if err := os.Rename(tmpName, saveTo); err != nil {
 		os.Remove(tmpName)
 		return 0, fmt.Errorf("saving download to %s: %w", saveTo, err)
@@ -2997,7 +2770,7 @@ func RunAgentsApprove(c *CmdConfig) error {
 		}
 	}
 
-	if err := c.HostedAgents().ResolveHITL(sessionID, requestID, &godo.HostedAgentResolveHITLRequest{
+	if err := agentSessions(c).ResolveHITL(sessionID, requestID, &godo.HostedAgentResolveHITLRequest{
 		Outcome: outcome,
 		Source:  godo.HostedAgentResolutionSourceOutOfBand,
 		Content: content,
@@ -3035,7 +2808,7 @@ func RunAgentsLogs(c *CmdConfig) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	stream, err := c.HostedAgents().StreamSession(ctx, sessionID, &godo.HostedAgentSessionStreamOptions{
+	stream, err := agentSessions(c).StreamSession(ctx, sessionID, &godo.HostedAgentSessionStreamOptions{
 		ReplayOnly: true,
 	})
 	if err != nil {
@@ -3088,7 +2861,7 @@ func runAgentsAttachSession(c *CmdConfig, sessionID string) error {
 // current session, so `launch <session>` costs the same single GetSession the
 // old standalone `attach` did.
 func attachToSession(c *CmdConfig, sess *do.HostedAgentSession) error {
-	svc := c.HostedAgents()
+	svc := agentSessions(c)
 	sessionID := sess.SessionID
 
 	stylingEnabled = detectStyling()
@@ -7784,7 +7557,7 @@ func attachDownloadFromArgs(c *CmdConfig, svc do.HostedAgentsService, sessionID 
 		}
 		localFile = base
 	}
-	return runWorkspaceDownload(c, svc, sessionID, workspacePath, localFile, archive)
+	return runWorkspaceDownload(c, c.Sandboxes(), sessionID, workspacePath, localFile, archive)
 }
 
 // listPendingHITLs renders the current HITL queue. The head is marked with

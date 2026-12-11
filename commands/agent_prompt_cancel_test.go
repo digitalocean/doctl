@@ -104,10 +104,10 @@ func wireLivePrompt(t *testing.T, tm *tcMocks, client *godo.Client) {
 	tm.hostedAgents.EXPECT().GetSession(testPromptSessionID).Return(&do.HostedAgentSession{
 		HostedAgentSession: &godo.HostedAgentSession{SessionID: testPromptSessionID, Status: godo.HostedAgentSessionStatusReady},
 	}, nil).AnyTimes()
-	tm.hostedAgents.EXPECT().
-		StreamSession(gomock.Any(), testPromptSessionID, gomock.Any()).
-		DoAndReturn(func(ctx context.Context, _ string, opt *godo.HostedAgentSessionStreamOptions) (*godo.HostedAgentSessionStream, error) {
-			stream, _, err := client.HostedAgents.StreamSession(ctx, testPromptSessionID, opt)
+	tm.sandboxes.EXPECT().
+		StreamAgentEvents(gomock.Any(), testPromptSessionID, gomock.Any()).
+		DoAndReturn(func(ctx context.Context, _ string, opt *godo.SandboxAgentEventsOptions) (*godo.HostedAgentSessionStream, error) {
+			stream, _, err := client.Sandboxes.StreamAgentEvents(ctx, testPromptSessionID, opt)
 			return stream, err
 		}).AnyTimes()
 }
@@ -122,10 +122,10 @@ func TestAgentsPromptCtrlCCancelsTheRun(t *testing.T) {
 		wireLivePrompt(t, tm, client)
 		sent := make(chan struct{})
 		expectSendInput(tm, "").Do(func(string, *godo.HostedAgentSendInputRequest) { close(sent) })
-		tm.hostedAgents.EXPECT().CancelTurn(testPromptSessionID, testPromptRunID).
-			DoAndReturn(func(string, string) (do.HostedAgentCancelTurnResult, error) {
+		tm.sandboxes.EXPECT().CancelAgentRun(testPromptSessionID, testPromptRunID).
+			DoAndReturn(func(string, string) (*godo.SandboxAgentCancelResponse, error) {
 				live.frames <- promptFrame("evt-3", testPromptRunID, godo.HostedAgentEventKindRunFailed, cancelledRunFrame)
-				return do.HostedAgentCancelTurnResult{Outcome: do.HostedAgentCancelTurnAcked, RunID: testPromptRunID}, nil
+				return &godo.SandboxAgentCancelResponse{Outcome: godo.SandboxAgentCancelAcked, RunID: testPromptRunID}, nil
 			})
 
 		done := make(chan error, 1)

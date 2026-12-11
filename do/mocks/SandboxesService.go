@@ -44,6 +44,21 @@ func (m *MockSandboxesService) EXPECT() *MockSandboxesServiceMockRecorder {
 	return m.recorder
 }
 
+// CancelAgentRun mocks base method.
+func (m *MockSandboxesService) CancelAgentRun(sandboxID, runID string) (*godo.SandboxAgentCancelResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CancelAgentRun", sandboxID, runID)
+	ret0, _ := ret[0].(*godo.SandboxAgentCancelResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CancelAgentRun indicates an expected call of CancelAgentRun.
+func (mr *MockSandboxesServiceMockRecorder) CancelAgentRun(sandboxID, runID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CancelAgentRun", reflect.TypeOf((*MockSandboxesService)(nil).CancelAgentRun), sandboxID, runID)
+}
+
 // Create mocks base method.
 func (m *MockSandboxesService) Create(req *godo.SandboxCreateRequest) (*do.Sandbox, error) {
 	m.ctrl.T.Helper()
@@ -488,6 +503,20 @@ func (mr *MockSandboxesServiceMockRecorder) ResizeExec(ctx, sandboxID, execID, r
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ResizeExec", reflect.TypeOf((*MockSandboxesService)(nil).ResizeExec), ctx, sandboxID, execID, rows, cols)
 }
 
+// ResolveAgentApproval mocks base method.
+func (m *MockSandboxesService) ResolveAgentApproval(sandboxID, requestID string, body *godo.HostedAgentResolveHITLRequest) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ResolveAgentApproval", sandboxID, requestID, body)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// ResolveAgentApproval indicates an expected call of ResolveAgentApproval.
+func (mr *MockSandboxesServiceMockRecorder) ResolveAgentApproval(sandboxID, requestID, body any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ResolveAgentApproval", reflect.TypeOf((*MockSandboxesService)(nil).ResolveAgentApproval), sandboxID, requestID, body)
+}
+
 // Resume mocks base method.
 func (m *MockSandboxesService) Resume(sandboxID string) (*do.Sandbox, error) {
 	m.ctrl.T.Helper()
@@ -530,6 +559,21 @@ func (m *MockSandboxesService) SignalCommand(sandboxID string, pid int64, signal
 func (mr *MockSandboxesServiceMockRecorder) SignalCommand(sandboxID, pid, signal any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SignalCommand", reflect.TypeOf((*MockSandboxesService)(nil).SignalCommand), sandboxID, pid, signal)
+}
+
+// StartAgentRun mocks base method.
+func (m *MockSandboxesService) StartAgentRun(sandboxID string, input *godo.HostedAgentSendInputRequest) (*godo.HostedAgentSendInputResponse, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "StartAgentRun", sandboxID, input)
+	ret0, _ := ret[0].(*godo.HostedAgentSendInputResponse)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// StartAgentRun indicates an expected call of StartAgentRun.
+func (mr *MockSandboxesServiceMockRecorder) StartAgentRun(sandboxID, input any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StartAgentRun", reflect.TypeOf((*MockSandboxesService)(nil).StartAgentRun), sandboxID, input)
 }
 
 // StartCommand mocks base method.
@@ -575,6 +619,21 @@ func (m *MockSandboxesService) StartExec(ctx context.Context, sandboxID string, 
 func (mr *MockSandboxesServiceMockRecorder) StartExec(ctx, sandboxID, req any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StartExec", reflect.TypeOf((*MockSandboxesService)(nil).StartExec), ctx, sandboxID, req)
+}
+
+// StreamAgentEvents mocks base method.
+func (m *MockSandboxesService) StreamAgentEvents(ctx context.Context, sandboxID string, opt *godo.SandboxAgentEventsOptions) (*godo.HostedAgentSessionStream, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "StreamAgentEvents", ctx, sandboxID, opt)
+	ret0, _ := ret[0].(*godo.HostedAgentSessionStream)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// StreamAgentEvents indicates an expected call of StreamAgentEvents.
+func (mr *MockSandboxesServiceMockRecorder) StreamAgentEvents(ctx, sandboxID, opt any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StreamAgentEvents", reflect.TypeOf((*MockSandboxesService)(nil).StreamAgentEvents), ctx, sandboxID, opt)
 }
 
 // StreamCommand mocks base method.

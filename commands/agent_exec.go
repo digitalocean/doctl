@@ -14,7 +14,9 @@ limitations under the License.
 package commands
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -44,8 +46,10 @@ var execExit = os.Exit
 // guest's exit code becomes doctl's, so the command composes in a pipeline or an
 // `&&` chain.
 //
-// Default (text) output streams as the guest produces it. `-o json` still uses
-// the buffered API response so scripts that parse the document stay stable.
+// It runs on the sandbox exec API, so --env sets variables for the command and
+// --stdin sends this terminal's standard input to it. Default (text) output
+// streams as the guest produces it. `-o json` collects the whole run and prints
+// one document, so scripts that parse it stay stable.
 func RunAgentsExec(c *CmdConfig) error {
 	// args[0] is the session; everything after it is the guest command. Callers
 	// separate the two with `--`, without which cobra would try to parse the
@@ -65,30 +69,37 @@ func RunAgentsExec(c *CmdConfig) error {
 		return err
 	}
 
-	workdir, err := c.Doit.GetString(c.NS, doctl.ArgAgentExecWorkdir)
+	opts := sandboxExecOptions{argv: argv}
+	if opts.cwd, err = c.Doit.GetString(c.NS, doctl.ArgAgentExecWorkdir); err != nil {
+		return err
+	}
+	if opts.cwd == "" {
+		// The sandbox exec route starts in /; the command runs in the workspace.
+		opts.cwd = agentWorkspaceRoot
+	}
+	if opts.timeout, err = c.Doit.GetInt(c.NS, doctl.ArgAgentExecTimeout); err != nil {
+		return err
+	}
+	pairs, err := c.Doit.GetStringSlice(c.NS, doctl.ArgSandboxEnv)
 	if err != nil {
 		return err
 	}
-	timeout, err := c.Doit.GetInt(c.NS, doctl.ArgAgentExecTimeout)
-	if err != nil {
+	if opts.env, err = parseEnvPairs(pairs); err != nil {
+		return err
+	}
+	if opts.stdin, err = c.Doit.GetBool(c.NS, doctl.ArgSandboxStdin); err != nil {
 		return err
 	}
 
 	// SIGTERM alongside SIGINT so Ctrl-C or a plain `kill` stops the wait
 	// instead of hanging until the server's own timeout. Giving up locally does
-	// NOT yet stop the guest process — it runs on until its timeout.
+	// NOT stop the guest process.
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 
-	req := &godo.HostedAgentSandboxExecRequest{
-		Argv:           argv,
-		Workdir:        workdir,
-		TimeoutSeconds: int64(timeout),
-	}
-
-	// Structured output needs the full document; keep the buffered call.
+	// Structured output needs the full document, so collect the run.
 	if agentStructuredOutput(c) {
-		resp, err := c.HostedAgents().ExecInSandbox(ctx, sessionID, req)
+		resp, err := collectSandboxExec(ctx, c.Sandboxes(), sessionID, opts)
 		if err != nil {
 			return err
 		}
@@ -101,34 +112,34 @@ func RunAgentsExec(c *CmdConfig) error {
 		return exitWithGuestStatus(resp.ExitCode)
 	}
 
-	var (
-		exitCode int
-		sawExit  bool
-	)
-	err = c.HostedAgents().StreamExecInSandbox(ctx, sessionID, req, func(ev do.SandboxExecEvent) error {
-		if len(ev.Stdout) > 0 {
-			if _, werr := c.Out.Write(ev.Stdout); werr != nil {
-				return werr
-			}
-		}
-		if len(ev.Stderr) > 0 {
-			if _, werr := execStderr.Write(ev.Stderr); werr != nil {
-				return werr
-			}
-		}
-		if ev.ExitCode != nil {
-			exitCode = *ev.ExitCode
-			sawExit = true
-		}
-		return nil
-	})
+	env := defaultExecEnv(c.Out)
+	env.stderr = execStderr
+	err = runSandboxExec(ctx, c.Sandboxes(), sessionID, opts, env)
+	var exitErr *ExitCodeError
+	if errors.As(err, &exitErr) {
+		return exitWithGuestStatus(exitErr.Code)
+	}
+	return err
+}
+
+// collectSandboxExec runs a command to the end and returns its output and exit
+// status.
+func collectSandboxExec(ctx context.Context, svc do.SandboxesService, id string, opts sandboxExecOptions) (*godo.HostedAgentSandboxExecResponse, error) {
+	var stdout, stderr bytes.Buffer
+	env := defaultExecEnv(&stdout)
+	env.stderr = &stderr
+	err := runSandboxExec(ctx, svc, id, opts, env)
+	resp := &godo.HostedAgentSandboxExecResponse{}
+	var exitErr *ExitCodeError
+	if errors.As(err, &exitErr) {
+		resp.ExitCode = exitErr.Code
+		err = nil
+	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if !sawExit {
-		return fmt.Errorf("exec stream ended without an exit status")
-	}
-	return exitWithGuestStatus(exitCode)
+	resp.Stdout, resp.Stderr = stdout.String(), stderr.String()
+	return resp, nil
 }
 
 // disableRetriesForExec swaps in a client that does not retry, following the
@@ -148,6 +159,7 @@ func disableRetriesForExec(c *CmdConfig) error {
 		return fmt.Errorf("unable to initialize DigitalOcean API client: %s", err)
 	}
 	c.HostedAgents = func() do.HostedAgentsService { return do.NewHostedAgentsService(godoClient) }
+	c.Sandboxes = func() do.SandboxesService { return do.NewSandboxesService(godoClient) }
 	return nil
 }
 
