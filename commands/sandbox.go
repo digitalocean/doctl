@@ -49,10 +49,12 @@ func Sandbox() *Command {
 	cmdSandboxCreate := CmdBuilder(cmd, RunSandboxCreate, "create",
 		"Create a sandbox",
 		"Creates a sandbox from a template and returns once it is running. "+
-			"Without flags it uses the `"+defaultSandboxTemplate+"` template and the `"+defaultSandboxSize+"` size.",
+			"Without flags it uses the `"+defaultSandboxTemplate+"` template and the `"+defaultSandboxSize+"` size. "+
+			sandboxAgentCreateHelp,
 		Writer, aliasOpt("c"), displayerType(&displayers.Sandbox{}))
 	AddStringFlag(cmdSandboxCreate, doctl.ArgSandboxTemplate, "", defaultSandboxTemplate,
-		"The template to create the sandbox from")
+		"The template to create the sandbox from. With --agent or --agent-spec it defaults to coding-<harness>")
+	addSandboxAgentFlags(cmdSandboxCreate)
 	AddStringFlag(cmdSandboxCreate, doctl.ArgSizeSlug, "", defaultSandboxSize,
 		"The size slug of the sandbox. It must be an enabled size")
 	AddBoolFlag(cmdSandboxCreate, doctl.ArgSandboxAllowInternetAccess, "", true,
@@ -82,6 +84,9 @@ func Sandbox() *Command {
 	AddStringFlag(cmdSandboxCreate, doctl.ArgSandboxSubnetUUID, "", "",
 		"The subnet of --vpc-uuid. The VPC's default subnet is used when empty")
 	cmdSandboxCreate.Example = "The following example creates a sandbox from the default template and size: doctl sandbox create\n\n" +
+		"The following example creates a sandbox that runs a Claude Code agent on the coding-claude-code template: " +
+		"doctl sandbox create --agent claude-code --model <model> --agent-secret HARNESS_INFERENCE_API_KEY=$KEY --permission ask\n\n" +
+		"The following example creates an agent sandbox from a manifest: doctl sandbox create --agent-spec agent.yaml --size mars-4vcpu-8gb\n\n" +
 		"The following example mounts a Spaces bucket read-only: doctl sandbox create " +
 		"--mount \"path=/workspace/data;bucket=my-bucket;endpoint=https://nyc3.digitaloceanspaces.com;access-key=$KEY;secret-key=$SECRET;read-only=true\"\n\n" +
 		"The following example publishes ports 3000 and 5173 as preview URLs: doctl sandbox create --ingress-port 3000 --ingress-port 5173\n\n" +
@@ -177,7 +182,7 @@ func RunSandboxCreate(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
-	if strings.TrimSpace(template) == "" {
+	if strings.TrimSpace(template) == "" && agentFlagChanged(c, doctl.ArgSandboxTemplate) {
 		return errors.New("--template must not be empty")
 	}
 	size, err := c.Doit.GetString(c.NS, doctl.ArgSizeSlug)
@@ -279,9 +284,17 @@ func RunSandboxCreate(c *CmdConfig) error {
 		req.EnvVars = env
 	}
 
+	withAgent, err := applySandboxAgent(c, req)
+	if err != nil {
+		return err
+	}
+
 	sb, err := c.Sandboxes().Create(req)
 	if err != nil {
 		return err
+	}
+	if withAgent {
+		showSandboxAgentColumns(c, sb, req.Agent)
 	}
 	return c.Display(&displayers.Sandbox{Sandboxes: do.Sandboxes{*sb}})
 }
