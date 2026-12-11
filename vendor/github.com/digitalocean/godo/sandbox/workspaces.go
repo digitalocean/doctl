@@ -15,6 +15,10 @@ type CreateWorkspaceParams struct {
 	SizeLimitGiB int
 	// Name is optional.
 	Name string
+	// IdempotencyKey makes a retried CreateWorkspace safe: within 24 hours the
+	// same key and params return the first workspace. When empty, a new random
+	// key is sent, the same one on every retry of that call.
+	IdempotencyKey string
 }
 
 // ListWorkspacesParams are the options for ListWorkspaces. Every field is
@@ -58,7 +62,7 @@ func (c *Client) CreateWorkspace(ctx context.Context, params CreateWorkspacePara
 		return nil, fmt.Errorf("sandbox: workspace SizeLimitGiB %d must be between 1 and 100", params.SizeLimitGiB)
 	}
 	info, _, err := c.API.Sandboxes.CreateWorkspace(ctx, &godo.SandboxWorkspaceCreateRequest{
-		Name: params.Name, SizeLimitGiB: params.SizeLimitGiB,
+		Name: params.Name, SizeLimitGiB: params.SizeLimitGiB, IdempotencyKey: params.IdempotencyKey,
 	})
 	if err != nil {
 		return nil, err

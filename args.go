@@ -639,6 +639,8 @@ const (
 
 	// ArgSandboxRollbackSnapshot is the snapshot a sandbox is rolled back to.
 	ArgSandboxRollbackSnapshot = "snapshot-id"
+	// ArgSandboxIdempotencyKey makes a retried sandbox create, fork, rollback or workspace create safe.
+	ArgSandboxIdempotencyKey = "idempotency-key"
 	// ArgSandboxForkCount is how many forks to start.
 	ArgSandboxForkCount = "count"
 	// ArgSandboxMetricsStart is the unix start time for sandbox metrics.

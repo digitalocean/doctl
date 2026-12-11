@@ -86,6 +86,7 @@ func (s *Sandbox) Pause(ctx context.Context) error {
 // Rollback restores the sandbox to one of its own COMPLETE snapshots. It keeps
 // its ID and is running when this returns. Running commands end and in-flight
 // file transfers are cancelled. A sandbox with a workspace cannot be rolled back.
+// To make a retry safe, pass a context from WithIdempotencyKey.
 func (s *Sandbox) Rollback(ctx context.Context, snapshotID string) error {
 	info, _, err := s.client.API.Sandboxes.Rollback(ctx, s.Info.ID, snapshotID)
 	if err != nil {
@@ -116,7 +117,8 @@ func (e *ForkError) Error() string { return "sandbox: fork failed: " + e.Message
 // Fork starts count (1 to 4; 0 means 1) new sandboxes from the current state of
 // this one, which must be running or paused. The results come back in order; check each
 // Err, because a fork can fail while the others start. Retrying creates new
-// forks.
+// forks, unless the context comes from WithIdempotencyKey: then a retry with
+// the same key and count returns the first forks.
 func (s *Sandbox) Fork(ctx context.Context, count int) ([]ForkResult, error) {
 	if count == 0 {
 		count = 1
