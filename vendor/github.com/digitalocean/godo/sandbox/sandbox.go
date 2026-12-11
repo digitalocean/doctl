@@ -10,7 +10,8 @@ import (
 )
 
 // Sandbox is a DigitalOcean Sandbox. Get one from Client.Create, Get,
-// Connect or List.
+// Connect or List. When Info.Agent is set (see HasAgent), AsAgent gives the
+// AgentSandbox.
 type Sandbox struct {
 	client *Client
 
@@ -27,9 +28,10 @@ type Sandbox struct {
 	// terminal.
 	Exec *Exec
 
-	// Agent is a stand-in: a bare sandbox has no agent, so every call on it
-	// fails with an *UnsupportedError and sends no request. Create the sandbox
-	// with Client.CreateAgent to get one.
+	// Agent is a stand-in: a bare Sandbox never runs the agent, so every call on
+	// it fails with an *UnsupportedError and sends no request. For a sandbox
+	// whose record has an agent, use AsAgent, or create it with
+	// Client.CreateAgent.
 	Agent Harness
 }
 
@@ -39,6 +41,20 @@ func newSandbox(c *Client, info godo.Sandbox) *Sandbox {
 	sb.Files = &Files{client: c, sandboxID: info.ID}
 	sb.Exec = &Exec{client: c, sandboxID: info.ID}
 	return sb
+}
+
+// HasAgent reports whether the record, as last returned by the API, has an
+// agent: the sandbox was created with one.
+func (s *Sandbox) HasAgent() bool { return s.Info.Agent != nil }
+
+// AsAgent returns the sandbox as an AgentSandbox when the record has an agent,
+// and false for a bare sandbox. It sends no request and shares this Sandbox, so
+// Refresh on either updates both. Use it on the result of Get, List or Connect.
+func (s *Sandbox) AsAgent() (*AgentSandbox, bool) {
+	if !s.HasAgent() {
+		return nil, false
+	}
+	return wrapAgentSandbox(s), true
 }
 
 // ID is the sandbox ID.
@@ -76,6 +92,16 @@ func (s *Sandbox) IsRunning(ctx context.Context) (bool, error) {
 // Pause pauses the sandbox. Resume it to use it again.
 func (s *Sandbox) Pause(ctx context.Context) error {
 	info, _, err := s.client.API.Sandboxes.Pause(ctx, s.Info.ID)
+	if err != nil {
+		return err
+	}
+	s.Info = *info
+	return nil
+}
+
+// Update updates mutable settings on a running or paused durable sandbox.
+func (s *Sandbox) Update(ctx context.Context, req *godo.SandboxUpdateRequest) error {
+	info, _, err := s.client.API.Sandboxes.Update(ctx, s.Info.ID, req)
 	if err != nil {
 		return err
 	}

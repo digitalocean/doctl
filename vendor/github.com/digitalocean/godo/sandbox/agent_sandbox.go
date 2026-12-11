@@ -7,7 +7,8 @@ import (
 )
 
 // AgentSandbox is a sandbox with a managed agent in it. Get one from
-// Client.CreateAgent or GetSession.
+// Client.CreateAgent, or Sandbox.AsAgent on a sandbox from Get, List
+// or Connect whose record has an agent.
 //
 // It is a bare Sandbox, so every sandbox call works on it: Commands, Files,
 // Exec, Pause, Resume, CreateSnapshot, Fork, Rollback, GetPreviewURL, Refresh,
@@ -26,7 +27,12 @@ type AgentSandbox struct {
 }
 
 func newAgentSandbox(c *Client, info godo.Sandbox) *AgentSandbox {
-	box := &AgentSandbox{Sandbox: newSandbox(c, info)}
+	return wrapAgentSandbox(newSandbox(c, info))
+}
+
+// wrapAgentSandbox puts the agent on a bare Sandbox. It sends no request.
+func wrapAgentSandbox(sb *Sandbox) *AgentSandbox {
+	box := &AgentSandbox{Sandbox: sb}
 	box.Agent = &AgentHandle{box: box}
 	return box
 }

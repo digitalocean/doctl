@@ -196,10 +196,15 @@ Find existing sandboxes:
 ```go
 sb, err := c.Get(ctx, id)      // fetch by ID
 sb, err := c.Connect(ctx, id)  // fetch, and resume it if it is paused
+// Get, Connect and List return *Sandbox. sb.HasAgent() says whether the record has an
+// agent (sb.Info.Agent, never with secrets); sb.AsAgent() then gives the *AgentSandbox.
 
 for sb, err := range c.List(&sandbox.ListParams{State: godo.SandboxStateRunning}).All(ctx) {
     if err != nil { ... }
     fmt.Println(sb.ID(), sb.Template())
+    if box, ok := sb.AsAgent(); ok { // the record has an agent: no extra request
+        fmt.Println("  agent", sb.Info.Agent.Harness, box.SessionID())
+    }
 }
 
 pages := c.List(&sandbox.ListParams{Limit: 50}) // or one page at a time
@@ -365,7 +370,7 @@ Because an agent sandbox is a sandbox, everything on a bare `Sandbox` works on i
 | `Approve`, `Reject`, `Defer`, `ResolveApproval`, `OnApproval` | `POST agent/approvals/{request_id}` |
 | `Cancel(ctx, runID)` | `POST agent/cancel`; the outcome is `acked`, `no_turn` or `unsupported` |
 
-Events are delivered at least once: the stream drops a repeated `event_id` and ignores keepalive comments, and `Events` does not reconnect on its own. `box.Agent` also has `Checkpoint` (a snapshot), `Fork`, `Rollback`, `Pause`, `Resume`, `Refresh`, `WaitUntilReady`, `Destroy` and `Exec`, which call the sandbox calls above. `c.GetSession(ctx, id)` reads the sandbox and wraps it as an `AgentSandbox`; `c.List` lists agent sandboxes together with bare ones (the records carry no agent marker). Only triggers use the harness API. A sandbox created without an agent answers 404 `session not found` on the agent calls. Failed calls are `*godo.ErrorResponse`, so `sandbox.IsNotFound` and the other helpers apply. The agent calls send no idempotency key.
+Events are delivered at least once: the stream drops a repeated `event_id` and ignores keepalive comments, and `Events` does not reconnect on its own. `box.Agent` also has `Checkpoint` (a snapshot), `Fork`, `Rollback`, `Pause`, `Resume`, `Refresh`, `WaitUntilReady`, `Destroy` and `Exec`, which call the sandbox calls above. `c.Get`, `c.Connect` and `c.List` return `*Sandbox` for both kinds: the record carries the agent (`sb.Info.Agent`, never secrets or runtime config), `sb.HasAgent()` tells them apart, and `sb.AsAgent()` builds the `AgentSandbox` from it with no extra request. Only triggers use the harness API: with the default API URL they go to the mem1 host `https://api-mem1.digitalocean.com` (the region is fixed and cannot be chosen), while sandbox calls use `https://api.digitalocean.com`. A custom `APIURL` or `DIGITALOCEAN_API_URL` serves every call, triggers included. A sandbox created without an agent answers 404 `session not found` on the agent calls. Failed calls are `*godo.ErrorResponse`, so `sandbox.IsNotFound` and the other helpers apply. The agent calls send no idempotency key.
 
 The raw calls are `client.Sandboxes.StartAgentRun`, `StreamAgentEvents`, `ResolveAgentApproval` and `CancelAgentRun`.
 

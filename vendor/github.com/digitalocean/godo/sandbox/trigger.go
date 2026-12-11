@@ -209,7 +209,7 @@ func (p *TriggerParams) request() *godo.HostedAgentTriggerCreateRequest {
 }
 
 func (c *Client) createTrigger(ctx context.Context, req *godo.HostedAgentTriggerCreateRequest) (*Trigger, error) {
-	out, _, err := c.API.HostedAgentTriggers.Create(ctx, req)
+	out, _, err := c.triggerAPI().HostedAgentTriggers.Create(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -253,7 +253,7 @@ func (c *Client) GetTrigger(ctx context.Context, id string) (*Trigger, error) {
 	if strings.TrimSpace(id) == "" {
 		return nil, errors.New("sandbox: GetTrigger: id is required")
 	}
-	info, _, err := c.API.HostedAgentTriggers.Get(ctx, id)
+	info, _, err := c.triggerAPI().HostedAgentTriggers.Get(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -269,7 +269,7 @@ func (c *Client) TriggerForSandbox(ctx context.Context, sessionID string) (*Trig
 	if strings.TrimSpace(sessionID) == "" {
 		return nil, errors.New("sandbox: TriggerForSandbox: session id is required")
 	}
-	info, _, err := c.API.HostedAgentTriggers.GetBySession(ctx, sessionID)
+	info, _, err := c.triggerAPI().HostedAgentTriggers.GetBySession(ctx, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +285,7 @@ func (b *AgentSandbox) BoundTrigger(ctx context.Context) (*Trigger, error) {
 
 // Refresh reloads the record. The Secret is kept.
 func (t *Trigger) Refresh(ctx context.Context) error {
-	info, _, err := t.client.API.HostedAgentTriggers.Get(ctx, t.ID)
+	info, _, err := t.client.triggerAPI().HostedAgentTriggers.Get(ctx, t.ID)
 	if err != nil {
 		return err
 	}
@@ -334,7 +334,7 @@ func (t *Trigger) Resume(ctx context.Context) error {
 }
 
 func (t *Trigger) update(ctx context.Context, req *godo.HostedAgentTriggerUpdateRequest) error {
-	info, _, err := t.client.API.HostedAgentTriggers.Update(ctx, t.ID, req)
+	info, _, err := t.client.triggerAPI().HostedAgentTriggers.Update(ctx, t.ID, req)
 	if err != nil {
 		return err
 	}
@@ -346,7 +346,7 @@ func (t *Trigger) update(ctx context.Context, req *godo.HostedAgentTriggerUpdate
 // the response (which says when the old secret stops working). A cron trigger
 // is a conflict error from the API.
 func (t *Trigger) RotateSecret(ctx context.Context, opt *RotateOptions) (*godo.HostedAgentTriggerRotateSecretResponse, error) {
-	out, _, err := t.client.API.HostedAgentTriggers.RotateSecret(ctx, t.ID, opt)
+	out, _, err := t.client.triggerAPI().HostedAgentTriggers.RotateSecret(ctx, t.ID, opt)
 	if err != nil {
 		return nil, err
 	}
@@ -357,7 +357,7 @@ func (t *Trigger) RotateSecret(ctx context.Context, opt *RotateOptions) (*godo.H
 // Delete deletes the trigger. A trigger bound to a session only unbinds it: the
 // session stays.
 func (t *Trigger) Delete(ctx context.Context) error {
-	_, err := t.client.API.HostedAgentTriggers.Delete(ctx, t.ID)
+	_, err := t.client.triggerAPI().HostedAgentTriggers.Delete(ctx, t.ID)
 	return err
 }
 
@@ -368,7 +368,7 @@ func (t *Trigger) Executions(p *TriggerExecutionsParams) *Pages[godo.HostedAgent
 		p = &TriggerExecutionsParams{}
 	}
 	return &Pages[godo.HostedAgentTriggerExecution]{fetch: func(ctx context.Context, token string) ([]godo.HostedAgentTriggerExecution, string, error) {
-		out, _, err := t.client.API.HostedAgentTriggers.ListExecutions(ctx, t.ID, &godo.HostedAgentTriggerExecutionListOptions{
+		out, _, err := t.client.triggerAPI().HostedAgentTriggers.ListExecutions(ctx, t.ID, &godo.HostedAgentTriggerExecutionListOptions{
 			PageSize: p.PageSize, PageToken: token, Status: p.Status,
 		})
 		if err != nil {
@@ -380,7 +380,7 @@ func (t *Trigger) Executions(p *TriggerExecutionsParams) *Pages[godo.HostedAgent
 
 // Execution returns one execution: its status, failure reason, payload, output and session id.
 func (t *Trigger) Execution(ctx context.Context, id string) (*godo.HostedAgentTriggerExecution, error) {
-	out, _, err := t.client.API.HostedAgentTriggers.GetExecution(ctx, t.ID, id)
+	out, _, err := t.client.triggerAPI().HostedAgentTriggers.GetExecution(ctx, t.ID, id)
 	return out, err
 }
 
@@ -388,6 +388,6 @@ func (t *Trigger) Execution(ctx context.Context, id string) (*godo.HostedAgentTr
 // session is only paused, and its current turn may still finish. Do not cancel
 // a turn the trigger started: that fails the execution.
 func (t *Trigger) CancelExecution(ctx context.Context, id string) (*godo.HostedAgentTriggerExecution, error) {
-	out, _, err := t.client.API.HostedAgentTriggers.Cancel(ctx, t.ID, id, nil)
+	out, _, err := t.client.triggerAPI().HostedAgentTriggers.Cancel(ctx, t.ID, id, nil)
 	return out, err
 }
