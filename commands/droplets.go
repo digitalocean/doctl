@@ -150,6 +150,15 @@ If you do not specify a region, the Droplet is created in the default region for
 	AddBoolFlag(cmdRunDropletList, doctl.ArgGPUs, "", false, "List GPU Droplets only. By default, only non-GPU Droplets are returned.")
 	cmdRunDropletList.Example = `The following example retrieves a list of all Droplets in the ` + "`" + `nyc1` + "`" + ` region: doctl compute droplet list --region nyc1`
 
+	cmdDropletListPendingReclaim := CmdBuilder(cmd, RunDropletListPendingReclaim, "list-pending-reclaim", "List spot Droplets that are scheduled to be reclaimed", `Retrieves a list of spot Droplets on your account that are scheduled to be reclaimed, including the following information about each:
+
+- The Droplet's ID
+- The estimated time the Droplet will be reclaimed, in ISO8601 combined date and time format
+
+A Droplet is removed from the list once it is destroyed.`, Writer,
+		displayerType(&displayers.DropletPendingReclaim{}))
+	cmdDropletListPendingReclaim.Example = `The following example retrieves a list of spot Droplets on your account that are scheduled to be reclaimed: doctl compute droplet list-pending-reclaim`
+
 	cmdDropletNeighbors := CmdBuilder(cmd, RunDropletNeighbors, "neighbors <droplet-id>", "List a Droplet's neighbors on your account", `Lists your Droplets that are on the same physical hardware, including the following details:`+dropletDetails, Writer,
 		aliasOpt("n"), displayerType(&displayers.Droplet{}))
 	cmdDropletNeighbors.Example = `The following example retrieves a list of Droplets that are on the same physical hardware as the Droplet with the ID ` + "`" + `386734086` + "`" + ` and uses the ` + "`" + `--format` + "`" + ` flag to return only each Droplet's ID, name and public IPv4 address: doctl compute droplet neighbors 386734086 --format ID,Name,PublicIPv4`
@@ -808,6 +817,17 @@ func RunDropletKernels(c *CmdConfig) error {
 	}
 
 	item := &displayers.Kernel{Kernels: list}
+	return c.Display(item)
+}
+
+// RunDropletListPendingReclaim returns a list of spot droplets that are scheduled to be reclaimed.
+func RunDropletListPendingReclaim(c *CmdConfig) error {
+	list, err := c.Droplets().ListPendingReclaim()
+	if err != nil {
+		return err
+	}
+
+	item := &displayers.DropletPendingReclaim{DropletPendingReclaims: list}
 	return c.Display(item)
 }
 

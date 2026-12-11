@@ -53,7 +53,7 @@ func TestHarborDatasetErrorColumn(t *testing.T) {
 		},
 	}}
 
-	assert.Equal(t, []string{"Name", "Status", "Tasks", "UUID", "CreatedAt", "Error"}, item.Cols())
+	assert.Equal(t, []string{"Name", "Status", "TaskCount", "UUID", "CreatedAt", "Error"}, item.Cols())
 	assert.Equal(t, "Error", item.ColMap()["Error"])
 
 	rows := item.KV()
@@ -65,7 +65,7 @@ func TestHarborDatasetErrorColumn(t *testing.T) {
 	text := out.String()
 	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
 	require.Len(t, lines, 3)
-	assert.Equal(t, []string{"Name", "Status", "Tasks", "UUID", "Created", "At", "Error"}, strings.Fields(lines[0]))
+	assert.Equal(t, []string{"Name", "Status", "Task", "Count", "UUID", "Created", "At", "Error"}, strings.Fields(lines[0]))
 	assert.Contains(t, lines[1], "broken")
 	assert.Contains(t, lines[1], "dataset.toml: name is required see dataset.toml:1")
 	assert.Contains(t, lines[2], "ready")
@@ -73,7 +73,17 @@ func TestHarborDatasetErrorColumn(t *testing.T) {
 	assert.NotContains(t, text, "not shown on a ready dataset")
 
 	item.Single = true
-	assert.Equal(t, []string{"UUID", "Name", "Status", "CreatedAt", "Updated", "Error"}, item.Cols())
+	assert.Equal(t, []string{"UUID", "Name", "Status", "TaskCount", "CreatedAt", "Updated", "Error"}, item.Cols())
+}
+
+func TestHarborDatasetSingleTaskCount(t *testing.T) {
+	item := &HarborDatasets{Single: true, Datasets: []do.HarborDataset{{Name: "empty"}}}
+	kv := item.KV()
+	require.Len(t, kv, 1)
+	assert.Equal(t, 0, kv[0]["TaskCount"], "get with no tasks is a count of zero, not an unknown")
+
+	item.Datasets[0].Tasks = make([]do.HarborDatasetTask, 100)
+	assert.Equal(t, 100, item.KV()[0]["TaskCount"])
 }
 
 func TestHarborDatasetJSONIncludesErrorAndFindings(t *testing.T) {
@@ -94,4 +104,25 @@ func TestHarborDatasetJSONIncludesErrorAndFindings(t *testing.T) {
 	require.NoError(t, ready.JSON(&buf))
 	assert.NotContains(t, buf.String(), `"error"`)
 	assert.NotContains(t, buf.String(), `"findings"`)
+}
+
+func TestWriteHarborDatasetTableDefaultShowsCountNotNames(t *testing.T) {
+	datasets := []do.HarborDataset{
+		{Name: "bench", Status: "ready", Tasks: []do.HarborDatasetTask{{Name: "bench-task-one"}, {Name: "bench-task-two"}}},
+	}
+
+	var tty bytes.Buffer
+	require.NoError(t, WriteHarborDatasetTable(&tty, datasets, false, "", ui.Env{DataTTY: true, DataWidth: 120}))
+	assert.Contains(t, tty.String(), "Task Count")
+	assert.NotContains(t, tty.String(), "bench-task-one")
+
+	var pipe bytes.Buffer
+	require.NoError(t, WriteHarborDatasetTable(&pipe, datasets, false, "", ui.Env{}))
+	assert.Contains(t, pipe.String(), "Task Count")
+	assert.NotContains(t, pipe.String(), "bench-task-one")
+
+	var named bytes.Buffer
+	require.NoError(t, WriteHarborDatasetTable(&named, datasets, false, "Name,Tasks", ui.Env{DataTTY: true, DataWidth: 120}))
+	assert.Contains(t, named.String(), "bench-task-one")
+	assert.Contains(t, named.String(), "bench-task-two")
 }

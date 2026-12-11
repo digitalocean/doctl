@@ -140,7 +140,7 @@ func TestHarborCommandTree(t *testing.T) {
 		"harbor":                {"dataset", "job", "run"},
 		"harbor dataset":        {"delete", "download", "get", "list", "publish", "pull", "upload"},
 		"harbor dataset upload": {"get"},
-		"harbor job":            {"cancel", "delete", "download", "list"},
+		"harbor job":            {"cancel", "delete", "download", "get", "list"},
 	} {
 		cmd, _, err := root.Find(strings.Fields(path))
 		require.NoError(t, err, path)
@@ -201,8 +201,8 @@ func TestHarborCommandTree(t *testing.T) {
 	list, _, err := root.Find([]string{"harbor", "dataset", "list"})
 	require.NoError(t, err)
 	assert.Contains(t, list.Long, "slower than the other list commands")
-	assert.Contains(t, list.Long, "--format Name,Status,Tasks,UUID,Digest,Updated")
-	assert.Contains(t, list.Example, "--format Name,Status,Tasks,UUID,Digest,Updated")
+	assert.Contains(t, list.Long, "--format Name,Status,TaskCount,UUID,Digest,Updated")
+	assert.Contains(t, list.Example, "--format Name,Status,TaskCount,UUID,Digest,Updated")
 
 	_, _, err = root.Find([]string{"knowledge-base"})
 	assert.NoError(t, err, "the deprecated genai knowledge-base forwarder still resolves")
@@ -550,6 +550,51 @@ func TestRunHarborRun(t *testing.T) {
 
 }
 
+func TestRunHarborJobGet(t *testing.T) {
+	const uuid = "3f2a5c1e-9b7d-4c6a-8e1f-2d4b6a8c0e12"
+	withHarborOutput(t, "text")
+	var buf bytes.Buffer
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		tm.harbor.EXPECT().GetJob(uuid).Return(&do.HarborJob{
+			JobUUID: uuid, Status: "running", NTrials: 10, NCompleted: 4, NErrored: 1,
+		}, nil)
+		config.Out = &buf
+		config.Args = []string{uuid}
+		require.NoError(t, RunHarborJobGet(config))
+	})
+	text := buf.String()
+	assert.Contains(t, text, uuid)
+	assert.Contains(t, text, "running")
+	assert.Regexp(t, `4\s+of\s+10|4/10`, text)
+	assert.Contains(t, text, "Trial Progress")
+	assert.NotRegexp(t, `\bError\b`, text, "a job without an error shows no Error field")
+}
+
+func TestRunHarborJobGetShowsErrorOnlyWhenPresent(t *testing.T) {
+	const uuid = "85fb28d8-79b6-484a-88fd-2e7e77bb0fab"
+	withHarborOutput(t, "text")
+	var buf bytes.Buffer
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		tm.harbor.EXPECT().GetJob(uuid).Return(&do.HarborJob{
+			JobUUID: uuid, Status: "failed", NTrials: 1, NErrored: 1,
+			ErrorDescription: "agent exceeded the 30 minute deadline",
+		}, nil)
+		config.Out = &buf
+		config.Args = []string{uuid}
+		require.NoError(t, RunHarborJobGet(config))
+	})
+	text := buf.String()
+	assert.Regexp(t, `\bError\b`, text)
+	assert.Contains(t, text, "agent exceeded the 30 minute deadline")
+}
+
+func TestRunHarborJobGetRequiresOneArg(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Args = []string{}
+		assert.Error(t, RunHarborJobGet(config))
+	})
+}
+
 func TestRunHarborJobDownload(t *testing.T) {
 	noHarborWaiting(t)
 	storage := newFakeHarborStorage(t)
@@ -690,7 +735,7 @@ func TestRunHarborDatasetGet(t *testing.T) {
 	created := time.Date(2026, 12, 1, 19, 18, 59, 0, time.UTC)
 	updated := created.Add(time.Hour)
 
-	t.Run("text lists each task on its own row", func(t *testing.T) {
+	t.Run("text shows the task count, not the task names", func(t *testing.T) {
 		withHarborOutput(t, "text")
 		var buf bytes.Buffer
 		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
@@ -710,12 +755,37 @@ func TestRunHarborDatasetGet(t *testing.T) {
 		assert.Contains(t, text, "uat-basic")
 		assert.Contains(t, text, "2026-12-01T19:18:59Z")
 		assert.Contains(t, text, "ds-1")
-		assert.NotContains(t, text, "fix-login-bug,add-pagination")
-		assert.Regexp(t, `(?m)^fix-login-bug\s+sha256:one\s+`, text)
-		assert.Regexp(t, `(?m)^add-pagination\s+sha256:two\s+`, text)
+		assert.Contains(t, text, "Task Count")
+		assert.Regexp(t, `(?m)uat-basic\s+ready\s+2\s`, text)
+		assert.NotContains(t, text, "fix-login-bug")
+		assert.NotContains(t, text, "add-pagination")
+		assert.NotContains(t, text, "sha256:one")
 	})
 
-	t.Run("text with no tasks still shows the dataset", func(t *testing.T) {
+	t.Run("a large dataset shows one count, not one line per task", func(t *testing.T) {
+		withHarborOutput(t, "text")
+		var buf bytes.Buffer
+		tasks := make([]do.HarborDatasetTask, 100)
+		for i := range tasks {
+			tasks[i] = do.HarborDatasetTask{Name: fmt.Sprintf("bench-task-%03d", i)}
+		}
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			tm.harbor.EXPECT().GetDataset("benchmark").Return(&do.HarborDataset{
+				Name: "benchmark", Status: do.HarborDatasetReady, Tasks: tasks,
+			}, nil)
+			config.Out = &buf
+			config.Args = []string{"benchmark"}
+			require.NoError(t, RunHarborDatasetGet(config))
+		})
+		text := buf.String()
+		assert.Contains(t, text, "Task Count")
+		assert.Regexp(t, `(?m)benchmark\s+ready\s+100\s`, text)
+		assert.NotContains(t, text, "bench-task-000")
+		assert.NotContains(t, text, "bench-task-099")
+		assert.Less(t, strings.Count(text, "\n"), 15, "the summary card stays short")
+	})
+
+	t.Run("text with no tasks shows a count of zero", func(t *testing.T) {
 		withHarborOutput(t, "text")
 		var buf bytes.Buffer
 		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
@@ -728,7 +798,8 @@ func TestRunHarborDatasetGet(t *testing.T) {
 		})
 		text := buf.String()
 		assert.Contains(t, text, "empty")
-		assert.Contains(t, text, "Tasks")
+		assert.Contains(t, text, "Task Count")
+		assert.Regexp(t, `(?m)empty\s+ready\s+0\s`, text)
 		assert.NotContains(t, text, "sha256:")
 	})
 
@@ -755,7 +826,7 @@ func TestRunHarborDatasetGet(t *testing.T) {
 		assert.Equal(t, "add-pagination", got.Tasks[1].Name)
 	})
 
-	t.Run("format selects summary columns and skips the task table", func(t *testing.T) {
+	t.Run("format selects summary columns", func(t *testing.T) {
 		withHarborOutput(t, "text")
 		var buf bytes.Buffer
 		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
@@ -780,7 +851,7 @@ func TestRunHarborDatasetList(t *testing.T) {
 		require.NoError(t, RunHarborDatasetList(config))
 	})
 
-	t.Run("ready datasets show task names and leave the digest out", func(t *testing.T) {
+	t.Run("ready datasets show the task count and leave names and digest out", func(t *testing.T) {
 		withHarborOutput(t, "text")
 		var buf bytes.Buffer
 		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
@@ -799,13 +870,13 @@ func TestRunHarborDatasetList(t *testing.T) {
 			require.NoError(t, RunHarborDatasetList(config))
 		})
 		text := buf.String()
-		assert.Contains(t, text, "Name")
-		assert.Contains(t, text, "game-launch")
-		assert.Contains(t, text, "demo/gta6-players, demo/launch-day")
+		assert.Contains(t, text, "Task Count")
+		assert.Regexp(t, `game-launch\s+ready\s+2\s`, text)
+		assert.NotContains(t, text, "demo/gta6-players")
 		assert.NotContains(t, text, "sha256:")
 	})
 
-	t.Run("a terminal puts each task on its own line", func(t *testing.T) {
+	t.Run("a terminal shows names one per line only when --format asks for Tasks", func(t *testing.T) {
 		withHarborOutput(t, "text")
 		var buf bytes.Buffer
 		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
@@ -826,6 +897,7 @@ func TestRunHarborDatasetList(t *testing.T) {
 			}, nil)
 			config.Out = &buf
 			config.UI.DataTTY = true
+			config.Doit.Set(config.NS, doctl.ArgFormat, "Name,Status,Tasks")
 			require.NoError(t, RunHarborDatasetList(config))
 		})
 		text := buf.String()

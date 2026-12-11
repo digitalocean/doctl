@@ -46,9 +46,8 @@ const DefaultLoginTimeout = 5 * time.Minute
 // the following OAuth consent before the local callback listener gives up.
 const DefaultSignupTimeout = 10 * time.Minute
 
-// OnboardingOrigin tags new accounts created through doctl signup. Consent
-// ignores this on /v1/oauth/authorize, so it must be a top-level query param
-// beside redirect_url on the registration page.
+// OnboardingOrigin tags doctl authorization requests. It is appended to the
+// OAuth authorize URL so login and signup both carry it.
 const OnboardingOrigin = "doctl"
 
 // RedirectURIs are the redirect URIs the doctl OAuth application registers
@@ -224,28 +223,9 @@ func authorizationURL(opts LoginOptions, redirectURI, state, verifier string) st
 		separator = "&"
 	}
 
-	return opts.Metadata.AuthorizationEndpoint + separator + query.Encode()
-}
-
-// WithOnboardingOrigin returns pageURL with redirect_url set to authURL and
-// onboarding_origin=doctl appended at the end of the query string.
-func WithOnboardingOrigin(pageURL, authURL string) string {
-	u, err := url.Parse(pageURL)
-	if err != nil {
-		return pageURL
-	}
-
-	query := u.Query()
-	query.Del("onboarding_origin")
-	query.Set("redirect_url", authURL)
-	encoded := query.Encode()
-	origin := "onboarding_origin=" + url.QueryEscape(OnboardingOrigin)
-	if encoded == "" {
-		u.RawQuery = origin
-	} else {
-		u.RawQuery = encoded + "&" + origin
-	}
-	return u.String()
+	// Append onboarding_origin last so it stays at the end of the query string.
+	return opts.Metadata.AuthorizationEndpoint + separator + query.Encode() +
+		"&onboarding_origin=" + url.QueryEscape(OnboardingOrigin)
 }
 
 type callbackResult struct {

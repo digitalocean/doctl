@@ -179,13 +179,13 @@ func (v *HarborDatasets) JSON(out io.Writer) error {
 }
 
 func (v *HarborDatasets) Cols() []string {
-	// One dataset is a card, and its tasks are a second table. A list stays a
-	// table: the full digest is wider than a terminal, so it is left for
-	// --format Digest.
+	// Both views show the task count, not the task names: a dataset can hold
+	// thousands of tasks. Names are opt-in with --format Tasks on a list. The
+	// digest is left for --format Digest because it is wider than a terminal.
 	if v.Single {
-		return []string{"UUID", "Name", "Status", "CreatedAt", "Updated", "Error"}
+		return []string{"UUID", "Name", "Status", "TaskCount", "CreatedAt", "Updated", "Error"}
 	}
-	return []string{"Name", "Status", "Tasks", "UUID", "CreatedAt", "Error"}
+	return []string{"Name", "Status", "TaskCount", "UUID", "CreatedAt", "Error"}
 }
 
 func (v *HarborDatasets) ColMap() map[string]string {
@@ -203,9 +203,10 @@ func (v *HarborDatasets) ColMap() map[string]string {
 	}
 }
 
-// WriteHarborDatasetTable draws the dataset list. On a terminal each task is
-// its own line and a rule separates datasets. A pipe stays one dataset to a
-// line, so a script can read a row at a time.
+// WriteHarborDatasetTable draws the dataset list. On a terminal a rule
+// separates datasets, and a Tasks column (only when --format asks for it)
+// lists each task on its own line. A pipe stays one dataset to a line, so a
+// script can read a row at a time.
 func WriteHarborDatasetTable(out io.Writer, datasets []do.HarborDataset, noHeader bool, format string, env ui.Env) error {
 	item := &HarborDatasets{Datasets: datasets}
 	cols, err := harborListColumns(format, item)
@@ -419,6 +420,11 @@ func (v *HarborDatasets) KV() []map[string]any {
 		if updated == nil {
 			updated = d.PublishedAt
 		}
+		taskCount := harborTaskCount(d.Tasks)
+		if v.Single {
+			// get returns every task, so no tasks means zero, not an unknown count.
+			taskCount = len(d.Tasks)
+		}
 		out = append(out, map[string]any{
 			"UUID":        d.UUID,
 			"Name":        d.Name,
@@ -426,45 +432,10 @@ func (v *HarborDatasets) KV() []map[string]any {
 			"Digest":      d.Digest,
 			"Description": d.Description,
 			"Tasks":       strings.Join(names, ", "),
-			"TaskCount":   harborTaskCount(d.Tasks),
+			"TaskCount":   taskCount,
 			"CreatedAt":   harborTime(d.CreatedAt),
 			"Updated":     harborTime(updated),
 			"Error":       harborDatasetError(d),
-		})
-	}
-	return out
-}
-
-// HarborDatasetTasks displays the tasks of one dataset, one row each.
-type HarborDatasetTasks struct {
-	Tasks []do.HarborDatasetTask
-}
-
-var _ Displayable = &HarborDatasetTasks{}
-
-func (v *HarborDatasetTasks) JSON(out io.Writer) error {
-	return writeJSON(v.Tasks, out)
-}
-
-func (v *HarborDatasetTasks) Cols() []string {
-	return []string{"Name", "Digest", "Size"}
-}
-
-func (v *HarborDatasetTasks) ColMap() map[string]string {
-	return map[string]string{
-		"Name":   "Name",
-		"Digest": "Digest",
-		"Size":   "Size",
-	}
-}
-
-func (v *HarborDatasetTasks) KV() []map[string]any {
-	out := make([]map[string]any, 0, len(v.Tasks))
-	for _, t := range v.Tasks {
-		out = append(out, map[string]any{
-			"Name":   t.Name,
-			"Digest": t.Digest,
-			"Size":   BytesToHumanReadableUnitBinary(uint64(t.SizeBytes)),
 		})
 	}
 	return out
@@ -484,7 +455,12 @@ func (v *HarborJobs) JSON(out io.Writer) error {
 
 func (v *HarborJobs) Cols() []string {
 	if v.Single {
-		return []string{"UUID", "Name", "Status", "Progress", "Errored", "Agents", "CreatedAt", "CompletedAt"}
+		cols := []string{"UUID", "Name", "Status", "Progress", "Errored", "Agents", "CreatedAt", "CompletedAt"}
+		// The error is shown only when the job has one.
+		if len(v.Jobs) > 0 && v.Jobs[0].ErrorDescription != "" {
+			cols = append(cols, "Error")
+		}
+		return cols
 	}
 	return []string{"UUID", "Name", "Status", "Progress", "Errored", "CreatedAt"}
 }
@@ -494,11 +470,12 @@ func (v *HarborJobs) ColMap() map[string]string {
 		"UUID":        "UUID",
 		"Name":        "Name",
 		"Status":      "Status",
-		"Progress":    "Progress",
+		"Progress":    "Trial Progress",
 		"Errored":     "Errored",
 		"Agents":      "Agents",
 		"CreatedAt":   "Created At",
 		"CompletedAt": "Completed At",
+		"Error":       "Error",
 	}
 }
 
@@ -518,6 +495,7 @@ func (v *HarborJobs) KV() []map[string]any {
 			"Agents":      strings.Join(agents, ","),
 			"CreatedAt":   harborTime(j.CreatedAt),
 			"CompletedAt": harborTime(j.CompletedAt),
+			"Error":       j.ErrorDescription,
 		})
 	}
 	return out

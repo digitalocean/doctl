@@ -34,6 +34,21 @@ func (m *MockHarborService) EXPECT() *MockHarborServiceMockRecorder {
 	return m.recorder
 }
 
+// GetJob mocks base method.
+func (m *MockHarborService) GetJob(uuid string) (*do.HarborJob, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetJob", uuid)
+	ret0, _ := ret[0].(*do.HarborJob)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetJob indicates an expected call of GetJob.
+func (mr *MockHarborServiceMockRecorder) GetJob(uuid any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetJob", reflect.TypeOf((*MockHarborService)(nil).GetJob), uuid)
+}
+
 // CancelJob mocks base method.
 func (m *MockHarborService) CancelJob(uuid string) (*do.HarborJob, error) {
 	m.ctrl.T.Helper()

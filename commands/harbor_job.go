@@ -79,7 +79,7 @@ func HarborJobCmd() *Command {
 			Use:     "job",
 			Aliases: []string{"jobs"},
 			Short:   "Display commands that inspect Harbor jobs",
-			Long:    "The subcommands of `doctl genai harbor job` list, cancel, delete, and download the results of jobs started with `doctl genai harbor run`.\n\n" + harborInteractiveHelp,
+			Long:    "The subcommands of `doctl genai harbor job` get, list, cancel, delete, and download jobs started with `doctl genai harbor run`.\n\n" + harborInteractiveHelp,
 		},
 	}
 
@@ -87,7 +87,7 @@ func HarborJobCmd() *Command {
   - The job UUID
   - The job name
   - The status: queued, running, cancelling, cancelled, successful, partially_successful, or failed
-  - Progress, as completed trials out of all trials
+  - Trial progress, as completed trials out of all trials
   - The number of errored trials
   - The creation time`
 
@@ -103,6 +103,19 @@ func HarborJobCmd() *Command {
 	)
 	AddStringFlag(cmdList, doctl.ArgHarborStatus, "", "", "Only jobs in this status: queued, running, cancelling, cancelled, successful, partially_successful, or failed")
 	cmdList.Example = "The following example lists running jobs: `doctl genai harbor job list --status running`"
+
+	cmdGet := CmdBuilder(
+		cmd,
+		RunHarborJobGet,
+		"get <job-uuid>",
+		"Get a Harbor job",
+		"Shows one job: its status, trial progress as completed trials out of all trials, the number of errored trials, and the creation time. A failed job also shows its error.",
+		Writer,
+		displayerType(&displayers.HarborJobs{}),
+		overrideCmdNS(harborJobNS),
+	)
+	cmdGet.Example = "The following example shows one job: " +
+		"`doctl genai harbor job get 3f2a5c1e-9b7d-4c6a-8e1f-2d4b6a8c0e12`"
 
 	cmdCancel := CmdBuilder(
 		cmd,
@@ -513,6 +526,18 @@ func harborKnownJobStatus(status string) bool {
 
 func displayHarborJob(c *CmdConfig, job *do.HarborJob) error {
 	return c.Display(&displayers.HarborJobs{Jobs: []do.HarborJob{*job}, Single: true})
+}
+
+// RunHarborJobGet shows one job.
+func RunHarborJobGet(c *CmdConfig) error {
+	if err := ensureOneArg(c); err != nil {
+		return err
+	}
+	job, err := c.Harbor().GetJob(c.Args[0])
+	if err != nil {
+		return err
+	}
+	return displayHarborJob(c, job)
 }
 
 // RunHarborJobCancel cancels a job.

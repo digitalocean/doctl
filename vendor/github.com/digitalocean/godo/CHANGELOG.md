@@ -1,5 +1,14 @@
 # Change Log
 
+## [1.254.0] - 2026-12-10
+
+- #1280 - @abhinavkumar-lang - droplets: add ListPendingReclaim
+- #1278 - @bbatha - action gateway(godo): add endpoint administration fields (AR-4526)
+
+## [1.253.0] - 2026-12-08
+
+- #1205 - @pyadagiri-do - CON-14753: add MaxPodsPerNode to Kubernetes cluster create and get
+
 ## [1.252.0] - 2026-12-07
 
 - #1271 - @mishraishika24-pixel - hosted agents: rename a session and toggle keep_warm in UpdateSession

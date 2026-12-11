@@ -106,6 +106,7 @@ type CmdConfig struct {
 	// keeps calling the same host. Empty when the default or --region host is in use.
 	hostedAgentsBase    string
 	HostedAgentTriggers func() do.HostedAgentTriggersService
+	ActionGateway       func() do.ActionGatewayService
 	Secrets             func() do.SecretsService
 	Signals             func() do.SignalsService
 }
@@ -209,6 +210,7 @@ func NewCmdConfig(ns string, dc doctl.Config, out io.Writer, args []string, init
 			c.HostedAgentTriggers = func() do.HostedAgentTriggersService {
 				return do.NewHostedAgentTriggersService(godoClient)
 			}
+			c.ActionGateway = func() do.ActionGatewayService { return do.NewActionGatewayService(godoClient) }
 			c.Secrets = func() do.SecretsService { return do.NewSecretsService(godoClient) }
 			c.Signals = func() do.SignalsService { return do.NewSignalsService(godoClient) }
 			return nil
