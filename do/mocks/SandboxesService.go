@@ -191,18 +191,18 @@ func (mr *MockSandboxesServiceMockRecorder) FileExists(sandboxID, path any) *gom
 }
 
 // Fork mocks base method.
-func (m *MockSandboxesService) Fork(sandboxID string, count int) (*godo.SandboxForkResponse, error) {
+func (m *MockSandboxesService) Fork(sandboxID string, count int, idempotencyKey string) (*godo.SandboxForkResponse, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Fork", sandboxID, count)
+	ret := m.ctrl.Call(m, "Fork", sandboxID, count, idempotencyKey)
 	ret0, _ := ret[0].(*godo.SandboxForkResponse)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // Fork indicates an expected call of Fork.
-func (mr *MockSandboxesServiceMockRecorder) Fork(sandboxID, count any) *gomock.Call {
+func (mr *MockSandboxesServiceMockRecorder) Fork(sandboxID, count, idempotencyKey any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Fork", reflect.TypeOf((*MockSandboxesService)(nil).Fork), sandboxID, count)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Fork", reflect.TypeOf((*MockSandboxesService)(nil).Fork), sandboxID, count, idempotencyKey)
 }
 
 // Get mocks base method.
@@ -504,18 +504,18 @@ func (mr *MockSandboxesServiceMockRecorder) Resume(sandboxID any) *gomock.Call {
 }
 
 // Rollback mocks base method.
-func (m *MockSandboxesService) Rollback(sandboxID, snapshotID string) (*do.Sandbox, error) {
+func (m *MockSandboxesService) Rollback(sandboxID, snapshotID, idempotencyKey string) (*do.Sandbox, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Rollback", sandboxID, snapshotID)
+	ret := m.ctrl.Call(m, "Rollback", sandboxID, snapshotID, idempotencyKey)
 	ret0, _ := ret[0].(*do.Sandbox)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // Rollback indicates an expected call of Rollback.
-func (mr *MockSandboxesServiceMockRecorder) Rollback(sandboxID, snapshotID any) *gomock.Call {
+func (mr *MockSandboxesServiceMockRecorder) Rollback(sandboxID, snapshotID, idempotencyKey any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Rollback", reflect.TypeOf((*MockSandboxesService)(nil).Rollback), sandboxID, snapshotID)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Rollback", reflect.TypeOf((*MockSandboxesService)(nil).Rollback), sandboxID, snapshotID, idempotencyKey)
 }
 
 // SignalCommand mocks base method.

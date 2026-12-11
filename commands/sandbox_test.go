@@ -269,8 +269,8 @@ func TestSandboxPauseAndResume(t *testing.T) {
 func TestSandboxRollbackAndFork(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		running := testSandbox(godo.SandboxStateRunning)
-		tm.sandboxes.EXPECT().Rollback(testSandboxID, "snap-1").Return(&running, nil)
-		tm.sandboxes.EXPECT().Fork(testSandboxID, 2).Return(&godo.SandboxForkResponse{Forks: []godo.SandboxForkResult{
+		tm.sandboxes.EXPECT().Rollback(testSandboxID, "snap-1", "").Return(&running, nil)
+		tm.sandboxes.EXPECT().Fork(testSandboxID, 2, "").Return(&godo.SandboxForkResponse{Forks: []godo.SandboxForkResult{
 			{Sandbox: &godo.SandboxFork{ID: "sb-2", State: godo.SandboxStateRunning, SnapshotID: "snap-9"}},
 			{Error: &godo.SandboxForkError{ID: "too_many_requests", Message: "The team is at its sandbox limit."}},
 		}}, nil)
@@ -430,4 +430,33 @@ func TestSandboxNameIsOnlyOwnedBySandboxes(t *testing.T) {
 		assert.NoError(t, err)
 		assert.Equal(t, "serverless", found.Name(), "doctl %s", name)
 	}
+}
+
+func TestSandboxIdempotencyKeyFlags(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		running := testSandbox(godo.SandboxStateRunning)
+		tm.sandboxes.EXPECT().Rollback(testSandboxID, "snap-1", "key-r").Return(&running, nil)
+		tm.sandboxes.EXPECT().Fork(testSandboxID, 1, "key-f").Return(&godo.SandboxForkResponse{}, nil)
+		tm.sandboxes.EXPECT().Create(&godo.SandboxCreateRequest{Template: "coding-base", SizeSlug: "mars-2vcpu-4gb", IdempotencyKey: "key-c"}).Return(&running, nil)
+		avail := testSandboxWorkspace(godo.SandboxWorkspaceStateAvailable)
+		tm.sandboxes.EXPECT().CreateWorkspace(&godo.SandboxWorkspaceCreateRequest{SizeLimitGiB: 1, IdempotencyKey: "key-w"}).Return(&avail, nil)
+
+		config.Args = []string{testSandboxID}
+		config.Doit.Set(config.NS, doctl.ArgSandboxIdempotencyKey, "key-r")
+		config.Doit.Set(config.NS, doctl.ArgSandboxRollbackSnapshot, "snap-1")
+		assert.NoError(t, RunSandboxRollback(config))
+		config.Doit.Set(config.NS, doctl.ArgSandboxIdempotencyKey, "key-f")
+		config.Doit.Set(config.NS, doctl.ArgSandboxForkCount, 1)
+		assert.NoError(t, RunSandboxFork(config))
+
+		config.Args = nil
+		config.Doit.Set(config.NS, doctl.ArgSandboxIdempotencyKey, "key-c")
+		config.Doit.Set(config.NS, doctl.ArgSandboxTemplate, "coding-base")
+		config.Doit.Set(config.NS, doctl.ArgSizeSlug, "mars-2vcpu-4gb")
+		config.Doit.Set(config.NS, doctl.ArgSandboxAllowInternetAccess, true)
+		assert.NoError(t, RunSandboxCreate(config))
+		config.Doit.Set(config.NS, doctl.ArgSandboxIdempotencyKey, "key-w")
+		config.Doit.Set(config.NS, doctl.ArgSandboxWorkspaceSizeGiB, 1)
+		assert.NoError(t, RunSandboxWorkspaceCreate(config))
+	})
 }

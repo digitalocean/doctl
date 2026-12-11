@@ -112,6 +112,12 @@ type CreateParams struct {
 	// duplicates. Platform ports are refused. Fixed for the life of the
 	// sandbox.
 	IngressPorts []int64
+	// IdempotencyKey makes a retried Create safe: within 24 hours the same key
+	// and params return the first sandbox, and the same key with different params
+	// fails with 422 idempotency_key_reused. Up to 255 printable ASCII
+	// characters. When empty, Create sends a new random key, the same one on
+	// every retry of that call. To retry across calls or processes, set your own.
+	IdempotencyKey string
 }
 
 // Create creates a sandbox. It returns once the sandbox is running. A nil
@@ -211,6 +217,7 @@ func (c *Client) Create(ctx context.Context, params *CreateParams) (*Sandbox, er
 		Network:               params.Network,
 		WorkspaceID:           params.WorkspaceID,
 		IngressPorts:          params.IngressPorts,
+		IdempotencyKey:        params.IdempotencyKey,
 	})
 	if err != nil {
 		return nil, err
@@ -367,4 +374,12 @@ func checkMounts(mounts []godo.SandboxMount) error {
 		}
 	}
 	return nil
+}
+
+// WithIdempotencyKey returns a context that makes Sandbox.Fork and
+// Sandbox.Rollback send key as the Idempotency-Key header. Use one key per
+// logical call and reuse it on every retry of that call. See
+// godo.WithIdempotencyKey.
+func WithIdempotencyKey(ctx context.Context, key string) context.Context {
+	return godo.WithIdempotencyKey(ctx, key)
 }

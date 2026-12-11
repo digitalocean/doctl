@@ -55,6 +55,12 @@ type SandboxWorkspaceCreateRequest struct {
 	Name string `json:"name,omitempty"`
 	// SizeLimitGiB is the size limit in GiB, 1 to 100. It is required.
 	SizeLimitGiB int `json:"size_limit_gib"`
+	// IdempotencyKey makes a retried create safe. It is sent as the
+	// Idempotency-Key header, not in the body. Within 24 hours the same key and
+	// body returns the first workspace; the same key with a different body fails
+	// with 422 idempotency_key_reused. When empty, CreateWorkspace sends a new
+	// random key, the same one on every retry of that call.
+	IdempotencyKey string `json:"-"`
 }
 
 // SandboxWorkspaceListOptions are the options of ListWorkspaces.
@@ -85,7 +91,7 @@ func (s *SandboxesServiceOp) CreateWorkspace(ctx context.Context, create *Sandbo
 	if create == nil {
 		return nil, nil, errors.New("sandboxes: workspace create request is required")
 	}
-	return s.workspaceRequest(ctx, http.MethodPost, sandboxWorkspacesBasePath, create)
+	return s.workspaceRequestKeyed(ctx, http.MethodPost, sandboxWorkspacesBasePath, create, createIdempotencyKey(ctx, create.IdempotencyKey))
 }
 
 // GetWorkspace retrieves a workspace by ID.
@@ -128,9 +134,16 @@ func (s *SandboxesServiceOp) DeleteWorkspace(ctx context.Context, workspaceID st
 }
 
 func (s *SandboxesServiceOp) workspaceRequest(ctx context.Context, method, path string, body interface{}) (*SandboxWorkspace, *Response, error) {
+	return s.workspaceRequestKeyed(ctx, method, path, body, "")
+}
+
+func (s *SandboxesServiceOp) workspaceRequestKeyed(ctx context.Context, method, path string, body interface{}, key string) (*SandboxWorkspace, *Response, error) {
 	req, err := s.client.NewRequest(ctx, method, path, body)
 	if err != nil {
 		return nil, nil, err
+	}
+	if key != "" {
+		req.Header.Set(sandboxIdempotencyKeyHeader, key)
 	}
 	root := new(sandboxWorkspaceRoot)
 	resp, err := s.client.Do(ctx, req, root)

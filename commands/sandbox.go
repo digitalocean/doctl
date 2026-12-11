@@ -67,6 +67,8 @@ func Sandbox() *Command {
 	AddStringFlag(cmdSandboxCreate, doctl.ArgSandboxWorkspaceID, "", "",
 		"Attach this persistent workspace, which must be available. Its files appear under /workspace and outlive the sandbox. "+
 			"Create one with doctl sandbox workspace create. Cannot be used with --restore-from-snapshot or --mount")
+	AddStringFlag(cmdSandboxCreate, doctl.ArgSandboxIdempotencyKey, "", "",
+		"An optional key that makes a retried create safe: within 24 hours the same key and options return the first sandbox, and the same key with different options fails with 422. Without a key, doctl sends a new random one")
 	AddStringSliceFlag(cmdSandboxCreate, doctl.ArgSandboxIngressPort, "", nil,
 		"A sandbox port to publish as an HTTPS preview URL, 1024 to 65535. Repeatable or comma-separated, up to 5. "+
 			"Without it the sandbox publishes the default ports 8642, 8080, 9090, 8000 and 9000; a list replaces them. "+
@@ -112,6 +114,8 @@ func Sandbox() *Command {
 		Writer, displayerType(&displayers.Sandbox{}))
 	AddStringFlag(cmdSandboxRollback, doctl.ArgSandboxRollbackSnapshot, "", "",
 		"The ID of a COMPLETE snapshot taken from this sandbox", requiredOpt())
+	AddStringFlag(cmdSandboxRollback, doctl.ArgSandboxIdempotencyKey, "", "",
+		"An optional key that makes a retried rollback safe: within 24 hours the same key and options return the first result, and the same key with different options fails with 422")
 	cmdSandboxRollback.Example = "The following example rolls a sandbox back to a snapshot: " +
 		"doctl sandbox rollback 01a0ef1a-d873-793d-ae6a-5dd6239be62a --snapshot-id 01a0ef1a-0000-793d-ae6a-5dd6239be62a"
 
@@ -121,7 +125,11 @@ func Sandbox() *Command {
 			"it counts against your snapshot quota until you delete it. A fork that fails to start is shown with its error and does not stop the others.",
 		Writer, displayerType(&displayers.SandboxFork{}))
 	AddIntFlag(cmdSandboxFork, doctl.ArgSandboxForkCount, "", 1, "How many forks to start, 1 to 4")
-	cmdSandboxFork.Example = "The following example starts two forks of a sandbox: doctl sandbox fork 01a0ef1a-d873-793d-ae6a-5dd6239be62a --count 2"
+	AddStringFlag(cmdSandboxFork, doctl.ArgSandboxIdempotencyKey, "", "",
+		"An optional key that makes a retried fork safe: within 24 hours the same key and count return the first forks instead of starting new ones. Without a key, each run starts new forks")
+	cmdSandboxFork.Example = "The following example starts two forks of a sandbox: doctl sandbox fork 01a0ef1a-d873-793d-ae6a-5dd6239be62a --count 2\n\n" +
+		"The following example makes a retry safe: running it again with the same key returns the first forks instead of starting new ones: " +
+		"doctl sandbox fork 01a0ef1a-d873-793d-ae6a-5dd6239be62a --count 2 --idempotency-key order-1234"
 
 	cmdSandboxPause := CmdBuilder(cmd, RunSandboxPause, "pause <sandbox-id>",
 		"Pause a sandbox",
@@ -196,6 +204,10 @@ func RunSandboxCreate(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
+	idempotencyKey, err := c.Doit.GetString(c.NS, doctl.ArgSandboxIdempotencyKey)
+	if err != nil {
+		return err
+	}
 	portFlags, err := c.Doit.GetStringSlice(c.NS, doctl.ArgSandboxIngressPort)
 	if err != nil {
 		return err
@@ -254,7 +266,7 @@ func RunSandboxCreate(c *CmdConfig) error {
 		network = &godo.SandboxNetwork{AllowHosts: hosts, AllowIPs: ips, VPCUUID: vpc, SubnetUUID: subnet}
 	}
 
-	req := &godo.SandboxCreateRequest{Template: template, SizeSlug: size, RestoreFromSnapshotID: restore, WorkspaceID: workspaceID, Mounts: mounts, Network: network, IngressPorts: ingressPorts}
+	req := &godo.SandboxCreateRequest{Template: template, SizeSlug: size, RestoreFromSnapshotID: restore, WorkspaceID: workspaceID, Mounts: mounts, Network: network, IngressPorts: ingressPorts, IdempotencyKey: idempotencyKey}
 	if !allowInternet {
 		// Unset means unrestricted, so only the restricted case is sent.
 		req.AllowInternetAccess = &allowInternet
@@ -314,7 +326,11 @@ func RunSandboxRollback(c *CmdConfig) error {
 	if strings.TrimSpace(snapshotID) == "" {
 		return errors.New("--snapshot-id must not be empty")
 	}
-	sb, err := c.Sandboxes().Rollback(c.Args[0], snapshotID)
+	key, err := c.Doit.GetString(c.NS, doctl.ArgSandboxIdempotencyKey)
+	if err != nil {
+		return err
+	}
+	sb, err := c.Sandboxes().Rollback(c.Args[0], snapshotID, key)
 	if err != nil {
 		return err
 	}
@@ -333,7 +349,11 @@ func RunSandboxFork(c *CmdConfig) error {
 	if count < 1 || count > 4 {
 		return errors.New("--count must be between 1 and 4")
 	}
-	res, err := c.Sandboxes().Fork(c.Args[0], count)
+	key, err := c.Doit.GetString(c.NS, doctl.ArgSandboxIdempotencyKey)
+	if err != nil {
+		return err
+	}
+	res, err := c.Sandboxes().Fork(c.Args[0], count, key)
 	if err != nil {
 		return err
 	}

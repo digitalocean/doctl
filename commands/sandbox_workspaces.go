@@ -50,6 +50,8 @@ func addSandboxWorkspaceCmds(parent *Command) {
 	AddIntFlag(cmdCreate, doctl.ArgSandboxWorkspaceSizeGiB, "", 0,
 		fmt.Sprintf("The size limit of the workspace in GiB, %d to %d", minSandboxWorkspaceSizeGiB, maxSandboxWorkspaceSizeGiB), requiredOpt())
 	AddStringFlag(cmdCreate, doctl.ArgSandboxSnapshotName, "", "", "An optional name for the workspace")
+	AddStringFlag(cmdCreate, doctl.ArgSandboxIdempotencyKey, "", "",
+		"An optional key that makes a retried workspace create safe: within 24 hours the same key and options return the first result, and the same key with different options fails with 422"+". Without a key, doctl sends a new random one")
 	cmdCreate.Example = "The following example creates a named 10 GiB workspace: doctl sandbox workspace create --size-gib 10 --name my-workspace"
 
 	cmdList := CmdBuilder(cmd, RunSandboxWorkspaceList, "list",
@@ -94,7 +96,11 @@ func RunSandboxWorkspaceCreate(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
-	ws, err := c.Sandboxes().CreateWorkspace(&godo.SandboxWorkspaceCreateRequest{Name: name, SizeLimitGiB: size})
+	key, err := c.Doit.GetString(c.NS, doctl.ArgSandboxIdempotencyKey)
+	if err != nil {
+		return err
+	}
+	ws, err := c.Sandboxes().CreateWorkspace(&godo.SandboxWorkspaceCreateRequest{Name: name, SizeLimitGiB: size, IdempotencyKey: key})
 	if err != nil {
 		return err
 	}

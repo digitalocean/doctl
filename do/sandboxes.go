@@ -40,8 +40,8 @@ type SandboxesService interface {
 	Delete(sandboxID string) error
 	Pause(sandboxID string) (*Sandbox, error)
 	Resume(sandboxID string) (*Sandbox, error)
-	Rollback(sandboxID, snapshotID string) (*Sandbox, error)
-	Fork(sandboxID string, count int) (*godo.SandboxForkResponse, error)
+	Rollback(sandboxID, snapshotID, idempotencyKey string) (*Sandbox, error)
+	Fork(sandboxID string, count int, idempotencyKey string) (*godo.SandboxForkResponse, error)
 
 	ListCommands(sandboxID string) (SandboxCommands, error)
 	StartCommand(sandboxID string, req *godo.SandboxCommandStartRequest) (int64, error)
@@ -232,16 +232,16 @@ func (s *sandboxesService) Resume(sandboxID string) (*Sandbox, error) {
 	return &Sandbox{Sandbox: sb}, nil
 }
 
-func (s *sandboxesService) Rollback(sandboxID, snapshotID string) (*Sandbox, error) {
-	sb, _, err := s.client.Sandboxes.Rollback(context.TODO(), sandboxID, snapshotID)
+func (s *sandboxesService) Rollback(sandboxID, snapshotID, idempotencyKey string) (*Sandbox, error) {
+	sb, _, err := s.client.Sandboxes.Rollback(idempotentContext(idempotencyKey), sandboxID, snapshotID)
 	if err != nil {
 		return nil, err
 	}
 	return &Sandbox{Sandbox: sb}, nil
 }
 
-func (s *sandboxesService) Fork(sandboxID string, count int) (*godo.SandboxForkResponse, error) {
-	res, _, err := s.client.Sandboxes.Fork(context.TODO(), sandboxID, count)
+func (s *sandboxesService) Fork(sandboxID string, count int, idempotencyKey string) (*godo.SandboxForkResponse, error) {
+	res, _, err := s.client.Sandboxes.Fork(idempotentContext(idempotencyKey), sandboxID, count)
 	return res, err
 }
 
@@ -542,4 +542,13 @@ func (s *sandboxesService) MoveFile(sandboxID, source, destination string) (*San
 func (s *sandboxesService) RemoveFile(sandboxID, path string) error {
 	_, err := s.client.Sandboxes.RemoveFile(context.TODO(), sandboxID, path)
 	return err
+}
+
+// idempotentContext returns a context that sends key as the Idempotency-Key
+// header on a fork or rollback. An empty key sends none.
+func idempotentContext(key string) context.Context {
+	if key == "" {
+		return context.TODO()
+	}
+	return godo.WithIdempotencyKey(context.TODO(), key)
 }

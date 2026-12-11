@@ -2,12 +2,59 @@ package godo
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net/http"
 )
 
 const sandboxesBasePath = "/v2/sandboxes"
+
+// sandboxIdempotencyKeyHeader carries the optional client-chosen key that makes
+// a retried create, fork, rollback or workspace create safe.
+const sandboxIdempotencyKeyHeader = "Idempotency-Key"
+
+type sandboxIdempotencyKeyCtx struct{}
+
+// WithIdempotencyKey returns a context that makes SandboxesService.Fork and
+// SandboxesService.Rollback send key as the Idempotency-Key header. Within 24
+// hours a retry with the same key and body returns the first result instead of
+// running again; the same key with a different body fails with 422
+// idempotency_key_reused. Use one key per logical call and reuse it on every
+// retry of that call. Create and CreateWorkspace take the key from their
+// request's IdempotencyKey field and send a generated one when it is empty;
+// they also honor this context key. Fork and Rollback send none unless you set
+// one, because a replayed fork returns the earlier forks instead of starting
+// new ones.
+func WithIdempotencyKey(ctx context.Context, key string) context.Context {
+	return context.WithValue(ctx, sandboxIdempotencyKeyCtx{}, key)
+}
+
+func idempotencyKeyFromContext(ctx context.Context) string {
+	key, _ := ctx.Value(sandboxIdempotencyKeyCtx{}).(string)
+	return key
+}
+
+// newSandboxIdempotencyKey returns a random UUID (version 4).
+func newSandboxIdempotencyKey() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+// createIdempotencyKey picks the key of a create: the request's, then the
+// context's, then a new one. The same value goes on every retry of the call.
+func createIdempotencyKey(ctx context.Context, requestKey string) string {
+	if requestKey != "" {
+		return requestKey
+	}
+	if key := idempotencyKeyFromContext(ctx); key != "" {
+		return key
+	}
+	return newSandboxIdempotencyKey()
+}
 
 // SandboxesService is an interface for interacting with the Sandboxes
 // endpoints of the DigitalOcean API.
@@ -135,6 +182,13 @@ type SandboxCreateRequest struct {
 	// appear under /workspace. It cannot be combined with
 	// RestoreFromSnapshotID or Mounts.
 	WorkspaceID string `json:"workspace_id,omitempty"`
+	// IdempotencyKey makes a retried create safe. It is sent as the
+	// Idempotency-Key header, not in the body. Within 24 hours the same key and
+	// body returns the first sandbox; the same key with a different body fails
+	// with 422 idempotency_key_reused. Up to 255 printable ASCII characters.
+	// When empty, Create sends a new random key, the same one on every retry of
+	// that call.
+	IdempotencyKey string `json:"-"`
 	// IngressPorts are guest ports the sandbox may publish as preview URLs
 	// (see GetIngress). Empty or omitted takes the default preview ports
 	// (8642, 8080, 9090, 8000, 9000); a non-empty list replaces them. At most
@@ -234,7 +288,7 @@ func (s *SandboxesServiceOp) Create(ctx context.Context, create *SandboxCreateRe
 	if create == nil {
 		return nil, nil, errors.New("sandboxes: create request is required")
 	}
-	return s.do(ctx, http.MethodPost, sandboxesBasePath, create)
+	return s.doKeyed(ctx, http.MethodPost, sandboxesBasePath, create, createIdempotencyKey(ctx, create.IdempotencyKey))
 }
 
 // Delete deletes a sandbox.
@@ -268,7 +322,8 @@ func (s *SandboxesServiceOp) Resume(ctx context.Context, sandboxID string) (*San
 
 // Rollback restores a ready or paused sandbox to one of its own COMPLETE
 // snapshots. The sandbox keeps its ID and is running when the call returns.
-// Running commands end and in-flight file transfers are cancelled.
+// Running commands end and in-flight file transfers are cancelled. To make a
+// retry safe, send an Idempotency-Key with WithIdempotencyKey.
 func (s *SandboxesServiceOp) Rollback(ctx context.Context, sandboxID, snapshotID string) (*Sandbox, *Response, error) {
 	if sandboxID == "" {
 		return nil, nil, errors.New("sandboxes: sandbox id is required")
@@ -279,7 +334,7 @@ func (s *SandboxesServiceOp) Rollback(ctx context.Context, sandboxID, snapshotID
 	body := struct {
 		SnapshotID string `json:"snapshot_id"`
 	}{snapshotID}
-	return s.do(ctx, http.MethodPost, fmt.Sprintf("%s/%s/rollback", sandboxesBasePath, sandboxID), body)
+	return s.doKeyed(ctx, http.MethodPost, fmt.Sprintf("%s/%s/rollback", sandboxesBasePath, sandboxID), body, idempotencyKeyFromContext(ctx))
 }
 
 // SandboxFork is a sandbox that a fork started.
@@ -313,7 +368,9 @@ type SandboxForkResponse struct {
 
 // Fork starts count (1 to 4) new sandboxes from the current state of a ready
 // or paused sandbox. A fork that failed to start is an Error entry in its
-// position in Forks. Retries create new forks: there is no idempotency key.
+// position in Forks. A retry creates new forks, unless you send an
+// Idempotency-Key with WithIdempotencyKey: then a retry with the same key and
+// count returns the first forks.
 func (s *SandboxesServiceOp) Fork(ctx context.Context, sandboxID string, count int) (*SandboxForkResponse, *Response, error) {
 	if sandboxID == "" {
 		return nil, nil, errors.New("sandboxes: sandbox id is required")
@@ -328,6 +385,9 @@ func (s *SandboxesServiceOp) Fork(ctx context.Context, sandboxID string, count i
 	if err != nil {
 		return nil, nil, err
 	}
+	if key := idempotencyKeyFromContext(ctx); key != "" {
+		req.Header.Set(sandboxIdempotencyKeyHeader, key)
+	}
 	root := new(SandboxForkResponse)
 	resp, err := s.client.Do(ctx, req, root)
 	if err != nil {
@@ -337,9 +397,17 @@ func (s *SandboxesServiceOp) Fork(ctx context.Context, sandboxID string, count i
 }
 
 func (s *SandboxesServiceOp) do(ctx context.Context, method, path string, body interface{}) (*Sandbox, *Response, error) {
+	return s.doKeyed(ctx, method, path, body, "")
+}
+
+// doKeyed is do with an Idempotency-Key header when key is not empty.
+func (s *SandboxesServiceOp) doKeyed(ctx context.Context, method, path string, body interface{}, key string) (*Sandbox, *Response, error) {
 	req, err := s.client.NewRequest(ctx, method, path, body)
 	if err != nil {
 		return nil, nil, err
+	}
+	if key != "" {
+		req.Header.Set(sandboxIdempotencyKeyHeader, key)
 	}
 	root := new(sandboxRoot)
 	resp, err := s.client.Do(ctx, req, root)
