@@ -16,6 +16,7 @@ package commands
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -23,7 +24,53 @@ import (
 	"github.com/digitalocean/doctl/commands/displayers"
 	"github.com/digitalocean/godo"
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 )
+
+// sandboxTriggerRegion is the Harness API region that serves `doctl sandbox
+// trigger`. It is fixed: the sandbox trigger commands have no --region flag and
+// the harness-runtime group's --region does not reach them.
+const sandboxTriggerRegion = "mem1"
+
+// inSandboxTriggerTree reports whether cmd is `doctl sandbox trigger` or one of
+// its subcommands.
+func inSandboxTriggerTree(cmd *cobra.Command) bool {
+	for ; cmd != nil; cmd = cmd.Parent() {
+		if cmd.Name() == "trigger" && cmd.Parent() != nil && cmd.Parent().Name() == "sandbox" {
+			return true
+		}
+	}
+	return false
+}
+
+// sandboxTriggerBaseURL returns the API base URL trigger calls use. A custom
+// --api-url / DIGITALOCEAN_API_URL is kept as is; only an unset or default
+// URL maps to the mem1 regional host.
+func sandboxTriggerBaseURL() string {
+	raw := strings.TrimSpace(viper.GetString("api-url"))
+	if raw == "" || strings.TrimRight(raw, "/") == strings.TrimRight(defaultAPIURL, "/") {
+		return godo.HostedAgentsRegionalBaseURL(sandboxTriggerRegion)
+	}
+	return raw
+}
+
+// sandboxTriggerGodoClient builds the godo client for trigger calls: same
+// token and options as the main client, with the trigger base URL.
+func sandboxTriggerGodoClient(c *CmdConfig, accessToken string) (*godo.Client, error) {
+	client, err := c.Doit.GetGodoClient(Trace, true, accessToken)
+	if err != nil {
+		return nil, fmt.Errorf("Unable to initialize DigitalOcean API client: %w", err)
+	}
+	u, err := url.Parse(sandboxTriggerBaseURL())
+	if err != nil {
+		return nil, fmt.Errorf("invalid API URL: %w", err)
+	}
+	if !strings.HasSuffix(u.Path, "/") {
+		u.Path += "/"
+	}
+	client.BaseURL = u
+	return client, nil
+}
 
 var triggerUUIDRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
@@ -32,6 +79,7 @@ var triggerUUIDRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-
 // It is the same Hosted Agents triggers API that `doctl agent triggers` manages,
 // with the short names of the Triggers spec: a trigger runs an agent on a
 // schedule or when a webhook is called. Every command takes a trigger's ID or its name.
+// Triggers are always served by the mem1 region and take no --region flag.
 func addSandboxTriggerCmds(parent *Command) {
 	cmd := &Command{
 		Command: &cobra.Command{

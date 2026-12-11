@@ -209,8 +209,16 @@ func NewCmdConfig(ns string, dc doctl.Config, out io.Writer, args []string, init
 			c.Sandboxes = func() do.SandboxesService { return do.NewSandboxesService(godoClient) }
 			c.Security = func() do.SecurityService { return do.NewSecurityService(godoClient) }
 			c.HostedAgents = func() do.HostedAgentsService { return do.NewHostedAgentsService(godoClient) }
+			triggerClient := godoClient
+			if inSandboxTriggerTree(activeCommand) {
+				// Sandbox triggers live on the mem1 Harness API host; every
+				// other service keeps the normal host (sandbox_triggers.go).
+				if triggerClient, err = sandboxTriggerGodoClient(c, accessToken); err != nil {
+					return err
+				}
+			}
 			c.HostedAgentTriggers = func() do.HostedAgentTriggersService {
-				return do.NewHostedAgentTriggersService(godoClient)
+				return do.NewHostedAgentTriggersService(triggerClient)
 			}
 			c.ActionGateway = func() do.ActionGatewayService { return do.NewActionGatewayService(godoClient) }
 			c.Secrets = func() do.SecretsService { return do.NewSecretsService(godoClient) }
