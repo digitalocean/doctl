@@ -610,6 +610,14 @@ const (
 	ArgSandboxAllowIP = "allow-ip"
 	// ArgSandboxVPCUUID routes sandbox egress through a VPC.
 	ArgSandboxVPCUUID = "vpc-uuid"
+	// ArgSandboxAgent is the coding-agent harness a sandbox is created with.
+	ArgSandboxAgent = "agent"
+	// ArgSandboxAgentSpec is a manifest file that describes the sandbox's agent.
+	ArgSandboxAgentSpec = "agent-spec"
+	// ArgSandboxAgentSecret is a NAME=VALUE credential for the sandbox's agent.
+	ArgSandboxAgentSecret = "agent-secret"
+	// ArgSandboxSystemPrompt is the standing instructions of the sandbox's agent.
+	ArgSandboxSystemPrompt = "system-prompt"
 	// ArgSandboxSubnetUUID picks the subnet of the VPC for sandbox egress.
 	ArgSandboxSubnetUUID = "subnet-uuid"
 
