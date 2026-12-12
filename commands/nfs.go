@@ -239,7 +239,7 @@ func nfsGet(c *CmdConfig) error {
 		return err
 	}
 
-	return displayNfs(c, *share)
+	return c.Display(&displayers.Nfs{NfsShares: []do.Nfs{*share}, ShowMountInfo: true})
 }
 
 func nfsList(c *CmdConfig) error {

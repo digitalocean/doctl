@@ -23,6 +23,8 @@ import (
 
 type Nfs struct {
 	NfsShares []do.Nfs
+	// ShowMountInfo adds Host and MountPath to the default columns.
+	ShowMountInfo bool
 }
 
 var _ Displayable = &Nfs{}
@@ -32,9 +34,13 @@ func (n *Nfs) JSON(out io.Writer) error {
 }
 
 func (n *Nfs) Cols() []string {
-	return []string{
+	cols := []string{
 		"ID", "Name", "Size", "Region", "Status", "CreatedAt", "VpcIDs",
 	}
+	if n.ShowMountInfo {
+		cols = append(cols, "Host", "MountPath")
+	}
+	return cols
 }
 
 func (n *Nfs) ColMap() map[string]string {
@@ -46,6 +52,8 @@ func (n *Nfs) ColMap() map[string]string {
 		"Status":    "Status",
 		"CreatedAt": "Created At",
 		"VpcIDs":    "VPC IDs",
+		"Host":      "Host",
+		"MountPath": "Mount Path",
 	}
 }
 
@@ -60,6 +68,8 @@ func (n *Nfs) KV() []map[string]any {
 			"Status":    nfs.Status,
 			"CreatedAt": nfs.CreatedAt,
 			"VpcIDs":    strings.Join(nfs.VpcIDs, ", "),
+			"Host":      nfs.Host,
+			"MountPath": nfs.MountPath,
 		}
 		out = append(out, m)
 	}
