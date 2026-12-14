@@ -417,7 +417,7 @@ Anything the spec names that no API can honor yet returns an `*UnsupportedError`
 | `Agent.Detach` | Refused: the agent is fixed when the sandbox is created |
 | `cpu`, `memory_gb`, `timeout`, `idle_timeout`, `on_idle`, `metadata`, `labels`, `workspace`, `profile`, `signals`, `mounts`, `gpu`, `managed` | No fields: the Go params have no such options, because no API takes them |
 
-Known limits: `Agent.Events` does not reconnect on its own, and there is no port forward. A runnable program is in [`examples/agent-sandbox/`](examples/agent-sandbox/).
+Known limits: `Agent.Events` does not reconnect on its own, and there is no port forward. A runnable program is in [`examples/agent-sandbox/`](examples/agent-sandbox/). To give the agent inline skills, put them in the `Manifest` (see [`examples/agent-sandbox-skills/`](examples/agent-sandbox-skills/)).
 
 ## Examples
 

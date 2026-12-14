@@ -26,7 +26,7 @@ func (p *AgentParams) createRequest() (*godo.SandboxCreateRequest, error) {
 		return nil, unsupported("AgentParams.Name is not supported: a sandbox has no name")
 	}
 	if p.ManageModelAccessKey != nil && !*p.ManageModelAccessKey {
-		return nil, unsupported("AgentParams.ManageModelAccessKey false is not supported: a sandbox agent has no managed key to turn off. Bring your own key with Agent.Secrets")
+		return nil, unsupported("AgentParams.ManageModelAccessKey false is not supported: the sandbox API creates the agent's model key itself and cannot be told not to")
 	}
 	var req *godo.SandboxCreateRequest
 	if p.Agent == nil {

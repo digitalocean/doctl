@@ -103,7 +103,7 @@ github.com/creack/pty
 # github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc
 ## explicit
 github.com/davecgh/go-spew/spew
-# github.com/digitalocean/godo v1.248.1-0.20261211121559-735cbf79572b
+# github.com/digitalocean/godo v1.254.1-0.20261214074028-58fc1b7454a4
 ## explicit; go 1.23.0
 github.com/digitalocean/godo
 github.com/digitalocean/godo/internal/agents

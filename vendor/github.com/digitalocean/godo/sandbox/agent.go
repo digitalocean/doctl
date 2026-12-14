@@ -53,8 +53,8 @@ type AgentParams struct {
 	// Wait sets how long to wait for the sandbox to be running (Timeout
 	// defaults to 2 minutes) and how often to poll it.
 	Wait *WaitOptions
-	// ManageModelAccessKey false is refused: the sandbox API has no managed
-	// key to turn off. Bring your own with Agent.Secrets.
+	// ManageModelAccessKey false is refused: the sandbox API creates the
+	// agent's model key itself and cannot be told not to.
 	ManageModelAccessKey *bool
 
 	// Image is what the agent's sandbox boots from. Only Coding (the default,
