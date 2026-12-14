@@ -3078,23 +3078,20 @@ func TestThinkingStateTurnRunning(t *testing.T) {
 func TestPrintAttachSendAck(t *testing.T) {
 	t.Run("no warmup, no run active: generic waiting message", func(t *testing.T) {
 		var buf bytes.Buffer
-		printAttachSendAck(&buf, nil, nil)
+		printAttachSendAck(&buf, nil, false)
 		assert.Contains(t, buf.String(), "waiting for the agent")
 	})
 
 	t.Run("run already active: queued-behind-run message, not the generic one", func(t *testing.T) {
 		var buf bytes.Buffer
-		thinking := newThinkingState(&buf)
-		thinking.setTurnRunning(true)
-		printAttachSendAck(&buf, nil, thinking)
+		printAttachSendAck(&buf, nil, true)
 		assert.Contains(t, buf.String(), "queued")
 		assert.NotContains(t, buf.String(), "waiting for the agent")
 	})
 
-	t.Run("run not active: generic waiting message even with thinking wired up", func(t *testing.T) {
+	t.Run("run not active: generic waiting message", func(t *testing.T) {
 		var buf bytes.Buffer
-		thinking := newThinkingState(&buf)
-		printAttachSendAck(&buf, nil, thinking)
+		printAttachSendAck(&buf, nil, false)
 		assert.Contains(t, buf.String(), "waiting for the agent")
 	})
 
@@ -3102,9 +3099,7 @@ func TestPrintAttachSendAck(t *testing.T) {
 		var buf bytes.Buffer
 		warmup := newWarmupState(&buf, time.Now())
 		warmup.start()
-		thinking := newThinkingState(&buf)
-		thinking.setTurnRunning(true)
-		printAttachSendAck(&buf, warmup, thinking)
+		printAttachSendAck(&buf, warmup, true)
 		assert.Contains(t, buf.String(), "will send when agent is ready")
 		assert.NotContains(t, buf.String(), "queued behind")
 	})
@@ -6523,4 +6518,25 @@ func TestRunAgentsLogs_JSONModePaymentRequiredShowsAddFunds(t *testing.T) {
 	assert.Empty(t, stderr)
 	assert.Contains(t, stdout, prepayBlockedTitle)
 	assert.Contains(t, stdout, prepayTopUpURL)
+}
+
+// The run a prompt starts can report run.started before SendInput returns.
+// Read after the send, "a turn is running" then described the prompt as
+// queued behind its own run.
+func TestAttachSendAck_RunStartedDuringTheSendIsNotQueued(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		var buf bytes.Buffer
+		config.Out = &buf
+		thinking := newThinkingState(&buf)
+		tm.hostedAgents.EXPECT().
+			SendInput("sess_x", &godo.HostedAgentSendInputRequest{Text: "write an essay"}).
+			DoAndReturn(func(string, *godo.HostedAgentSendInputRequest) (*godo.HostedAgentSendInputResponse, error) {
+				thinking.setTurnRunning(true) // run.started arrives on the stream mid-send
+				return &godo.HostedAgentSendInputResponse{RunID: "run-1"}, nil
+			})
+
+		dispatchAttachLine(config, config.HostedAgents(), "sess_x", "write an essay", testAttachStateFromPending(nil), nil, thinking, true)
+		assert.Contains(t, buf.String(), "waiting for the agent")
+		assert.NotContains(t, buf.String(), "queued")
+	})
 }

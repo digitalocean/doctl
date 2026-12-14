@@ -4211,8 +4211,10 @@ func startThinkingIfReady(thinking *thinkingState, warmup *warmupState) {
 // server-side "queued" signal (a queued send returns the same 202 + run_id
 // shape as one that starts immediately — see the OHR queueing research), so
 // this infers it from local state: a still-warming-up session, or a prior
-// turn's run that hasn't emitted RunCompleted/RunFailed yet.
-func printAttachSendAck(out io.Writer, warmup *warmupState, thinking *thinkingState) {
+// turn's run that hasn't emitted RunCompleted/RunFailed yet. turnRunning must
+// be read before the send: read after, it can already see the run this very
+// message started, and the message is reported as queued behind itself.
+func printAttachSendAck(out io.Writer, warmup *warmupState, turnRunning bool) {
 	if warmup != nil && warmup.isActive() {
 		// The warm-up banner already shows the queued notice in-place.
 		if warmup.isBannerVisible() {
@@ -4221,7 +4223,7 @@ func printAttachSendAck(out io.Writer, warmup *warmupState, thinking *thinkingSt
 		fmt.Fprintln(out, colorize("Message queued — will send when agent is ready", colMuted))
 		return
 	}
-	if thinking != nil && thinking.isTurnRunning() {
+	if turnRunning {
 		fmt.Fprintln(out, colorize("Message queued — will send once the current run finishes", colMuted))
 		return
 	}
@@ -4321,9 +4323,9 @@ func handleOpenAIAttachByte(c *CmdConfig, ctx context.Context, client openAIAgen
 					restoreInput(state, line)
 				} else if warmup.isActive() {
 					warmup.markInputQueued()
-					printAttachSendAck(c.Out, warmup, thinking)
+					printAttachSendAck(c.Out, warmup, thinking != nil && thinking.isTurnRunning())
 				} else if thinking != nil && thinking.isTurnRunning() {
-					printAttachSendAck(c.Out, warmup, thinking)
+					printAttachSendAck(c.Out, warmup, thinking != nil && thinking.isTurnRunning())
 				}
 			}
 		}
@@ -6085,6 +6087,7 @@ func attachLoop(c *CmdConfig, svc do.HostedAgentsService, sessionID string, in i
 		}
 		// Ack immediately; the first agent token can be tens of seconds away
 		// and without this users re-submit, spawning a duplicate run.
+		turnRunning := thinking != nil && thinking.isTurnRunning()
 		if _, err := svc.SendInput(sessionID, &godo.HostedAgentSendInputRequest{Text: line}); err != nil {
 			if isRunTerminalErr(err) {
 				printSessionEndedNotice(c.Out, state.sessionRef)
@@ -6098,7 +6101,7 @@ func attachLoop(c *CmdConfig, svc do.HostedAgentsService, sessionID string, in i
 			continue
 		}
 		state.clearPrepayBlocked()
-		printAttachSendAck(c.Out, nil, thinking)
+		printAttachSendAck(c.Out, nil, turnRunning)
 	}
 }
 
@@ -7167,6 +7170,14 @@ type promptDisplay struct {
 	draftRows   int
 	draftCol    int
 	draftSealed bool
+	// held keeps notices ("\r\n" lines) printed while a draft too tall to
+	// redraw streams. They show in the pinned rows under the draft and print
+	// for good once it ends, instead of splitting the reply mid-sentence.
+	held strings.Builder
+	// spinnerRow is the run spinner's current text while its row is on
+	// screen above the prompt (spinnerInit to spinnerStop), so a notice can be
+	// written above it instead of onto the row the next frame repaints.
+	spinnerRow string
 }
 
 func (p *promptDisplay) setRaw(on bool) {
@@ -7349,8 +7360,8 @@ func (p *promptDisplay) replaceStreamed(raw, replacement string) {
 			p.eraseDraftLocked()
 			io.WriteString(p.out, strings.ReplaceAll(replacement, "\n", "\r\n"))
 		} else {
-			// Part of the draft has scrolled off the screen, or was split by a
-			// notice: it cannot be erased cleanly, so keep it rather than print
+			// Part of the draft has scrolled off the screen, or it was sealed:
+			// it cannot be erased cleanly, so keep it rather than print
 			// the reply a second time under a half-erased copy.
 			if p.draftCol > 0 {
 				io.WriteString(p.out, "\r\n")
@@ -7358,6 +7369,14 @@ func (p *promptDisplay) replaceStreamed(raw, replacement string) {
 			replacement = "\n"
 		}
 		p.endDraftLocked()
+		if p.held.Len() > 0 {
+			if replacement != "" && !strings.HasSuffix(replacement, "\n") {
+				io.WriteString(p.out, "\r\n")
+				replacement += "\n"
+			}
+			io.WriteString(p.out, p.held.String())
+			p.held.Reset()
+		}
 		if replacement == "" || strings.HasSuffix(replacement, "\n") {
 			p.paintPromptLocked(false)
 			p.midLine = false
@@ -7428,7 +7447,8 @@ func (p *promptDisplay) appendClearPromptRows(b *strings.Builder) {
 // pinPromptLocked paints the prompt and the typed line under an open stream
 // line (midLine) and puts the cursor back at the stream's end, so the next
 // token continues where the last one stopped. It paints only when there is
-// something typed: an empty prompt under every streaming reply would be noise.
+// something typed or a held notice: an empty prompt under every streaming
+// reply would be noise. Held notices go above the prompt.
 //
 // Row by row: line feeds (raw mode, so no carriage return) make sure the rows
 // exist, scrolling the screen if the stream is on the bottom row, and the
@@ -7436,21 +7456,40 @@ func (p *promptDisplay) appendClearPromptRows(b *strings.Builder) {
 // goes on the next row with everything below it erased; DECRC returns.
 func (p *promptDisplay) pinPromptLocked() {
 	p.unpinPromptLocked()
-	if !p.raw || !p.midLine || p.freezeLine || p.lineBuf == nil {
+	if !p.raw || !p.midLine || p.freezeLine {
 		return
 	}
-	line := p.lineBuf()
-	if line == "" {
+	line := ""
+	if p.lineBuf != nil {
+		line = p.lineBuf()
+	}
+	held := strings.TrimSuffix(p.held.String(), "\r\n")
+	if line == "" && held == "" {
 		return
 	}
-	prompt := p.prompt()
-	rows := promptRowCount(prompt, line, p.columnsLocked())
+	cols := p.columnsLocked()
+	rows := 0
+	var body strings.Builder
+	if held != "" {
+		for _, l := range strings.Split(held, "\r\n") {
+			rows += promptRowCount("", l, cols)
+		}
+		body.WriteString(held)
+	}
+	if line != "" {
+		if held != "" {
+			body.WriteString("\r\n")
+		}
+		prompt := p.prompt()
+		rows += promptRowCount(prompt, line, cols)
+		body.WriteString(prompt)
+		body.WriteString(line)
+	}
 	var b strings.Builder
 	b.WriteString(strings.Repeat("\n", rows))
 	fmt.Fprintf(&b, "\x1b[%dA", rows)
 	b.WriteString("\x1b7\r\n\x1b[J")
-	b.WriteString(prompt)
-	b.WriteString(line)
+	b.WriteString(body.String())
 	b.WriteString("\x1b8")
 	io.WriteString(p.out, b.String())
 	p.pinned = true
@@ -7498,13 +7537,10 @@ func (p *promptDisplay) Write(b []byte) (int, error) {
 			p.draftRows, p.draftCol = 1, 0
 			p.writeDraftTextLocked(p.draft.String())
 		} else {
-			// Too tall to redraw: print below it and leave the draft as it is.
-			if p.draftCol > 0 {
-				io.WriteString(p.out, "\r\n")
-			}
-			io.WriteString(p.out, text)
-			p.draftSealed = true
-			p.draftRows, p.draftCol = 1, 0
+			// Too tall to redraw: printing it here would split the reply, and
+			// the rest would stream on under it mid-sentence. Hold it; it is
+			// pinned under the draft now and printed when the draft ends.
+			p.held.WriteString(text)
 		}
 		p.midLine = true
 		return len(b), nil
@@ -7512,6 +7548,22 @@ func (p *promptDisplay) Write(b []byte) (int, error) {
 
 	startsWithNL := b[0] == '\n'
 	endsWithNL := b[len(b)-1] == '\n'
+
+	if p.spinnerRow != "" && !p.midLine && endsWithNL {
+		// A notice while the run spinner shows (Tab before the reply starts).
+		// Written on the prompt row it would sit where the next frame paints,
+		// be overwritten, and then be deleted with the spinner's row, leaving
+		// a stale frame behind. Commit it above the spinner and redraw both.
+		var out strings.Builder
+		p.appendClearPromptRows(&out)
+		out.WriteString("\x1b[A\r\x1b[K")
+		out.WriteString(strings.ReplaceAll(string(b), "\n", "\r\n"))
+		out.WriteString(p.spinnerRow)
+		out.WriteString("\r\n")
+		io.WriteString(p.out, out.String())
+		p.paintPromptLocked(false)
+		return len(b), nil
+	}
 
 	if p.warmupStatusLines > 0 {
 		if endsWithNL {
@@ -7671,7 +7723,8 @@ func (p *promptDisplay) spinnerInit(frame, label string) {
 	} else {
 		p.clearPromptRowsLocked()
 	}
-	fmt.Fprintf(p.out, "%s %s\r\n", frame, label)
+	p.spinnerRow = frame + " " + label
+	fmt.Fprintf(p.out, "%s\r\n", p.spinnerRow)
 	p.paintPromptLocked(false)
 }
 
@@ -7688,7 +7741,8 @@ func (p *promptDisplay) spinnerFrame(frame, label string) {
 	if up < 1 {
 		up = 1
 	}
-	fmt.Fprintf(p.out, "\x1b7\x1b[%dA\r\x1b[K%s %s\x1b8", up, frame, label)
+	p.spinnerRow = frame + " " + label
+	fmt.Fprintf(p.out, "\x1b7\x1b[%dA\r\x1b[K%s\x1b8", up, p.spinnerRow)
 }
 
 // spinnerStop removes the spinner line entirely so neither status text nor an
@@ -7703,6 +7757,7 @@ func (p *promptDisplay) spinnerFrame(frame, label string) {
 func (p *promptDisplay) spinnerStop() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.spinnerRow = ""
 	if !p.raw || p.midLine {
 		return
 	}
@@ -8365,6 +8420,7 @@ func dispatchAttachLine(c *CmdConfig, svc do.HostedAgentsService, sessionID, lin
 			return steerAttachLine(c, svc, sessionID, runID, line, state)
 		}
 	}
+	turnRunning := thinking != nil && thinking.isTurnRunning()
 	if _, err := svc.SendInput(sessionID, &godo.HostedAgentSendInputRequest{Text: line}); err != nil {
 		if isRunTerminalErr(err) {
 			printSessionEndedNotice(c.Out, state.sessionRef)
@@ -8385,7 +8441,7 @@ func dispatchAttachLine(c *CmdConfig, svc do.HostedAgentsService, sessionID, lin
 	if warmup != nil && warmup.isActive() {
 		warmup.markInputQueued()
 	}
-	printAttachSendAck(c.Out, warmup, thinking)
+	printAttachSendAck(c.Out, warmup, turnRunning)
 	return false
 }
 

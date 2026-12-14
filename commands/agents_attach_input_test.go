@@ -230,6 +230,12 @@ func screenAfter(out string, cols int) []string {
 				if x < len(rows[y]) {
 					rows[y] = rows[y][:x]
 				}
+			case 'M':
+				ensure()
+				for k := 0; k < n && y < len(rows); k++ {
+					rows = append(rows[:y], rows[y+1:]...)
+				}
+				x = 0
 			case 'J':
 				ensure()
 				if x < len(rows[y]) {
@@ -353,4 +359,44 @@ func TestHoldIntraWordHyphens(t *testing.T) {
 	h := string(heldHyphen)
 	assert.Equal(t, "- self"+h+"made\n---\n| a | b |\n|---|---|\nx - y", holdIntraWordHyphens("- self-made\n---\n| a | b |\n|---|---|\nx - y"))
 	assert.Equal(t, "```\na-b\n```\nc"+h+"d", holdIntraWordHyphens("```\na-b\n```\nc-d"))
+}
+
+// A notice during a reply too tall to redraw used to print into it, and the
+// rest of the reply streamed on under it mid-sentence. It is held: pinned
+// under the reply while it streams, printed once below it when it ends.
+func TestAttachDisplay_NoticeDuringTallReplyWaitsForTheEnd(t *testing.T) {
+	state, out := draftDisplay(t, 40, 4)
+	state.display.streamDraft("one\ntwo\nthree\nfour\nfive and")
+	fmt.Fprintln(state.display, "Message queued")
+
+	pinned := screenAfter(out.String(), 40)
+	assert.Equal(t, []string{`↳ steered: "windmills instead"`, "one", "two", "three", "four", "five and", "Message queued"}, pinned,
+		"shown under the reply while it streams")
+
+	state.display.streamDraft(" six")
+	state.display.replaceStreamed("ignored", "RENDERED\n")
+
+	screen := screenAfter(out.String(), 40)
+	assert.Equal(t, []string{`↳ steered: "windmills instead"`, "one", "two", "three", "four", "five and six", "Message queued", strings.TrimSpace(state.promptString())}, screen)
+	assert.Equal(t, 0, state.display.held.Len())
+}
+
+// Tab before the reply starts: the notice used to land on the row the spinner
+// repaints, so the next frame overwrote it and stopping the spinner deleted
+// it, leaving a stale frame in scrollback instead.
+func TestAttachDisplay_NoticeWhileSpinnerShowsStaysAboveIt(t *testing.T) {
+	state, out := draftDisplay(t, 60, 50)
+	d := state.display
+	d.spinnerInit("⠋", "Run in progress")
+	fmt.Fprintln(d, "Message queued")
+	d.spinnerFrame("⠙", "Run in progress")
+
+	assert.Equal(t, []string{`↳ steered: "windmills instead"`, "Message queued", "⠙ Run in progress", strings.TrimSpace(state.promptString())},
+		screenAfter(out.String(), 60))
+
+	d.spinnerStop()
+	d.streamDraft("Windmills.")
+	d.replaceStreamed("ignored", "RENDERED\n")
+	assert.Equal(t, []string{`↳ steered: "windmills instead"`, "Message queued", "RENDERED", strings.TrimSpace(state.promptString())},
+		screenAfter(out.String(), 60))
 }
