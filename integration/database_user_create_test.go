@@ -129,7 +129,7 @@ var _ = suite("database/user/create", func(t *testing.T, when spec.G, it spec.S)
 const (
 	databaseUserCreateOutput = `
 Name              Role      Password
-some-user-name    normal    jge5lfxtzhx42iff
+some-user-name    normal    ********
 `
 	databaseUserCreateResponse = `
 {

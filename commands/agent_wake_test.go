@@ -321,7 +321,7 @@ func TestRunAgentsResume_ConcurrentWakeFails(t *testing.T) {
 			tm.hostedAgents.EXPECT().GetSession("sess_1").Return(sessionInStatus("sess_1", godo.HostedAgentSessionStatusPaused), nil),
 			tm.hostedAgents.EXPECT().GetSession("sess_1").Return(sessionInStatus("sess_1", godo.HostedAgentSessionStatusFailed), nil),
 		)
-		tm.hostedAgents.EXPECT().ResumeSession("sess_1").Return(wakeAPIErr(http.StatusConflict, "session is already running"))
+		tm.sandboxes.EXPECT().Resume("sess_1").Return(nil, wakeAPIErr(http.StatusConflict, "session is already running"))
 		var buf bytes.Buffer
 		config.Out = &buf
 		config.Args = []string{"sess_1"}
@@ -341,7 +341,7 @@ func TestRunAgentsResume_ProgressOnStderr(t *testing.T) {
 		wakeStderr = &stderr
 		t.Cleanup(func() { wakeStderr = prev })
 		tm.hostedAgents.EXPECT().GetSession("sess_1").Return(sessionInStatus("sess_1", godo.HostedAgentSessionStatusPaused), nil)
-		tm.hostedAgents.EXPECT().ResumeSession("sess_1").Return(nil)
+		tm.sandboxes.EXPECT().Resume("sess_1").Return(&do.Sandbox{}, nil)
 		config.Out = &stdout
 		config.Args = []string{"sess_1"}
 
@@ -470,7 +470,7 @@ func TestAgentsPromptShowsWakeAndSendStages(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		stdout, stderr, _ := capturePrompt(t, config)
 		expectPausedPrompt(t, tm)
-		tm.hostedAgents.EXPECT().ResumeSession(testPromptSessionID).Return(nil)
+		tm.sandboxes.EXPECT().Resume(testPromptSessionID).Return(&do.Sandbox{}, nil)
 		expectSendInput(tm, "hi")
 
 		config.Args = []string{testPromptSessionID, "hi"}
@@ -491,8 +491,8 @@ func TestAgentsPromptSendFailureAfterWake(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		stdout, stderr, _ := capturePrompt(t, config)
 		expectPausedPrompt(t, tm)
-		tm.hostedAgents.EXPECT().ResumeSession(testPromptSessionID).Return(nil)
-		tm.hostedAgents.EXPECT().SendInput(testPromptSessionID, gomock.Any()).
+		tm.sandboxes.EXPECT().Resume(testPromptSessionID).Return(&do.Sandbox{}, nil)
+		tm.sandboxes.EXPECT().StartAgentRun(testPromptSessionID, gomock.Any()).
 			Return(nil, wakeAPIErr(http.StatusInternalServerError, "boom"))
 
 		config.Args = []string{testPromptSessionID, "hi"}
@@ -520,9 +520,9 @@ func TestAgentsPromptSendStatusAfterWake(t *testing.T) {
 			withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 				capturePrompt(t, config)
 				expectPausedPrompt(t, tm)
-				tm.hostedAgents.EXPECT().ResumeSession(testPromptSessionID).Return(nil)
-				tm.hostedAgents.EXPECT().SendInput(testPromptSessionID, gomock.Any()).
-					Return(nil, wakeAPIErr(tc.status, "send failed"))
+				tm.sandboxes.EXPECT().Resume(testPromptSessionID).Return(&do.Sandbox{}, nil)
+				tm.sandboxes.EXPECT().StartAgentRun(testPromptSessionID, gomock.Any()).
+			Return(nil, wakeAPIErr(tc.status, "send failed"))
 
 				config.Args = []string{testPromptSessionID, "hi"}
 				err := RunAgentsPrompt(config)
@@ -538,7 +538,7 @@ func TestAgentsPromptSendFailureWithoutWake(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		capturePrompt(t, config)
 		promptStream(t, tm, completedRun("Paris"))
-		tm.hostedAgents.EXPECT().SendInput(testPromptSessionID, gomock.Any()).
+		tm.sandboxes.EXPECT().StartAgentRun(testPromptSessionID, gomock.Any()).
 			Return(nil, wakeAPIErr(http.StatusInternalServerError, "boom"))
 
 		config.Args = []string{testPromptSessionID, "hi"}
@@ -553,8 +553,8 @@ func TestAgentsPromptQuietHidesProgressKeepsFailure(t *testing.T) {
 		_, stderr, _ := capturePrompt(t, config)
 		config.Doit.Set(config.NS, doctl.ArgAgentPromptQuiet, true)
 		expectPausedPrompt(t, tm)
-		tm.hostedAgents.EXPECT().ResumeSession(testPromptSessionID).Return(nil)
-		tm.hostedAgents.EXPECT().SendInput(testPromptSessionID, gomock.Any()).
+		tm.sandboxes.EXPECT().Resume(testPromptSessionID).Return(&do.Sandbox{}, nil)
+		tm.sandboxes.EXPECT().StartAgentRun(testPromptSessionID, gomock.Any()).
 			Return(nil, wakeAPIErr(http.StatusInternalServerError, "boom"))
 
 		config.Args = []string{testPromptSessionID, "hi"}
@@ -569,7 +569,7 @@ func TestAgentsPromptWakeFailure(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		_, _, exitCode := capturePrompt(t, config)
 		expectPausedPrompt(t, tm)
-		tm.hostedAgents.EXPECT().ResumeSession(testPromptSessionID).Return(wakeAPIErr(http.StatusBadGateway, "no capacity"))
+		tm.sandboxes.EXPECT().Resume(testPromptSessionID).Return(nil, wakeAPIErr(http.StatusBadGateway, "no capacity"))
 
 		config.Args = []string{testPromptSessionID, "hi"}
 		err := RunAgentsPrompt(config)
@@ -585,8 +585,8 @@ func TestAgentsPromptWakeTransportErrorWithoutTimeoutIsNotA124(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		_, _, exitCode := capturePrompt(t, config)
 		expectPausedPrompt(t, tm)
-		tm.hostedAgents.EXPECT().ResumeSession(testPromptSessionID).
-			Return(&wrappedErr{context.DeadlineExceeded})
+		tm.sandboxes.EXPECT().Resume(testPromptSessionID).
+			Return(nil, &wrappedErr{context.DeadlineExceeded})
 
 		config.Args = []string{testPromptSessionID, "hi"}
 		require.Error(t, RunAgentsPrompt(config))
@@ -613,9 +613,9 @@ func TestAgentsPromptWakeDeadlineExits124(t *testing.T) {
 				release := make(chan struct{})
 				t.Cleanup(func() { close(release) })
 				expectPausedPrompt(t, tm)
-				tm.hostedAgents.EXPECT().ResumeSession(testPromptSessionID).DoAndReturn(func(string) error {
+				tm.sandboxes.EXPECT().Resume(testPromptSessionID).DoAndReturn(func(string) (*do.Sandbox, error) {
 					<-release
-					return nil
+					return &do.Sandbox{}, nil
 				})
 
 				config.Args = []string{testPromptSessionID, "hi"}
@@ -638,9 +638,9 @@ func TestAgentsPromptWakeDeadlineJSON(t *testing.T) {
 		release := make(chan struct{})
 		t.Cleanup(func() { close(release) })
 		expectPausedPrompt(t, tm)
-		tm.hostedAgents.EXPECT().ResumeSession(testPromptSessionID).DoAndReturn(func(string) error {
+		tm.sandboxes.EXPECT().Resume(testPromptSessionID).DoAndReturn(func(string) (*do.Sandbox, error) {
 			<-release
-			return nil
+			return &do.Sandbox{}, nil
 		})
 
 		config.Args = []string{testPromptSessionID, "hi"}
@@ -681,10 +681,10 @@ func TestAgentsPromptCtrlCWhileWakingExits130(t *testing.T) {
 				release := make(chan struct{})
 				t.Cleanup(func() { close(release) })
 				expectPausedPrompt(t, tm)
-				tm.hostedAgents.EXPECT().ResumeSession(testPromptSessionID).DoAndReturn(func(string) error {
+				tm.sandboxes.EXPECT().Resume(testPromptSessionID).DoAndReturn(func(string) (*do.Sandbox, error) {
 					(<-sigs) <- os.Interrupt
 					<-release
-					return nil
+					return &do.Sandbox{}, nil
 				})
 
 				config.Args = []string{testPromptSessionID, "hi"}
@@ -708,10 +708,10 @@ func TestAgentsPromptSigtermWhileWakingExits1(t *testing.T) {
 		release := make(chan struct{})
 		t.Cleanup(func() { close(release) })
 		expectPausedPrompt(t, tm)
-		tm.hostedAgents.EXPECT().ResumeSession(testPromptSessionID).DoAndReturn(func(string) error {
+		tm.sandboxes.EXPECT().Resume(testPromptSessionID).DoAndReturn(func(string) (*do.Sandbox, error) {
 			(<-sigs) <- syscall.SIGTERM
 			<-release
-			return nil
+			return &do.Sandbox{}, nil
 		})
 
 		config.Args = []string{testPromptSessionID, "hi"}
@@ -726,14 +726,14 @@ func TestAgentsPromptCtrlCDuringSend(t *testing.T) {
 		_, stderr, exitCode := capturePrompt(t, config)
 		release := make(chan struct{})
 		t.Cleanup(func() { close(release) })
-		tm.hostedAgents.EXPECT().SendInput(testPromptSessionID, gomock.Any()).
+		tm.sandboxes.EXPECT().StartAgentRun(testPromptSessionID, gomock.Any()).
 			DoAndReturn(func(string, *godo.HostedAgentSendInputRequest) (*godo.HostedAgentSendInputResponse, error) {
 				<-release
 				return nil, errors.New("late")
 			})
 
 		ctx, cancel := context.WithCancel(context.Background())
-		col := &promptCollector{svc: tm.hostedAgents, sessionID: testPromptSessionID, text: "hi", ctx: ctx, sigInt: true}
+		col := &promptCollector{svc: do.NewSandboxAgentSessions(tm.hostedAgents, tm.sandboxes), sessionID: testPromptSessionID, text: "hi", ctx: ctx, sigInt: true}
 		go func() { time.Sleep(20 * time.Millisecond); cancel() }()
 
 		done, err := col.drain(nil)
@@ -754,14 +754,14 @@ func TestPromptResumeIfPausedDeadline(t *testing.T) {
 		release := make(chan struct{})
 		t.Cleanup(func() { close(release) })
 		tm.hostedAgents.EXPECT().GetSession(testPromptSessionID).Return(paused, nil)
-		tm.hostedAgents.EXPECT().ResumeSession(testPromptSessionID).DoAndReturn(func(string) error {
+		tm.sandboxes.EXPECT().Resume(testPromptSessionID).DoAndReturn(func(string) (*do.Sandbox, error) {
 			<-release
-			return nil
+			return &do.Sandbox{}, nil
 		})
 
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 		defer cancel()
-		woke, err := promptResumeIfPaused(ctx, tm.hostedAgents, testPromptSessionID, false)
+		woke, err := promptResumeIfPaused(ctx, do.NewSandboxAgentSessions(tm.hostedAgents, tm.sandboxes), testPromptSessionID, false)
 		assert.False(t, woke)
 		assert.ErrorIs(t, err, context.DeadlineExceeded)
 	})
@@ -774,7 +774,7 @@ func TestAgentsPromptSendDeadline(t *testing.T) {
 		_, stderr, exitCode := capturePrompt(t, config)
 		release := make(chan struct{})
 		t.Cleanup(func() { close(release) })
-		tm.hostedAgents.EXPECT().SendInput(testPromptSessionID, gomock.Any()).
+		tm.sandboxes.EXPECT().StartAgentRun(testPromptSessionID, gomock.Any()).
 			DoAndReturn(func(string, *godo.HostedAgentSendInputRequest) (*godo.HostedAgentSendInputResponse, error) {
 				<-release
 				return nil, errors.New("late")
@@ -782,7 +782,7 @@ func TestAgentsPromptSendDeadline(t *testing.T) {
 
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 		defer cancel()
-		col := &promptCollector{svc: tm.hostedAgents, sessionID: testPromptSessionID, text: "hi", ctx: ctx, quiet: true}
+		col := &promptCollector{svc: do.NewSandboxAgentSessions(tm.hostedAgents, tm.sandboxes), sessionID: testPromptSessionID, text: "hi", ctx: ctx, quiet: true}
 
 		done, err := col.drain(nil)
 		require.NoError(t, err)
@@ -819,8 +819,8 @@ func TestAgentsPromptCtrlCBeforeSendOnReadySessionKeepsOldBehaviour(t *testing.T
 		sigs := stubPromptSignals(t)
 		_, ready := pausedAndReady()
 		tm.hostedAgents.EXPECT().GetSession(testPromptSessionID).Return(ready, nil).AnyTimes()
-		tm.hostedAgents.EXPECT().StreamSession(gomock.Any(), testPromptSessionID, gomock.Any()).
-			DoAndReturn(func(ctx context.Context, _ string, _ *godo.HostedAgentSessionStreamOptions) (*godo.HostedAgentSessionStream, error) {
+		tm.sandboxes.EXPECT().StreamAgentEvents(gomock.Any(), testPromptSessionID, gomock.Any()).
+			DoAndReturn(func(ctx context.Context, _ string, _ *godo.SandboxAgentEventsOptions) (*godo.HostedAgentSessionStream, error) {
 				(<-sigs) <- os.Interrupt
 				<-ctx.Done()
 				return nil, ctx.Err()

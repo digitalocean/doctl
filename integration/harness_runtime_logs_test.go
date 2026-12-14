@@ -31,10 +31,10 @@ var _ = suite("harness-runtime/logs", func(t *testing.T, when spec.G, it spec.S)
 
 		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			switch req.URL.Path {
-			case "/v2/harness-runtime/sessions/sess_x/events":
+			case "/v2/sandboxes/sess_x/agent/events":
 				w.Header().Set("Content-Type", "text/event-stream")
 				w.Write([]byte(harnessLogsSSE))
-			case "/v2/harness-runtime/sessions/sess_gone/events":
+			case "/v2/sandboxes/sess_gone/agent/events":
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusNotFound)
 				w.Write([]byte(`{"id":"not_found","message":"session not found"}`))

@@ -146,11 +146,10 @@ func TestRunAgentsCreate_ModelWithVendorSecretSkipsManagedKey(t *testing.T) {
 	_, stderr := captureUIEnv(t)
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		allowValidatePolicy(tm)
-		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(gomock.Any(), nil).
-			DoAndReturn(func(manifest []byte, _ *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
-				assert.Contains(t, string(manifest), "ANTHROPIC_API_KEY: sk-own")
-				assert.NotContains(t, string(manifest), "sk-from-shell")
+		tm.sandboxes.EXPECT().
+			Create(gomock.Any()).
+			DoAndReturn(func(req *godo.SandboxCreateRequest) (*do.Sandbox, error) {
+				assert.Equal(t, "sk-own", req.Agent.Secrets["ANTHROPIC_API_KEY"].Value)
 				return nil, assertCalledErr
 			})
 		config.Doit.Set(config.NS, doctl.ArgAgentHarness, "claude-code")
@@ -174,11 +173,11 @@ func TestRunAgentsCreate_ModelWithOtherVendorSecretKeepsOwnSlot(t *testing.T) {
 			_, stderr := captureUIEnv(t)
 			withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 				allowValidatePolicy(tm)
-				tm.hostedAgents.EXPECT().
-					CreateSessionFromManifest(gomock.Any(), nil).
-					DoAndReturn(func(manifest []byte, _ *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
-						assert.Contains(t, string(manifest), tc.own+": sk-from-shell")
-						assert.Contains(t, string(manifest), tc.other+": sk-other")
+				tm.sandboxes.EXPECT().
+					Create(gomock.Any()).
+					DoAndReturn(func(req *godo.SandboxCreateRequest) (*do.Sandbox, error) {
+						assert.Equal(t, "sk-from-shell", req.Agent.Secrets[tc.own].Value)
+						assert.Equal(t, "sk-other", req.Agent.Secrets[tc.other].Value)
 						return nil, assertCalledErr
 					})
 				config.Doit.Set(config.NS, doctl.ArgAgentHarness, tc.harness)
@@ -196,11 +195,10 @@ func TestRunAgentsCreate_ModelWithVendorSecretSkipsManagedKeyCodex(t *testing.T)
 	_, stderr := captureUIEnv(t)
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		allowValidatePolicy(tm)
-		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(gomock.Any(), nil).
-			DoAndReturn(func(manifest []byte, _ *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
-				assert.Contains(t, string(manifest), "OPENAI_API_KEY: sk-own")
-				assert.NotContains(t, string(manifest), "sk-from-shell")
+		tm.sandboxes.EXPECT().
+			Create(gomock.Any()).
+			DoAndReturn(func(req *godo.SandboxCreateRequest) (*do.Sandbox, error) {
+				assert.Equal(t, "sk-own", req.Agent.Secrets["OPENAI_API_KEY"].Value)
 				return nil, assertCalledErr
 			})
 		config.Doit.Set(config.NS, doctl.ArgAgentHarness, "codex")
@@ -221,12 +219,12 @@ func TestRunAgentsCreate_ModelWithHarnessKeySecret(t *testing.T) {
 			captureUIEnv(t)
 			withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 				allowValidatePolicy(tm)
-				tm.hostedAgents.EXPECT().
-					CreateSessionFromManifest(gomock.Any(), nil).
-					DoAndReturn(func(manifest []byte, _ *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
-						assert.NotContains(t, string(manifest), "ANTHROPIC_API_KEY")
-						assert.NotContains(t, string(manifest), "OPENAI_API_KEY")
-						assert.Contains(t, string(manifest), "HARNESS_INFERENCE_API_KEY: sk-do")
+				tm.sandboxes.EXPECT().
+					Create(gomock.Any()).
+					DoAndReturn(func(req *godo.SandboxCreateRequest) (*do.Sandbox, error) {
+						assert.NotContains(t, req.Agent.Secrets, "ANTHROPIC_API_KEY")
+						assert.NotContains(t, req.Agent.Secrets, "OPENAI_API_KEY")
+						assert.Equal(t, "sk-do", req.Agent.Secrets["HARNESS_INFERENCE_API_KEY"].Value)
 						return nil, assertCalledErr
 					})
 				config.Doit.Set(config.NS, doctl.ArgAgentHarness, harness)

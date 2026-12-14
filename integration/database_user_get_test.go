@@ -126,17 +126,17 @@ var _ = suite("database/user/get", func(t *testing.T, when spec.G, it spec.S) {
 const (
 	databaseUserGetOutput = `
 Name            Role      Password
-some-user-id    normal    jge5lfxtzhx42iff
+some-user-id    normal    ********
 `
 	databaseUserGetNoHeaderOutput = `
-some-user-id    normal    jge5lfxtzhx42iff
+some-user-id    normal    ********
 `
 	databaseUserGetFormatOutput = `
 Name
 some-user-id
 `
 	databaseUserGetJSONOutput = `
-[{ "name": "some-user-id", "role": "normal", "password": "jge5lfxtzhx42iff" }]`
+[{ "name": "some-user-id", "role": "normal", "password": "********" }]`
 	databaseUserGetResponse = `
 {
   "user": {

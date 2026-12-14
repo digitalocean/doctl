@@ -68,8 +68,8 @@ var _ = suite("database/user/list", func(t *testing.T, when spec.G, it spec.S) {
 const (
 	databaseUserListOutput = `
 Name       Role       Password
-app-01     normal     jge5lfxtzhx42iff
-doadmin    primary    wv78n3zpz42xezdk
+app-01     normal     ********
+doadmin    primary    ********
 `
 	databaseUserListResponse = `
 {

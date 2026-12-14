@@ -813,7 +813,7 @@ func TestLaunchExistingSession_RejectsStrict(t *testing.T) {
 // the later validator skips the unknown-key pass.
 func TestRunAgentsCreate_FarKeyWarnsExactlyOnce(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "agents.yaml")
-	require.NoError(t, os.WriteFile(path, []byte("name: demo\nagent: opencode\nbogus_field: 1\nenv:\n  LITERAL_FLAG: on\n"), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte("agent: none\nbogus_field: 1\nenv:\n  LITERAL_FLAG: on\n"), 0o600))
 	prevInteractive := Interactive
 	Interactive = false
 	t.Cleanup(func() { Interactive = prevInteractive })
@@ -825,12 +825,12 @@ func TestRunAgentsCreate_FarKeyWarnsExactlyOnce(t *testing.T) {
 		tm.hostedAgents.EXPECT().
 			CreateSessionFromManifest(gomock.Any(), nil).
 			Return(&do.HostedAgentSession{HostedAgentSession: &godo.HostedAgentSession{
-				SessionID: "sess_once", Name: "demo", Status: godo.HostedAgentSessionStatusProvisioning,
+				SessionID: "sess_once", Status: godo.HostedAgentSessionStatusProvisioning,
 			}}, nil)
 		tm.hostedAgents.EXPECT().
 			GetSession("sess_once").
 			Return(&do.HostedAgentSession{HostedAgentSession: &godo.HostedAgentSession{
-				SessionID: "sess_once", Name: "demo", Status: godo.HostedAgentSessionStatusReady,
+				SessionID: "sess_once", Status: godo.HostedAgentSessionStatusReady,
 			}}, nil)
 
 		var buf bytes.Buffer

@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,7 @@ import (
 	"github.com/digitalocean/doctl/do"
 	"github.com/digitalocean/doctl/do/mocks"
 	"github.com/digitalocean/godo"
+	dockerconf "github.com/docker/cli/cli/config"
 	"github.com/stretchr/testify/assert"
 	"go.uber.org/mock/gomock"
 	k8sapiv1 "k8s.io/api/core/v1"
@@ -739,6 +741,16 @@ func TestRegistryLogin(t *testing.T) {
 }
 
 func TestRegistryLogout(t *testing.T) {
+	// File-backed docker config so Erase does not hit the native keychain
+	// (which fails when no DO registry creds are stored on this machine).
+	tmp := t.TempDir()
+	assert.NoError(t, os.WriteFile(filepath.Join(tmp, "config.json"), []byte(
+		`{"auths":{"registry.digitalocean.com":{"auth":"dGVzdDp0ZXN0"}}}`,
+	), 0o600))
+	prevDocker := dockerconf.Dir()
+	dockerconf.SetDir(tmp)
+	t.Cleanup(func() { dockerconf.SetDir(prevDocker) })
+
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		config.Doit.Set(config.NS, doctl.ArgRegistryAuthorizationServerEndpoint, "http://example.com")
 		tm.registry.EXPECT().Endpoint().Return(do.RegistryHostname)

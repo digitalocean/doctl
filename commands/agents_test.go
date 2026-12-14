@@ -5698,7 +5698,7 @@ func TestRunAgentsCreate_JSONKeepsPermissionLineOffStdout(t *testing.T) {
 			ValidatePolicy(gomock.Any(), gomock.Any()).
 			Return(&godo.HostedAgentPolicyValidationResult{DefaultAction: godo.HostedAgentPolicyActionAsk}, nil)
 		tm.hostedAgents.EXPECT().
-			CreateSessionFromManifest(gomock.Any(), gomock.Any()).
+			CreateSessionFromManifestWithManagedKey(gomock.Any(), gomock.Any()).
 			Return(&do.HostedAgentSession{
 				HostedAgentSession: &godo.HostedAgentSession{
 					SessionID: "sess_json_perm",
@@ -5709,7 +5709,7 @@ func TestRunAgentsCreate_JSONKeepsPermissionLineOffStdout(t *testing.T) {
 
 		var buf bytes.Buffer
 		config.Out = &buf
-		config.Doit.Set(config.NS, doctl.ArgAgentHarness, "opencode")
+		config.Doit.Set(config.NS, doctl.ArgAgentHarness, "openhands")
 
 		require.NoError(t, RunAgentsCreate(config))
 		var parsed any
@@ -5743,11 +5743,11 @@ func runLogsForTest(t *testing.T, body string, trailErr error, output string, fl
 		client, err := godo.New(nil, godo.SetBaseURL(srv.URL+"/"))
 		require.NoError(t, err)
 		if wantStream {
-			tm.hostedAgents.EXPECT().
-				StreamSession(gomock.Any(), "sess_x", gomock.Any()).
-				DoAndReturn(func(_ context.Context, _ string, opt *godo.HostedAgentSessionStreamOptions) (*godo.HostedAgentSessionStream, error) {
+			tm.sandboxes.EXPECT().
+				StreamAgentEvents(gomock.Any(), "sess_x", gomock.Any()).
+				DoAndReturn(func(_ context.Context, _ string, opt *godo.SandboxAgentEventsOptions) (*godo.HostedAgentSessionStream, error) {
 					assert.True(t, opt.ReplayOnly)
-					return openHostedAgentStream(t, client, opt), nil
+					return openSandboxAgentStream(t, client, opt), nil
 				}).
 				Times(1)
 		}
@@ -5914,13 +5914,13 @@ func runLogsThroughCheckErr(t *testing.T, output string, flags map[string]any, b
 		t.Cleanup(srv.Close)
 		client, cerr := godo.New(nil, godo.SetBaseURL(srv.URL+"/"))
 		require.NoError(t, cerr)
-		tm.hostedAgents.EXPECT().
-			StreamSession(gomock.Any(), "sess_x", gomock.Any()).
-			DoAndReturn(func(_ context.Context, _ string, opt *godo.HostedAgentSessionStreamOptions) (*godo.HostedAgentSessionStream, error) {
+		tm.sandboxes.EXPECT().
+			StreamAgentEvents(gomock.Any(), "sess_x", gomock.Any()).
+			DoAndReturn(func(_ context.Context, _ string, opt *godo.SandboxAgentEventsOptions) (*godo.HostedAgentSessionStream, error) {
 				if startErr != nil {
 					return nil, startErr
 				}
-				return openHostedAgentStream(t, client, opt), nil
+				return openSandboxAgentStream(t, client, opt), nil
 			})
 		var buf bytes.Buffer
 		config.Out = &buf
@@ -6008,10 +6008,10 @@ func runLogsCobra(t *testing.T, args ...string) (string, error) {
 		t.Cleanup(srv.Close)
 		client, cerr := godo.New(nil, godo.SetBaseURL(srv.URL+"/"))
 		require.NoError(t, cerr)
-		tm.hostedAgents.EXPECT().
-			StreamSession(gomock.Any(), "sess_x", gomock.Any()).
-			DoAndReturn(func(_ context.Context, _ string, opt *godo.HostedAgentSessionStreamOptions) (*godo.HostedAgentSessionStream, error) {
-				return openHostedAgentStream(t, client, opt), nil
+		tm.sandboxes.EXPECT().
+			StreamAgentEvents(gomock.Any(), "sess_x", gomock.Any()).
+			DoAndReturn(func(_ context.Context, _ string, opt *godo.SandboxAgentEventsOptions) (*godo.HostedAgentSessionStream, error) {
+				return openSandboxAgentStream(t, client, opt), nil
 			}).
 			AnyTimes()
 		var buf bytes.Buffer

@@ -257,7 +257,7 @@ func TestRunAgentsLaunch_ConcurrentWakeFails(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		gomock.InOrder(
 			tm.hostedAgents.EXPECT().GetSession("sess_paused").Return(sessionInStatus("sess_paused", godo.HostedAgentSessionStatusPaused), nil),
-			tm.hostedAgents.EXPECT().ResumeSession("sess_paused").Return(wakeAPIErr(http.StatusConflict, "session is already running")),
+			tm.sandboxes.EXPECT().Resume("sess_paused").Return(nil, wakeAPIErr(http.StatusConflict, "session is already running")),
 			tm.hostedAgents.EXPECT().GetSession("sess_paused").Return(sessionInStatus("sess_paused", godo.HostedAgentSessionStatusFailed), nil),
 		)
 

@@ -38,8 +38,8 @@ var _ = suite("harness-runtime/prepay-card", func(t *testing.T, when spec.G, it 
 				// No trigger is bound to the session.
 				w.WriteHeader(http.StatusNotFound)
 				w.Write([]byte(`{"id":"not_found","message":"no trigger is bound to this session"}`))
-			case "/v2/harness-runtime/sessions/sess_1/resume":
-				// The exact body harness-api writes when the gate blocks a team.
+			case "/v2/sandboxes/sess_1/resume":
+				// The exact body the sandbox API writes when the gate blocks a team.
 				w.WriteHeader(http.StatusPaymentRequired)
 				w.Write([]byte(`{"error":{"code":402,"message":"team is blocked by the prepayment gate; add funds to resume"}}`))
 			case prepayConfigPath:

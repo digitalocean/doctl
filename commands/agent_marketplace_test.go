@@ -523,24 +523,22 @@ func runMKDeploy(t *testing.T, l *mkListing, files map[string]string, flags map[
 				return ready, nil
 			}).AnyTimes()
 		tm.hostedAgents.EXPECT().GetSession("sess_mk").Return(ready, nil).AnyTimes()
-		tm.hostedAgents.EXPECT().CreateWorkspaceTransfer("sess_mk", gomock.Any()).
-			DoAndReturn(func(_ string, r *godo.HostedAgentWorkspaceTransferCreateRequest) (*godo.HostedAgentWorkspaceTransfer, error) {
+		// Deploy places native files through the sandbox upload path.
+		tm.sandboxes.EXPECT().UploadFile("sess_mk", gomock.Any(), gomock.Any(), false).
+			DoAndReturn(func(_ string, path string, src interface{ Read([]byte) (int, error) }, _ bool) (*do.SandboxFileUpload, error) {
 				if uploadErr != nil {
 					return nil, uploadErr
 				}
+				body, err := io.ReadAll(src)
+				if err != nil {
+					return nil, err
+				}
+				key := strings.TrimPrefix(path, "/workspace/")
 				mu.Lock()
-				defer mu.Unlock()
-				id := fmt.Sprintf("x%d", len(paths))
-				paths[id] = r.Path
-				return &godo.HostedAgentWorkspaceTransfer{TransferID: id, PartSize: r.SizeBytes}, nil
+				res.placed[key] = string(body)
+				mu.Unlock()
+				return &do.SandboxFileUpload{Path: path, BytesWritten: int64(len(body))}, nil
 			}).AnyTimes()
-		tm.hostedAgents.EXPECT().CreateWorkspaceTransferPartUploadURLs("sess_mk", gomock.Any(), gomock.Any()).
-			DoAndReturn(func(_, id string, _ *godo.HostedAgentWorkspaceTransferPartUploadURLsRequest) (*godo.HostedAgentWorkspaceTransferPartUploadURLs, error) {
-				return &godo.HostedAgentWorkspaceTransferPartUploadURLs{PartURLs: []godo.HostedAgentWorkspaceTransferPartUploadURL{{PartNumber: 1, UploadURL: srv.URL + "/put/" + id}}}, nil
-			}).AnyTimes()
-		tm.hostedAgents.EXPECT().CommitWorkspaceTransfer("sess_mk", gomock.Any(), gomock.Any()).Return(&godo.HostedAgentWorkspaceTransfer{}, nil).AnyTimes()
-		tm.hostedAgents.EXPECT().GetWorkspaceTransfer("sess_mk", gomock.Any()).
-			Return(&godo.HostedAgentWorkspaceTransfer{Status: godo.HostedAgentWorkspaceTransferStatusCompleted}, nil).AnyTimes()
 
 		config.Args = []string{"abc123"}
 		config.Out = &out

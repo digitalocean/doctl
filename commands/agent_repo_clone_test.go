@@ -85,7 +85,9 @@ func repoTestSession(id string) *do.HostedAgentSession {
 // is no GitHub connect check, so a StartProviderAuth call fails the test.
 func expectRepoSession(tm *tcMocks, id string) {
 	allowValidatePolicy(tm)
-	tm.hostedAgents.EXPECT().CreateSessionFromManifest(gomock.Any(), gomock.Any()).Return(repoTestSession(id), nil)
+	// hermes+--gh-repo stays on the harness API (managed inference key); the
+	// sandbox agent create cannot take name/repos.
+	tm.hostedAgents.EXPECT().CreateSessionFromManifestWithManagedKey(gomock.Any(), gomock.Any()).Return(repoTestSession(id), nil)
 	ready := repoTestSession(id)
 	ready.Status = godo.HostedAgentSessionStatusReady
 	tm.hostedAgents.EXPECT().GetSession(id).Return(ready, nil)
@@ -104,7 +106,7 @@ func repoTestSetup(t *testing.T) {
 }
 
 func setRepoCreateFlags(config *CmdConfig, repo string) {
-	config.Doit.Set(config.NS, doctl.ArgAgentHarness, "opencode")
+	config.Doit.Set(config.NS, doctl.ArgAgentHarness, "hermes")
 	config.Doit.Set(config.NS, doctl.ArgAgentRepo, repo)
 	config.Doit.Set(config.NS, doctl.ArgAgentTriggerPrompt, "Review README")
 	config.Doit.Set(config.NS, doctl.ArgAgentName, "demo")
@@ -115,8 +117,8 @@ func TestRunAgentsCreate_RepoClonesBeforePrompt(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		expectRepoSession(tm, "sess_clone_1")
 		clone := expectRepoClone(tm, "sess_clone_1", "OWASP", "railsgoat", 1, "")
-		tm.hostedAgents.EXPECT().
-			SendInput("sess_clone_1", &godo.HostedAgentSendInputRequest{Text: "Review README"}).
+		tm.sandboxes.EXPECT().
+			StartAgentRun("sess_clone_1", &godo.HostedAgentSendInputRequest{Text: "Review README"}).
 			After(clone).
 			Return(nil, nil)
 
@@ -139,9 +141,9 @@ func TestRunAgentsCreate_RepoAlreadyPresentSkipsClone(t *testing.T) {
 		expectRepoSession(tm, "sess_clone_2")
 		// Only the check is expected: a clone call would fail the test.
 		expectRepoClone(tm, "sess_clone_2", "OWASP", "railsgoat", 0, "")
-		tm.hostedAgents.EXPECT().
-			SendInput("sess_clone_2", &godo.HostedAgentSendInputRequest{Text: "Review README"}).
-			Return(nil, nil)
+		tm.sandboxes.EXPECT().
+			StartAgentRun("sess_clone_2", &godo.HostedAgentSendInputRequest{Text: "Review README"}).
+			Return(&godo.HostedAgentSendInputResponse{}, nil)
 
 		var buf bytes.Buffer
 		config.Out = &buf
@@ -210,7 +212,7 @@ func TestRunAgentsCreate_JSONRepoWaitsAndClones(t *testing.T) {
 
 		var buf bytes.Buffer
 		config.Out = &buf
-		config.Doit.Set(config.NS, doctl.ArgAgentHarness, "opencode")
+		config.Doit.Set(config.NS, doctl.ArgAgentHarness, "hermes")
 		config.Doit.Set(config.NS, doctl.ArgAgentRepo, "owner/repo")
 		config.Doit.Set(config.NS, doctl.ArgAgentSecret, []string{"GITHUB_TOKEN=oauth/github"})
 
@@ -330,9 +332,9 @@ func TestFinishSessionStart_OrderIsReadyCloneThenPrompt(t *testing.T) {
 		get := tm.hostedAgents.EXPECT().GetSession("sess_ord").Return(ready, nil)
 		check, clone := expectRepoCalls(tm, "sess_ord", "o", "r", 1, "")
 		check.After(get)
-		tm.hostedAgents.EXPECT().
-			SendInput("sess_ord", &godo.HostedAgentSendInputRequest{Text: "go"}).
-			After(clone).Return(nil, nil)
+		tm.sandboxes.EXPECT().
+			StartAgentRun("sess_ord", &godo.HostedAgentSendInputRequest{Text: "go"}).
+			After(clone).Return(&godo.HostedAgentSendInputResponse{}, nil)
 
 		_, _, err := finishSessionStart(config, repoTestSession("sess_ord"),
 			&agentCreationSource{repo: "o/r", prompt: "go"}, nil)
@@ -374,7 +376,7 @@ func TestRunAgentsCreate_RepoCloneAPIErrorHasNoPrivateHintOrTransportNoise(t *te
 			}).Times(2)
 
 		config.Out = &bytes.Buffer{}
-		config.Doit.Set(config.NS, doctl.ArgAgentHarness, "opencode")
+		config.Doit.Set(config.NS, doctl.ArgAgentHarness, "hermes")
 		config.Doit.Set(config.NS, doctl.ArgAgentRepo, "owner/repo")
 
 		err := RunAgentsCreate(config)
@@ -478,7 +480,7 @@ func TestGitHubTokenIsOptIn(t *testing.T) {
 			repoTestSetup(t)
 			withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 				allowValidatePolicy(tm)
-				tm.hostedAgents.EXPECT().CreateSessionFromManifest(gomock.Any(), gomock.Any()).
+				tm.hostedAgents.EXPECT().CreateSessionFromManifestWithManagedKey(gomock.Any(), gomock.Any()).
 					DoAndReturn(func(m []byte, _ *godo.HostedAgentManifestCreateOptions) (*do.HostedAgentSession, error) {
 						assert.Equal(t, tc.want, strings.Contains(string(m), "GITHUB_TOKEN: oauth/github"), string(m))
 						return repoTestSession("s"), nil
@@ -488,7 +490,7 @@ func TestGitHubTokenIsOptIn(t *testing.T) {
 						Return(&godo.HostedAgentProviderAuthStart{Provider: "github", Status: "success"}, nil)
 				}
 				config.Out = &bytes.Buffer{}
-				config.Doit.Set(config.NS, doctl.ArgAgentHarness, "opencode")
+				config.Doit.Set(config.NS, doctl.ArgAgentHarness, "hermes")
 				config.Doit.Set(config.NS, doctl.ArgAgentRepo, "o/r")
 				config.Doit.Set(config.NS, doctl.ArgAgentSecret, tc.secrets)
 				src, err := resolveAgentCreationSource(config)
