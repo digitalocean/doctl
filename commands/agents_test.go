@@ -2764,6 +2764,7 @@ func TestHandlePastedByteDuringWarmupDoesNotRepaintEveryByte(t *testing.T) {
 	state.display.setRaw(true)
 	w := newWarmupState(state.display, now.Add(-30*time.Second))
 	w.start()
+	t.Cleanup(w.clear)
 	buf.Reset()
 
 	pasted := strings.Repeat("x", 300)
@@ -5539,6 +5540,7 @@ func TestWarmupState_noteQueuedUpdatesNotice(t *testing.T) {
 	w := newWarmupState(state.display, now.Add(-30*time.Second))
 
 	w.start()
+	t.Cleanup(w.clear)
 	assert.Contains(t, buf.String(), msgAgentWarmup)
 	assert.NotContains(t, buf.String(), msgAgentWarmupQueued)
 
@@ -5574,6 +5576,7 @@ func TestWarmupState_queuesEverySubmittedMessage(t *testing.T) {
 		state.display.setRaw(true)
 		w := newWarmupState(state.display, now.Add(-30*time.Second))
 		w.start()
+		t.Cleanup(w.clear)
 
 		typeLine := func(text string) {
 			for _, b := range append([]byte(text), 0x0d) {
@@ -5607,6 +5610,7 @@ func TestWarmupState_failedSendRestoresInput(t *testing.T) {
 		state.display.setRaw(true)
 		w := newWarmupState(state.display, now.Add(-30*time.Second))
 		w.start()
+		t.Cleanup(w.clear)
 
 		for _, b := range append([]byte("hello"), 0x0d) {
 			_, err := handleAttachByte(config, tm.hostedAgents, "sess", b, state, w, nil)
@@ -5638,6 +5642,7 @@ func TestHandleOpenAIAttachByte_warmupQueuedNotice(t *testing.T) {
 	state.display.setRaw(true)
 	w := newWarmupState(state.display, now.Add(-30*time.Second))
 	w.start()
+	t.Cleanup(w.clear)
 
 	stop, err := handleOpenAIAttachByte(nil, context.Background(), nil, "", "sess_openai", '4', state, nil, w)
 	assert.NoError(t, err)
@@ -5657,6 +5662,7 @@ func TestWarmupState_markInputQueuedDismissesBanner(t *testing.T) {
 	state.display.setRaw(true)
 	w := newWarmupState(state.display, now.Add(-30*time.Second))
 	w.start()
+	t.Cleanup(w.clear)
 	assert.True(t, w.isBannerVisible())
 
 	w.markInputQueued()
