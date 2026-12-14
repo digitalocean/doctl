@@ -87,6 +87,8 @@ func Sandbox() *Command {
 		"The following example creates a sandbox that runs a Claude Code agent on the coding-claude-code template: " +
 		"doctl sandbox create --agent claude-code --model <model> --permission ask\n\n" +
 		"The following example creates an agent sandbox from a manifest: doctl sandbox create --agent-spec agent.yaml --size mars-4vcpu-8gb\n\n" +
+		"The following example gives the agent inline skills, which a manifest can hold under `skills` (each needs name, description and instructions; license, metadata and allowed_tools are optional): " +
+		"doctl sandbox create --agent-spec skills.yaml, where skills.yaml starts with `harness: opencode` and lists `skills: [{name: shout, description: Use when asked to shout a word., instructions: Reply in upper case.}]`\n\n" +
 		"The following example mounts a Spaces bucket read-only: doctl sandbox create " +
 		"--mount \"path=/workspace/data;bucket=my-bucket;endpoint=https://nyc3.digitaloceanspaces.com;access-key=$KEY;secret-key=$SECRET;read-only=true\"\n\n" +
 		"The following example publishes ports 3000 and 5173 as preview URLs: doctl sandbox create --ingress-port 3000 --ingress-port 5173\n\n" +
