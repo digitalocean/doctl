@@ -318,6 +318,52 @@ func (j *HarborJob) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
+// HarborRewardStats summarizes one labelled reward over the trials reporting it.
+type HarborRewardStats struct {
+	Mean float64 `json:"mean"`
+	Min  float64 `json:"min"`
+	Max  float64 `json:"max"`
+	N    int     `json:"n"`
+}
+
+// HarborCandidateSummary is the run summary of one (agent, version, model) candidate.
+type HarborCandidateSummary struct {
+	AgentName    string `json:"agent_name"`
+	AgentVersion string `json:"agent_version"`
+	ModelName    string `json:"model_name"`
+	NTrials      int    `json:"n_trials"`
+	NScored      int    `json:"n_scored"`
+	NErrored     int    `json:"n_errored"`
+	NCancelled   int    `json:"n_cancelled"`
+	NUnscored    int    `json:"n_unscored"`
+	NUnfinished  int    `json:"n_unfinished"`
+	// PassRate is passes over finished trials. Nil when no trial has finished.
+	PassRate *float64 `json:"pass_rate"`
+	// PassAtK is keyed by k as a decimal string.
+	PassAtK map[string]float64 `json:"pass_at_k"`
+	// MeanReward is the mean of the primary reward over scored trials.
+	MeanReward *float64 `json:"mean_reward"`
+	// Rewards holds statistics for every labelled reward key seen.
+	Rewards map[string]HarborRewardStats `json:"rewards"`
+}
+
+// HarborJobSummary is a job's run summary, aggregated from its trials.
+type HarborJobSummary struct {
+	JobUUID          string                   `json:"job_uuid"`
+	Status           string                   `json:"status"`
+	PrimaryRewardKey string                   `json:"primary_reward_key"`
+	PassThreshold    float64                  `json:"pass_threshold"`
+	NTasks           int                      `json:"n_tasks"`
+	NAttempts        int                      `json:"n_attempts"`
+	NTrials          int                      `json:"n_trials"`
+	NScored          int                      `json:"n_scored"`
+	NErrored         int                      `json:"n_errored"`
+	NCancelled       int                      `json:"n_cancelled"`
+	NUnscored        int                      `json:"n_unscored"`
+	NUnfinished      int                      `json:"n_unfinished"`
+	Candidates       []HarborCandidateSummary `json:"candidates"`
+}
+
 // HarborService is the Managed Harbor API.
 type HarborService interface {
 	StartDatasetUpload(name string, req *HarborDatasetUploadRequest) (*HarborDatasetUploadStart, error)
@@ -331,6 +377,7 @@ type HarborService interface {
 	CreateJob(req *HarborJobRequest, idempotencyKey string) (*HarborJob, error)
 	ListJobs(status string) ([]HarborJob, error)
 	GetJob(uuid string) (*HarborJob, error)
+	GetJobSummary(uuid, rewardKey string, passThreshold float64) (*HarborJobSummary, error)
 	GetJobArtifacts(uuid string) (*HarborPresignedURL, error)
 	CancelJob(uuid string) (*HarborJob, error)
 	DeleteJob(uuid string) error
@@ -553,6 +600,20 @@ func (s *harborService) GetJob(uuid string) (*HarborJob, error) {
 		job.JobUUID = uuid
 	}
 	return job, err
+}
+
+// GetJobSummary returns a job's run summary: per-candidate pass rate, pass@k,
+// mean reward and labelled reward statistics. An empty rewardKey lets the API
+// choose the primary reward; passThreshold is the reward at or above which a
+// trial passes.
+func (s *harborService) GetJobSummary(uuid, rewardKey string, passThreshold float64) (*HarborJobSummary, error) {
+	query := url.Values{}
+	query.Set("pass_threshold", strconv.FormatFloat(passThreshold, 'f', -1, 64))
+	if rewardKey != "" {
+		query.Set("reward_key", rewardKey)
+	}
+	return harborOne[HarborJobSummary](s, http.MethodGet,
+		harborJobPath(uuid)+"/summary?"+query.Encode(), nil, nil, "summary")
 }
 
 // GetJobArtifacts returns the presigned URL for a job's results archive. The
