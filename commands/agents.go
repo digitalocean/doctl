@@ -344,11 +344,30 @@ func (m *msgAccumulator) streamLive(out io.Writer, s string) bool {
 	}
 	m.add(s)
 	if _, ok := out.(streamReplacer); ok && stylingEnabled {
-		fmt.Fprint(out, s)
+		if d, ok := out.(draftStreamer); ok {
+			// Not drawn (history replay runs before raw mode): flush prints
+			// the render once instead of appending it under a raw copy.
+			if !d.streamDraft(s) {
+				return false
+			}
+		} else {
+			fmt.Fprint(out, s)
+		}
 		m.streamed = true
 		return true
 	}
 	return false
+}
+
+// draftStreamer takes a reply's live tokens as a draft it can later replace
+// exactly: *promptDisplay counts the rows it draws for them. A plain Write
+// cannot tell a token from an event line, and a chunk such as ".\n\n" read as
+// an event got a separator newline the draft's text never had — so the
+// replacement erased too few rows and the raw draft stayed above it.
+// streamDraft reports whether it drew s; a display that cannot rewrite its
+// output yet (not in raw mode) draws nothing.
+type draftStreamer interface {
+	streamDraft(s string) bool
 }
 
 // previewTail returns the most recently streamed text, for a live "thinking"
@@ -372,7 +391,13 @@ func (m *msgAccumulator) flush(out io.Writer) {
 	rendered := renderMarkdown(text)
 	if rendered == "" {
 		// Whitespace-only buffer: there is nothing to show, and emitting the
-		// newlines below would spend blank lines on it.
+		// newlines below would spend blank lines on it. A live draft of it is
+		// still erased, which also ends the draft on the display.
+		if d, ok := out.(draftStreamer); ok && streamed {
+			if r, ok := d.(streamReplacer); ok {
+				r.replaceStreamed(text, "")
+			}
+		}
 		return
 	}
 	if !strings.HasSuffix(rendered, "\n") {
@@ -7082,6 +7107,19 @@ type promptDisplay struct {
 	promptRows int
 	// termCols overrides autodetection; tests set it so wrap math is stable.
 	termCols int
+	// termRows overrides the terminal height; tests set it.
+	termRows int
+	// draft is the reply streaming live (streamDraft), which replaceStreamed
+	// swaps for its markdown render. draftRows and draftCol are where the
+	// display left the cursor after drawing it: rows counted from the draft's
+	// first row, and the column on the last one. draftSealed means the draft no
+	// longer sits in one block directly above the cursor (something else was
+	// printed inside it while it was too tall to redraw), so it is left as is.
+	draftActive bool
+	draft       strings.Builder
+	draftRows   int
+	draftCol    int
+	draftSealed bool
 }
 
 func (p *promptDisplay) setRaw(on bool) {
@@ -7104,6 +7142,99 @@ func (p *promptDisplay) columnsLocked() int {
 		return w
 	}
 	return 80
+}
+
+func (p *promptDisplay) rowsLocked() int {
+	if p.termRows > 0 {
+		return p.termRows
+	}
+	if _, h, err := term.GetSize(int(os.Stdout.Fd())); err == nil && h > 0 {
+		return h
+	}
+	return 24
+}
+
+// writeDraftTextLocked draws s as part of the draft and advances draftRows /
+// draftCol exactly as the terminal moves the cursor: a newline starts a row,
+// and a character that would pass the last column wraps first. A newline
+// right after the last column does not add a second row.
+func (p *promptDisplay) writeDraftTextLocked(s string) {
+	cols := p.columnsLocked()
+	for _, r := range s {
+		if r == '\n' {
+			p.draftRows++
+			p.draftCol = 0
+			continue
+		}
+		w := lipgloss.Width(string(r))
+		if p.draftCol+w > cols {
+			p.draftRows++
+			p.draftCol = 0
+		}
+		p.draftCol += w
+	}
+	io.WriteString(p.out, strings.ReplaceAll(s, "\n", "\r\n"))
+}
+
+// eraseDraftLocked clears every row the draft occupies and leaves the cursor
+// at the start of its first row.
+func (p *promptDisplay) eraseDraftLocked() {
+	var b strings.Builder
+	b.WriteString("\r\x1b[K")
+	for i := 1; i < p.draftRows; i++ {
+		b.WriteString("\x1b[A\r\x1b[K")
+	}
+	io.WriteString(p.out, b.String())
+}
+
+// draftMovableLocked reports whether the draft can still be erased: it is one
+// block directly above the cursor and fits on the screen (rows that have
+// scrolled off the top cannot be reached).
+func (p *promptDisplay) draftMovableLocked() bool {
+	return p.draftActive && !p.draftSealed && p.draftRows < p.rowsLocked()
+}
+
+func (p *promptDisplay) endDraftLocked() {
+	p.draftActive = false
+	p.draft.Reset()
+	p.draftRows = 0
+	p.draftCol = 0
+	p.draftSealed = false
+}
+
+// streamDraft draws a reply's live tokens. Unlike Write it adds nothing of
+// its own — no separator, no prompt after a trailing newline — so the rows it
+// counts are the rows on screen. Implements draftStreamer.
+func (p *promptDisplay) streamDraft(s string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.raw || s == "" {
+		return false
+	}
+	p.unpinPromptLocked()
+	if p.warmupStatusLines > 0 {
+		p.warmupStopLocked()
+	}
+	if !p.draftActive {
+		if p.midLine {
+			io.WriteString(p.out, "\r\n")
+		} else {
+			p.clearPromptRowsLocked()
+		}
+		p.promptRows = 0
+		p.draftActive = true
+		p.draftRows = 1
+		p.draftCol = 0
+	} else if !p.midLine {
+		// A sealed draft continuing after a spinner row painted the prompt.
+		p.clearPromptRowsLocked()
+		p.promptRows = 0
+	}
+	p.draft.WriteString(s)
+	p.writeDraftTextLocked(s)
+	p.midLine = true
+	p.pinPromptLocked()
+	return true
 }
 
 func promptRowCount(prompt, line string, cols int) int {
@@ -7164,6 +7295,31 @@ func (p *promptDisplay) replaceStreamed(raw, replacement string) {
 			p.pinPromptLocked()
 		}
 	}()
+
+	if p.draftActive {
+		// The display drew the draft, so it knows its rows; raw is not needed.
+		if p.draftMovableLocked() {
+			p.eraseDraftLocked()
+			io.WriteString(p.out, strings.ReplaceAll(replacement, "\n", "\r\n"))
+		} else {
+			// Part of the draft has scrolled off the screen, or was split by a
+			// notice: it cannot be erased cleanly, so keep it rather than print
+			// the reply a second time under a half-erased copy.
+			if p.draftCol > 0 {
+				io.WriteString(p.out, "\r\n")
+			}
+			replacement = "\n"
+		}
+		p.endDraftLocked()
+		if replacement == "" || strings.HasSuffix(replacement, "\n") {
+			p.paintPromptLocked(false)
+			p.midLine = false
+		} else {
+			p.midLine = true
+			p.promptRows = 0
+		}
+		return
+	}
 
 	cols := p.columnsLocked()
 
@@ -7279,6 +7435,33 @@ func (p *promptDisplay) Write(b []byte) (int, error) {
 			p.pinPromptLocked()
 		}
 	}()
+
+	if p.draftActive {
+		// Something printed while a reply streams — a queued-message notice, a
+		// failed steer. Stream events never get here: each flushes the draft
+		// first. Print it above the draft and redraw the draft below, so the
+		// draft stays one block that replaceStreamed can erase.
+		text := strings.ReplaceAll(string(b), "\n", "\r\n")
+		if !strings.HasSuffix(text, "\r\n") {
+			text += "\r\n"
+		}
+		if p.draftMovableLocked() {
+			p.eraseDraftLocked()
+			io.WriteString(p.out, text)
+			p.draftRows, p.draftCol = 1, 0
+			p.writeDraftTextLocked(p.draft.String())
+		} else {
+			// Too tall to redraw: print below it and leave the draft as it is.
+			if p.draftCol > 0 {
+				io.WriteString(p.out, "\r\n")
+			}
+			io.WriteString(p.out, text)
+			p.draftSealed = true
+			p.draftRows, p.draftCol = 1, 0
+		}
+		p.midLine = true
+		return len(b), nil
+	}
 
 	startsWithNL := b[0] == '\n'
 	endsWithNL := b[len(b)-1] == '\n'
@@ -7426,6 +7609,12 @@ func (p *promptDisplay) spinnerInit(frame, label string) {
 	defer p.mu.Unlock()
 	if !p.raw {
 		return
+	}
+	if p.draftActive {
+		// Stream events flush the draft before the spinner restarts, so this
+		// should not happen; if it does, the spinner row splits the draft,
+		// which can then no longer be erased as one block.
+		p.draftSealed = true
 	}
 	p.unpinPromptLocked()
 	if p.midLine {

@@ -15,6 +15,7 @@ package commands
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -163,4 +164,165 @@ func TestAttachDisplay_BackspaceToEmptyMidStreamErasesThePrompt(t *testing.T) {
 
 	assert.Equal(t, "\x1b7\r\n\x1b[J\x1b8", out.String())
 	assert.False(t, state.display.pinned)
+}
+
+// screenAfter replays out on a small VT100 model and returns its rows: just
+// enough terminal (CR, LF, wrap, EL, CUU, DECSC/DECRC, ED) to check what the
+// user is left looking at, not only which bytes went out.
+func screenAfter(out string, cols int) []string {
+	var rows [][]rune
+	y, x := 0, 0
+	sy, sx := 0, 0
+	ensure := func() {
+		for len(rows) <= y {
+			rows = append(rows, nil)
+		}
+	}
+	put := func(r rune) {
+		if x >= cols {
+			y, x = y+1, 0
+		}
+		ensure()
+		for len(rows[y]) <= x {
+			rows[y] = append(rows[y], ' ')
+		}
+		rows[y][x] = r
+		x++
+	}
+	s := []rune(out)
+	for i := 0; i < len(s); i++ {
+		switch r := s[i]; r {
+		case '\r':
+			x = 0
+		case '\n':
+			y++
+			ensure()
+		case 0x1b:
+			if i+1 < len(s) && s[i+1] == '7' {
+				sy, sx = y, x
+				i++
+				continue
+			}
+			if i+1 < len(s) && s[i+1] == '8' {
+				y, x = sy, sx
+				i++
+				continue
+			}
+			j := i + 2
+			n := 0
+			for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+				n = n*10 + int(s[j]-'0')
+				j++
+			}
+			if n == 0 {
+				n = 1
+			}
+			switch s[j] {
+			case 'A':
+				y -= n
+				if y < 0 {
+					y = 0
+				}
+			case 'K':
+				ensure()
+				if x < len(rows[y]) {
+					rows[y] = rows[y][:x]
+				}
+			case 'J':
+				ensure()
+				if x < len(rows[y]) {
+					rows[y] = rows[y][:x]
+				}
+				rows = rows[:y+1]
+			}
+			i = j
+		default:
+			put(r)
+		}
+	}
+	lines := make([]string, len(rows))
+	for i, r := range rows {
+		lines[i] = strings.TrimRight(string(r), " ")
+	}
+	for len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines
+}
+
+func draftDisplay(t *testing.T, cols, rows int) (*attachState, *bytes.Buffer) {
+	t.Helper()
+	var out bytes.Buffer
+	state := newAttachState(&out, &pendingHITL{})
+	state.display.setRaw(true)
+	state.display.termCols = cols
+	state.display.termRows = rows
+	fmt.Fprint(state.display, "↳ steered: \"windmills instead\"\n")
+	return state, &out
+}
+
+// The reply after a steer streamed in chunks like ".\n\n". Write read those
+// as event lines and added a newline the draft's text did not have, so the
+// replacement erased too few rows and left the raw draft above the render.
+func TestAttachDisplay_ReplyDraftIsReplacedExactly(t *testing.T) {
+	state, out := draftDisplay(t, 40, 50)
+	for _, c := range []string{"Windmills began as", " practical machines that turned wind into power", ".\n\n", "In the Netherlands", ".\n\n", "Today they are symbols."} {
+		state.display.streamDraft(c)
+	}
+	state.display.replaceStreamed("ignored", "RENDERED ONE\nRENDERED TWO\n")
+
+	screen := screenAfter(out.String(), 40)
+	assert.Equal(t, []string{`↳ steered: "windmills instead"`, "RENDERED ONE", "RENDERED TWO", strings.TrimSpace(state.promptString())}, screen)
+}
+
+func TestAttachDisplay_NoticeMidReplyGoesAboveTheDraft(t *testing.T) {
+	state, out := draftDisplay(t, 40, 50)
+	state.display.streamDraft("Windmills began as practical machines.\n\nIn the")
+	fmt.Fprintln(state.display, "Message queued")
+	state.display.streamDraft(" Netherlands.")
+	state.display.replaceStreamed("ignored", "RENDERED\n")
+
+	screen := screenAfter(out.String(), 40)
+	assert.Equal(t, []string{`↳ steered: "windmills instead"`, "Message queued", "RENDERED", strings.TrimSpace(state.promptString())}, screen)
+}
+
+func TestAttachDisplay_DraftTallerThanTheScreenIsKept(t *testing.T) {
+	state, out := draftDisplay(t, 40, 4)
+	state.display.streamDraft("one\ntwo\nthree\nfour\nfive")
+	state.display.replaceStreamed("ignored", "RENDERED\n")
+
+	screen := screenAfter(out.String(), 40)
+	assert.Equal(t, []string{`↳ steered: "windmills instead"`, "one", "two", "three", "four", "five", strings.TrimSpace(state.promptString())}, screen,
+		"rows above the screen cannot be erased, so the raw reply stays and is not printed twice")
+}
+
+func TestAttachDisplay_WhitespaceDraftIsErasedAndEnded(t *testing.T) {
+	state, out := draftDisplay(t, 40, 50)
+	acc := &msgAccumulator{}
+	prev := stylingEnabled
+	stylingEnabled = false
+	t.Cleanup(func() { stylingEnabled = prev })
+	acc.streamLive(state.display, "\n\n")
+	acc.flush(state.display)
+	assert.False(t, state.display.draftActive)
+	screen := screenAfter(out.String(), 40)
+	assert.Equal(t, `↳ steered: "windmills instead"`, screen[0])
+	assert.Equal(t, strings.TrimSpace(state.promptString()), screen[len(screen)-1])
+}
+
+// History replays before the terminal goes raw, where nothing can be redrawn:
+// the reply must print once, rendered, not as a raw copy with the render below.
+func TestAttachDisplay_ReplayBeforeRawPrintsTheReplyOnce(t *testing.T) {
+	prev := stylingEnabled
+	stylingEnabled = true
+	t.Cleanup(func() { stylingEnabled = prev })
+
+	var out bytes.Buffer
+	state := newAttachState(&out, &pendingHITL{})
+	acc := &msgAccumulator{}
+	for _, c := range []string{"Windmills began", " as machines", ".\n\n", "Today they are symbols."} {
+		assert.False(t, acc.streamLive(state.display, c))
+	}
+	acc.flush(state.display)
+	assert.Equal(t, 1, strings.Count(out.String(), "Windmills"), out.String())
 }
