@@ -79,7 +79,7 @@ func HarborJobCmd() *Command {
 			Use:     "job",
 			Aliases: []string{"jobs"},
 			Short:   "Display commands that inspect Harbor jobs",
-			Long:    "The subcommands of `doctl genai harbor job` get, list, cancel, delete, and download jobs started with `doctl genai harbor run`.\n\n" + harborInteractiveHelp,
+			Long:    "The subcommands of `doctl genai harbor job` get, list, summarize, cancel, delete, and download jobs started with `doctl genai harbor run`.\n\n" + harborInteractiveHelp,
 		},
 	}
 
@@ -116,6 +116,26 @@ func HarborJobCmd() *Command {
 	)
 	cmdGet.Example = "The following example shows one job: " +
 		"`doctl genai harbor job get 3f2a5c1e-9b7d-4c6a-8e1f-2d4b6a8c0e12`"
+
+	cmdSummary := CmdBuilder(
+		cmd,
+		RunHarborJobSummary,
+		"summary <job-uuid>",
+		"Show a Harbor job's run summary",
+		`Shows pass rate, pass@k and mean reward for each candidate of a job, aggregated from its trials. A candidate is one agent, version and model. A running job returns a partial summary.
+
+Finished trials have status completed, errored or cancelled; unfinished trials are excluded from every rate. Errored, cancelled and completed trials without a numeric reward count as failures. Use `+"`--reward-key`"+` when the trials report more than one labelled reward. `+"`--pass-threshold`"+` sets the reward at or above which a trial passes.`,
+		Writer,
+		displayerType(&displayers.HarborJobSummary{}),
+		overrideCmdNS(harborJobNS),
+	)
+	AddStringFlag(cmdSummary, doctl.ArgHarborRewardKey, "", "", "The labelled reward to summarize (default: reward when present, else the only key, else the first key alphabetically)")
+	AddFloatFlag(cmdSummary, doctl.ArgHarborPassThreshold, "", 1, "The reward at or above which a trial passes")
+	cmdSummary.Example = "The following example summarizes a job: " +
+		"`doctl genai harbor job summary 3f2a5c1e-9b7d-4c6a-8e1f-2d4b6a8c0e12`" + `
+
+Summarizing a named reward with a 0.5 pass threshold: ` +
+		"`doctl genai harbor job summary 3f2a5c1e-9b7d-4c6a-8e1f-2d4b6a8c0e12 --reward-key accuracy --pass-threshold 0.5`"
 
 	cmdCancel := CmdBuilder(
 		cmd,
@@ -538,6 +558,26 @@ func RunHarborJobGet(c *CmdConfig) error {
 		return err
 	}
 	return displayHarborJob(c, job)
+}
+
+// RunHarborJobSummary shows a job's run summary.
+func RunHarborJobSummary(c *CmdConfig) error {
+	if err := ensureOneArg(c); err != nil {
+		return err
+	}
+	rewardKey, err := c.Doit.GetString(c.NS, doctl.ArgHarborRewardKey)
+	if err != nil {
+		return err
+	}
+	passThreshold, err := c.Doit.GetFloat64(c.NS, doctl.ArgHarborPassThreshold)
+	if err != nil {
+		return err
+	}
+	summary, err := c.Harbor().GetJobSummary(c.Args[0], strings.TrimSpace(rewardKey), passThreshold)
+	if err != nil {
+		return err
+	}
+	return c.Display(&displayers.HarborJobSummary{Summary: *summary})
 }
 
 // RunHarborJobCancel cancels a job.

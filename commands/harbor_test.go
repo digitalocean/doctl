@@ -140,7 +140,7 @@ func TestHarborCommandTree(t *testing.T) {
 		"harbor":                {"dataset", "job", "run"},
 		"harbor dataset":        {"delete", "download", "get", "list", "publish", "pull", "upload"},
 		"harbor dataset upload": {"get"},
-		"harbor job":            {"cancel", "delete", "download", "get", "list"},
+		"harbor job":            {"cancel", "delete", "download", "get", "list", "summary"},
 	} {
 		cmd, _, err := root.Find(strings.Fields(path))
 		require.NoError(t, err, path)
@@ -1225,6 +1225,59 @@ func TestRunHarborJobDelete(t *testing.T) {
 		config.Args = []string{"job-1"}
 		config.Doit.Set(config.NS, doctl.ArgForce, true)
 		require.NoError(t, RunHarborJobDelete(config))
+	})
+}
+
+func TestRunHarborJobSummary(t *testing.T) {
+	const uuid = "3f2a5c1e-9b7d-4c6a-8e1f-2d4b6a8c0e12"
+	withHarborOutput(t, "text")
+	var buf bytes.Buffer
+	passRate, meanReward := 0.6, 0.6
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		tm.harbor.EXPECT().GetJobSummary(uuid, "", 1.0).Return(&do.HarborJobSummary{
+			JobUUID: uuid, Status: "running",
+			Candidates: []do.HarborCandidateSummary{{
+				AgentName: "codex", AgentVersion: "1.0.0", ModelName: "model-a",
+				NTrials: 3, NScored: 3, PassRate: &passRate,
+				PassAtK:    map[string]float64{"1": 0.6, "3": 0.7},
+				MeanReward: &meanReward,
+			}},
+		}, nil)
+		config.Doit.Set(config.NS, doctl.ArgHarborPassThreshold, 1.0)
+		config.Out = &buf
+		config.Args = []string{uuid}
+		require.NoError(t, RunHarborJobSummary(config))
+	})
+	text := buf.String()
+	assert.Contains(t, text, "codex/1.0.0/model-a")
+	assert.Contains(t, text, "0.600")
+	assert.Contains(t, text, "1:0.60 3:0.70")
+	assert.Contains(t, text, "Mean Reward")
+}
+
+func TestRunHarborJobSummaryPassesFlags(t *testing.T) {
+	const uuid = "3f2a5c1e-9b7d-4c6a-8e1f-2d4b6a8c0e12"
+	withHarborOutput(t, "json")
+	var buf bytes.Buffer
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		tm.harbor.EXPECT().GetJobSummary(uuid, "accuracy", 0.5).Return(&do.HarborJobSummary{
+			JobUUID: uuid, Status: "successful", PrimaryRewardKey: "accuracy",
+		}, nil)
+		config.Doit.Set(config.NS, doctl.ArgHarborRewardKey, "accuracy")
+		config.Doit.Set(config.NS, doctl.ArgHarborPassThreshold, 0.5)
+		config.Out = &buf
+		config.Args = []string{uuid}
+		require.NoError(t, RunHarborJobSummary(config))
+	})
+	var got do.HarborJobSummary
+	require.NoError(t, json.Unmarshal(buf.Bytes(), &got))
+	assert.Equal(t, "accuracy", got.PrimaryRewardKey)
+}
+
+func TestRunHarborJobSummaryRequiresOneArg(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Args = []string{}
+		assert.Error(t, RunHarborJobSummary(config))
 	})
 }
 
