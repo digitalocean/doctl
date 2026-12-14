@@ -76,22 +76,26 @@ type ActionGatewayEndpointVersionToolSet struct {
 
 // ActionGatewayEndpoint is a named lineage of immutable versions.
 type ActionGatewayEndpoint struct {
-	ID          string                        `json:"id"`
-	Name        string                        `json:"name"`
-	ActorID     string                        `json:"actor_id"`
-	IsDefault   bool                          `json:"is_default"`
-	HeadVersion *ActionGatewayEndpointVersion `json:"head_version"`
-	Insights    *ActionGatewaySessionInsights `json:"insights"`
-	MCPURL      string                        `json:"mcp_url"`
-	CreatedAt   *Timestamp                    `json:"created_at"`
-	UpdatedAt   *Timestamp                    `json:"updated_at"`
+	ID            string                        `json:"id"`
+	Name          string                        `json:"name"`
+	ActorID       string                        `json:"actor_id"`
+	OwningUserID  string                        `json:"owning_user_id"`
+	IsDefault     bool                          `json:"is_default"`
+	IsUserDefault bool                          `json:"is_user_default"`
+	HeadVersion   *ActionGatewayEndpointVersion `json:"head_version"`
+	Insights      *ActionGatewaySessionInsights `json:"insights"`
+	MCPURL        string                        `json:"mcp_url"`
+	CreatedAt     *Timestamp                    `json:"created_at"`
+	UpdatedAt     *Timestamp                    `json:"updated_at"`
 }
 
 // ActionGatewayEndpointCreateRequest creates an endpoint and its first version atomically.
 type ActionGatewayEndpointCreateRequest struct {
-	Name     string                            `json:"name"`
-	Version  *ActionGatewayEndpointVersionSpec `json:"version"`
-	Insights *ActionGatewaySessionInsights     `json:"insights,omitempty"`
+	Name         string                            `json:"name"`
+	Version      *ActionGatewayEndpointVersionSpec `json:"version"`
+	Insights     *ActionGatewaySessionInsights     `json:"insights,omitempty"`
+	OwningUserID string                            `json:"owning_user_id,omitempty"`
+	IsDefault    bool                              `json:"is_default,omitempty"`
 }
 
 // ActionGatewayEndpointUpdateRequest renames an endpoint, changes its Insights
@@ -138,18 +142,20 @@ type ActionGatewayEndpointVersionsResponse struct {
 
 // ActionGatewayEndpointListOptions filters and paginates listed endpoints.
 type ActionGatewayEndpointListOptions struct {
-	PageSize  int    `url:"page_size,omitempty"`
-	PageToken string `url:"page_token,omitempty"`
-	Name      string `url:"name,omitempty"`
-	ActorID   string `url:"actor_id,omitempty"`
+	PageSize     int    `url:"page_size,omitempty"`
+	PageToken    string `url:"page_token,omitempty"`
+	Name         string `url:"name,omitempty"`
+	ActorID      string `url:"actor_id,omitempty"`
+	OwningUserID string `url:"owning_user_id,omitempty"`
 }
 
 // ActionGatewayEndpointSearchOptions searches endpoints by text and actor.
 type ActionGatewayEndpointSearchOptions struct {
-	Query     string `url:"query,omitempty"`
-	ActorID   string `url:"actor_id,omitempty"`
-	PageSize  int    `url:"page_size,omitempty"`
-	PageToken string `url:"page_token,omitempty"`
+	Query        string `url:"query,omitempty"`
+	ActorID      string `url:"actor_id,omitempty"`
+	PageSize     int    `url:"page_size,omitempty"`
+	PageToken    string `url:"page_token,omitempty"`
+	OwningUserID string `url:"owning_user_id,omitempty"`
 }
 
 func actionGatewayEndpointPath(endpointID string) (string, error) {

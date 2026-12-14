@@ -1,5 +1,10 @@
 # Change Log
 
+## [1.254.0] - 2026-12-10
+
+- #1280 - @abhinavkumar-lang - droplets: add ListPendingReclaim
+- #1278 - @bbatha - action gateway(godo): add endpoint administration fields (AR-4526)
+
 ## [1.253.0] - 2026-12-08
 
 - #1205 - @pyadagiri-do - CON-14753: add MaxPodsPerNode to Kubernetes cluster create and get

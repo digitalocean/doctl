@@ -62,3 +62,4 @@ mockgen -source vector_databases.go -package=mocks VectorDBsService > mocks/Vect
 mockgen -source agents.go -package=mocks HostedAgentsService > mocks/HostedAgentsService.go
 mockgen -source agent_triggers.go -package=mocks HostedAgentTriggersService > mocks/HostedAgentTriggersService.go
 mockgen -source prepayment.go -package=mocks PrepaymentService > mocks/PrepaymentService.go
+mockgen -source action_gateway.go -package=mocks ActionGatewayService > mocks/ActionGatewayService.go
