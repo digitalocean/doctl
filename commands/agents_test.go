@@ -6546,3 +6546,33 @@ func TestAttachSendAck_RunStartedDuringTheSendIsNotQueued(t *testing.T) {
 		assert.NotContains(t, buf.String(), "queued")
 	})
 }
+
+// An approval the harness closed because its turn was cancelled used to read
+// "✗ Rejected", as if someone had turned the command down. It reads Cancelled;
+// a person's reject still reads Rejected.
+func TestDrainStream_HITLClosedByTheHarnessReadsCancelled(t *testing.T) {
+	const hitlID = "01a2768e-4ac8-733c-95cc-79afc3f3d7d2"
+	body := sseFrame("evt-1", string(godo.HostedAgentEventKindRunStarted), `{"agent":"codex"}`) +
+		sseFrame("evt-2", string(godo.HostedAgentEventKindHITLRequested), fmt.Sprintf(`{"hitl_id":%q,"action":"tool_permission"}`, hitlID)) +
+		sseFrame("evt-3", string(godo.HostedAgentEventKindSessionUpdated), `{}`) +
+		sseFrame("evt-4", string(godo.HostedAgentEventKindHITLResolved), fmt.Sprintf(
+			`{"hitl_id":%q,"outcome":2,"actor":"system:harness","reason":"turn was cancelled before the ask was answered"}`, hitlID))
+	srv := httptest.NewServer(hostedAgentSSEHandler(body, nil))
+	t.Cleanup(srv.Close)
+
+	client, err := godo.New(nil, godo.SetBaseURL(srv.URL+"/"))
+	assert.NoError(t, err)
+	stream := openHostedAgentStream(t, client, nil)
+	defer stream.Close()
+
+	var buf bytes.Buffer
+	drainStream(stream, &buf, &pendingHITL{}, &eventCursor{}, newThinkingState(&buf), nil, &tokenDeduper{})
+
+	out := buf.String()
+	assert.Contains(t, out, "Cancelled")
+	assert.NotContains(t, out, "Rejected")
+
+	assert.True(t, hitlResolvedPayload{Outcome: 2, Actor: "system:harness"}.cancelled())
+	assert.False(t, hitlResolvedPayload{Outcome: 2, Actor: "user:alice@example.com"}.cancelled(), "a person's reject")
+	assert.False(t, hitlResolvedPayload{Outcome: 1, Actor: "system:harness"}.cancelled())
+}

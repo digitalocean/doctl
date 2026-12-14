@@ -5685,7 +5685,11 @@ func drainStream(stream *godo.HostedAgentSessionStream, out io.Writer, pending *
 			if err := json.Unmarshal(ev.Payload, &p); err == nil {
 				label := hitlLabels[p.HitlID]
 				delete(hitlLabels, p.HitlID)
-				renderApprovalResolvedLine(out, p.HitlID, label, p.Outcome)
+				if p.cancelled() {
+					renderHITLStatusLine(out, boldColor("■ Cancelled", colMuted), label, "", p.HitlID)
+				} else {
+					renderApprovalResolvedLine(out, p.HitlID, label, p.Outcome)
+				}
 			}
 		case godo.HostedAgentEventKindRunLog:
 			// renderEvent prints nothing for run.log, and the runtime emits it
@@ -8991,6 +8995,18 @@ type hitlResolvedPayload struct {
 	Reason  string `json:"reason,omitempty"`
 }
 
+// hitlHarnessActor resolves an ask nobody answered: the harness closes each
+// approval a turn leaves open when the turn ends (cancelled, failed or
+// finished), as a reject with this actor and a reason.
+const hitlHarnessActor = "system:harness"
+
+// cancelled reports an ask the harness closed because its turn ended, rather
+// than one a person rejected. Shown as "Rejected", a cancelled turn read as
+// if someone had turned the command down.
+func (p hitlResolvedPayload) cancelled() bool {
+	return p.Actor == hitlHarnessActor && p.Outcome == 2
+}
+
 type runCompletedPayload struct {
 	TotalTokensIn  int64 `json:"total_tokens_in"`
 	TotalTokensOut int64 `json:"total_tokens_out"`
@@ -9125,8 +9141,11 @@ func renderEvent(w io.Writer, ev godo.HostedAgentEvent) {
 	case godo.HostedAgentEventKindHITLResolved:
 		var p hitlResolvedPayload
 		if err := json.Unmarshal(ev.Payload, &p); err == nil {
-			fmt.Fprintf(w, "\n%s %s\n",
-				colorize(p.HitlID, colMuted), hitlOutcomeStyled(p.Outcome))
+			outcome := hitlOutcomeStyled(p.Outcome)
+			if p.cancelled() {
+				outcome = colorize("cancelled", colMuted)
+			}
+			fmt.Fprintf(w, "\n%s %s\n", colorize(p.HitlID, colMuted), outcome)
 		}
 	case godo.HostedAgentEventKindRunCompleted:
 		var p runCompletedPayload
