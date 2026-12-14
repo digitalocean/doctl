@@ -70,6 +70,21 @@ func (mr *MockNfsActionsServiceMockRecorder) Detach(id, vpcID, region any) *gomo
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Detach", reflect.TypeOf((*MockNfsActionsService)(nil).Detach), id, vpcID, region)
 }
 
+// Get mocks base method.
+func (m *MockNfsActionsService) Get(actionID string) (*do.NfsAction, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Get", actionID)
+	ret0, _ := ret[0].(*do.NfsAction)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Get indicates an expected call of Get.
+func (mr *MockNfsActionsServiceMockRecorder) Get(actionID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Get", reflect.TypeOf((*MockNfsActionsService)(nil).Get), actionID)
+}
+
 // Reassign mocks base method.
 func (m *MockNfsActionsService) Reassign(id, oldVpcID, newVpcID string) (*do.NfsAction, error) {
 	m.ctrl.T.Helper()
