@@ -138,12 +138,59 @@ func renderMarkdown(text string) string {
 	if err != nil {
 		return text
 	}
-	out, err := r.Render(normalizeCodeFences(text))
+	out, err := r.Render(holdIntraWordHyphens(normalizeCodeFences(text)))
 	if err != nil {
 		return text
 	}
+	out = strings.ReplaceAll(out, string(heldHyphen), "-")
 	return trimLinePadding(strings.Trim(out, "\n"))
 }
+
+// heldHyphen stands in for a hyphen inside a word while glamour wraps. It is
+// one column wide like "-", but is not one of reflow's wrap breakpoints.
+const heldHyphen = '\u2011' // non-breaking hyphen
+
+// holdIntraWordHyphens swaps each hyphen between two letters or digits
+// ("wind-powered") for heldHyphen; renderMarkdown swaps them back.
+//
+// reflow's wordwrap, which glamour wraps paragraphs with, breaks at "-" but
+// writes the hyphen without counting it toward the line's length. Each one
+// lets the line run a column past the limit, and glamour's own padding then
+// cuts the overflowing word onto a line of its own: "...devices appeared"
+// followed by a lone "in". Without the breakpoint the counts stay right.
+//
+// Fenced code is left alone: its hyphens are not wrapped, and chroma
+// highlights the real characters.
+func holdIntraWordHyphens(md string) string {
+	if !strings.Contains(md, "-") {
+		return md
+	}
+	lines := strings.SplitAfter(md, "\n")
+	fence := ""
+	for i, line := range lines {
+		trimmed := strings.TrimLeft(line, " ")
+		if fence != "" {
+			if strings.HasPrefix(trimmed, fence) {
+				fence = ""
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			fence = trimmed[:3]
+			continue
+		}
+		rs := []rune(line)
+		for j := 1; j+1 < len(rs); j++ {
+			if rs[j] == '-' && isWordRune(rs[j-1]) && isWordRune(rs[j+1]) {
+				rs[j] = heldHyphen
+			}
+		}
+		lines[i] = string(rs)
+	}
+	return strings.Join(lines, "")
+}
+
+func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
 // agentMarkdownStyle is glamour's dark style with the inline-code padding
 // dropped. Stock "dark" gives `code` spans a literal leading and trailing

@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -325,4 +327,30 @@ func TestAttachDisplay_ReplayBeforeRawPrintsTheReplyOnce(t *testing.T) {
 	}
 	acc.flush(state.display)
 	assert.Equal(t, 1, strings.Count(out.String(), "Windmills"), out.String())
+}
+
+// From a live reply: reflow broke at "wind-" without counting the hyphen, the
+// line ran past the limit, and "in" ended up alone on the next line.
+func TestRenderMarkdown_HyphenDoesNotOrphanAWord(t *testing.T) {
+	prev := stylingEnabled
+	stylingEnabled = true
+	t.Cleanup(func() { stylingEnabled = prev })
+
+	text := "Windmills have a long history as practical machines that helped people harness natural forces for daily work. Early wind-powered devices appeared in Persia many centuries ago, where they were used to grind grain and pump water.\n\n- a self-contained list item\n\n```sh\nls --long a-b\n```\n"
+	out := ansi.Strip(renderMarkdown(text))
+
+	for _, line := range strings.Split(out, "\n") {
+		assert.LessOrEqual(t, lipgloss.Width(line), mdWrapWidth(), "line %q", line)
+		assert.NotEqual(t, "in", strings.TrimSpace(line), "a word was left on a line of its own")
+	}
+	assert.Contains(t, out, "wind-powered")
+	assert.Contains(t, out, "• a self-contained list item")
+	assert.Contains(t, out, "ls --long a-b")
+	assert.NotContains(t, out, string(heldHyphen))
+}
+
+func TestHoldIntraWordHyphens(t *testing.T) {
+	h := string(heldHyphen)
+	assert.Equal(t, "- self"+h+"made\n---\n| a | b |\n|---|---|\nx - y", holdIntraWordHyphens("- self-made\n---\n| a | b |\n|---|---|\nx - y"))
+	assert.Equal(t, "```\na-b\n```\nc"+h+"d", holdIntraWordHyphens("```\na-b\n```\nc-d"))
 }
