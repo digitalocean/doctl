@@ -48,7 +48,7 @@ func inSandboxTriggerTree(cmd *cobra.Command) bool {
 // URL maps to the mem1 regional host.
 func sandboxTriggerBaseURL() string {
 	raw := strings.TrimSpace(viper.GetString("api-url"))
-	if raw == "" || strings.TrimRight(raw, "/") == strings.TrimRight(defaultAPIURL, "/") {
+	if raw == "" || strings.TrimRight(raw, "/") == strings.TrimRight(doctl.DefaultAPIURL, "/") {
 		return godo.HostedAgentsRegionalBaseURL(sandboxTriggerRegion)
 	}
 	return raw

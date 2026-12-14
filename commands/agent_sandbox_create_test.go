@@ -141,7 +141,7 @@ func TestStartSessionFromRawManifest_CreatesASandboxWithAnAgent(t *testing.T) {
 			HostedAgentSession: &godo.HostedAgentSession{SessionID: "sbx-1"},
 		}, nil)
 
-		sess, err := startSessionFromRawManifest(config, []byte("harness: claude-code\nsecrets:\n  ANTHROPIC_API_KEY: sk-test\n"), false, nil)
+		sess, err := startSessionFromRawManifest(config, []byte("harness: claude-code\nsecrets:\n  ANTHROPIC_API_KEY: sk-test\n"), false, "", nil)
 		require.NoError(t, err)
 		assert.Equal(t, "sbx-1", sess.SessionID)
 	})
@@ -163,7 +163,7 @@ func TestStartSessionFromRawManifest_ResumeOnTopoffIsSetOnTheSession(t *testing.
 				return &do.HostedAgentSession{HostedAgentSession: &godo.HostedAgentSession{SessionID: "sbx-2"}}, nil
 			})
 
-		_, err := startSessionFromRawManifest(config, []byte("harness: opencode\nsecrets: {OPENAI_API_KEY: k}\n"), true, nil)
+		_, err := startSessionFromRawManifest(config, []byte("harness: opencode\nsecrets: {OPENAI_API_KEY: k}\n"), true, "", nil)
 		require.NoError(t, err)
 	})
 }
@@ -171,7 +171,7 @@ func TestStartSessionFromRawManifest_ResumeOnTopoffIsSetOnTheSession(t *testing.
 // A key with no home stops the create before anything is sent.
 func TestStartSessionFromRawManifest_RefusedKeyCreatesNothing(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		_, err := startSessionFromRawManifest(config, []byte("harness: opencode\nname: demo\nsecrets: {OPENAI_API_KEY: k}\n"), false, nil)
+		_, err := startSessionFromRawManifest(config, []byte("harness: opencode\nname: demo\nsecrets: {OPENAI_API_KEY: k}\n"), false, "", nil)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), `"name"`)
 	})
@@ -184,7 +184,7 @@ func TestStartSessionFromRawManifest_ManagedKeyStaysOnTheHarness(t *testing.T) {
 		tm.hostedAgents.EXPECT().CreateSessionFromManifestWithManagedKey(gomock.Any(), gomock.Any()).
 			Return(&do.HostedAgentSession{HostedAgentSession: &godo.HostedAgentSession{SessionID: "sess_h"}}, nil)
 
-		sess, err := startSessionFromRawManifest(config, []byte("harness: hermes\nenv:\n  HARNESS_INFERENCE_MODEL: m\n"), false, nil)
+		sess, err := startSessionFromRawManifest(config, []byte("harness: hermes\nenv:\n  HARNESS_INFERENCE_MODEL: m\n"), false, "", nil)
 		require.NoError(t, err)
 		assert.Equal(t, "sess_h", sess.SessionID)
 	})

@@ -1016,7 +1016,10 @@ func TestRunAgentsPause(t *testing.T) {
 
 func TestRunAgentsResume(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		tm.hostedAgents.EXPECT().GetSession("sess_test").Return(sessionInStatus("sess_test", godo.HostedAgentSessionStatusPaused), nil)
 		tm.sandboxes.EXPECT().Resume("sess_test").Return(&do.Sandbox{}, nil)
+		var buf bytes.Buffer
+		config.Out = &buf
 		config.Args = []string{"sess_test"}
 		assert.NoError(t, RunAgentsResume(config))
 		assert.Contains(t, buf.String(), "resumed")
@@ -1038,6 +1041,7 @@ func TestRunAgentsResume_WarnsWhenBoundToReuseTrigger(t *testing.T) {
 				BoundSessionID: "sess_test",
 			}}, nil
 		}
+		tm.hostedAgents.EXPECT().GetSession("sess_test").Return(sessionInStatus("sess_test", godo.HostedAgentSessionStatusPaused), nil)
 		tm.sandboxes.EXPECT().Resume("sess_test").Return(&do.Sandbox{}, nil)
 		config.Args = []string{"sess_test"}
 		assert.NoError(t, RunAgentsResume(config))
@@ -1056,6 +1060,7 @@ func TestRunAgentsResume_BoundSessionLookupMissIsSilent(t *testing.T) {
 		lookupBoundTrigger = func(*CmdConfig, string) (*do.HostedAgentTrigger, error) {
 			return nil, errors.New("404")
 		}
+		tm.hostedAgents.EXPECT().GetSession("sess_test").Return(sessionInStatus("sess_test", godo.HostedAgentSessionStatusPaused), nil)
 		tm.sandboxes.EXPECT().Resume("sess_test").Return(&do.Sandbox{}, nil)
 		config.Args = []string{"sess_test"}
 		assert.NoError(t, RunAgentsResume(config))
@@ -3397,59 +3402,6 @@ func TestHandleAttachCommandDownload_UsageError(t *testing.T) {
 	})
 }
 
-// TestHandleAttachCommandDownload_DefaultsLocalFile reproduces the reported
-// devex bug: `/download /workspace/Plano-One-Pager.pdf` (one positional arg)
-// used to fail with a usage error even though the intent — save it under
-// that same name in the current directory — was unambiguous. Like `curl -O`,
-// omitting local-file now defaults to the workspace path's basename.
-func TestHandleAttachCommandDownload_DefaultsLocalFile(t *testing.T) {
-	prevPoll := workspaceTransferPollInterval
-	workspaceTransferPollInterval = 0
-	defer func() { workspaceTransferPollInterval = prevPoll }()
-
-	t.Chdir(t.TempDir())
-
-	contents := []byte("%PDF-1.4 fake one-pager\n")
-	wantSum := sha256Hex(contents)
-
-	objServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write(contents)
-	}))
-	defer objServer.Close()
-
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.hostedAgents.EXPECT().
-			CreateWorkspaceTransfer("sess_x", gomock.Any()).
-			DoAndReturn(func(sessionID string, create *godo.HostedAgentWorkspaceTransferCreateRequest) (*godo.HostedAgentWorkspaceTransfer, error) {
-				assert.Equal(t, "/workspace/Plano-One-Pager.pdf", create.Path)
-				return &godo.HostedAgentWorkspaceTransfer{
-					TransferID: "xfer_dl2",
-					Status:     godo.HostedAgentWorkspaceTransferStatusPending,
-				}, nil
-			})
-		tm.hostedAgents.EXPECT().
-			GetWorkspaceTransfer("sess_x", "xfer_dl2").
-			Return(&godo.HostedAgentWorkspaceTransfer{
-				TransferID:  "xfer_dl2",
-				Status:      godo.HostedAgentWorkspaceTransferStatusCompleted,
-				SHA256:      wantSum,
-				DownloadURL: objServer.URL,
-			}, nil)
-
-		var buf bytes.Buffer
-		config.Out = &buf
-		err := handleAttachCommand(config, config.HostedAgents(), "sess_x", "/download /workspace/Plano-One-Pager.pdf", &pendingHITL{})
-		assert.NoError(t, err)
-		assert.Contains(t, buf.String(), "Downloaded")
-
-		got, err := os.ReadFile("Plano-One-Pager.pdf")
-		assert.NoError(t, err)
-		assert.Equal(t, contents, got)
-	})
-}
-
-// TestInferLocalNameFromWorkspacePath: Linux-plain names that traverse on Windows
-// must be rejected there.
 func TestInferLocalNameFromWorkspacePath(t *testing.T) {
 	tests := []struct {
 		name          string

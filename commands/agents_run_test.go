@@ -658,7 +658,8 @@ func TestRunAgentsCreate_HermesAsksForAManagedKeyAndADOModel(t *testing.T) {
 // render-config prefers the vendor key, and an unused minted key would still
 // be stored on the durable config.
 func TestRunAgentsCreate_HermesWithOpenAIKeySkipsManagedKey(t *testing.T) {
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {		expectValidatePolicy(t, tm, "ask")
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		expectValidatePolicy(t, tm, "ask")
 		expectAgentSandboxCreateWith(tm, &do.HostedAgentSession{
 			HostedAgentSession: &godo.HostedAgentSession{
 				SessionID: "sess_hermes_oai",
@@ -671,7 +672,8 @@ func TestRunAgentsCreate_HermesWithOpenAIKeySkipsManagedKey(t *testing.T) {
 			assert.Equal(t, "coding-hermes", req.Template)
 			assert.Equal(t, "sk-openai", req.Agent.Secrets["OPENAI_API_KEY"].Value)
 			assert.Equal(t, defaultHermesModel, req.Agent.Model, "the model moves out of env into the agent")
-		})		tm.hostedAgents.EXPECT().
+		})
+		tm.hostedAgents.EXPECT().
 			GetSession("sess_hermes_oai").
 			Return(&do.HostedAgentSession{
 				HostedAgentSession: &godo.HostedAgentSession{
@@ -791,9 +793,11 @@ func TestRunAgentsCreate_Harness(t *testing.T) {
 		config.Doit.Set(config.NS, doctl.ArgAgentTriggerPrompt, "Review README")
 		config.Doit.Set(config.NS, doctl.ArgAgentName, "demo")
 
-		// buildHarnessManifest embeds the prompt only for Codex, so an		// openhands session has to be told once it is ready.
+		// buildHarnessManifest embeds the prompt only for Codex, so an
+		// openhands session has to be told once it is ready.
 		tm.sandboxes.EXPECT().
-			StartAgentRun("sess_run_1", &godo.HostedAgentSendInputRequest{Text: "Review README"}).			Return(nil, nil)
+			StartAgentRun("sess_run_1", &godo.HostedAgentSendInputRequest{Text: "Review README"}).
+			Return(nil, nil)
 
 		require.NoError(t, RunAgentsCreate(config))
 		out := buf.String()
@@ -844,7 +848,8 @@ func TestRunAgentsCreate_ClaudeCodeSecretSatisfiesKey(t *testing.T) {
 		_ = os.Unsetenv(anthropicAPIKeyEnv)
 	})
 
-	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {		expectValidatePolicy(t, tm, "ask")
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		expectValidatePolicy(t, tm, "ask")
 		expectAgentSandboxCreateWith(tm, &do.HostedAgentSession{
 			HostedAgentSession: &godo.HostedAgentSession{
 				SessionID: "sess_secret_key",
@@ -853,7 +858,8 @@ func TestRunAgentsCreate_ClaudeCodeSecretSatisfiesKey(t *testing.T) {
 			},
 		}, func(req *godo.SandboxCreateRequest) {
 			assert.Equal(t, "sk-ant-from-secret", req.Agent.Secrets["ANTHROPIC_API_KEY"].Value)
-		})		tm.hostedAgents.EXPECT().
+		})
+		tm.hostedAgents.EXPECT().
 			GetSession("sess_secret_key").
 			Return(&do.HostedAgentSession{
 				HostedAgentSession: &godo.HostedAgentSession{
