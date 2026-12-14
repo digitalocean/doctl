@@ -29,7 +29,6 @@ type harborJobFile struct {
 	JobName           string                 `yaml:"job_name"`
 	NAttempts         *int                   `yaml:"n_attempts"`
 	NConcurrentTrials *int                   `yaml:"n_concurrent_trials"`
-	DryRun            *bool                  `yaml:"dry_run"`
 	Retry             *harborJobFileRetry    `yaml:"retry"`
 	Agents            []harborJobFileAgent   `yaml:"agents"`
 	Datasets          []harborJobFileDataset `yaml:"datasets"`
@@ -125,12 +124,15 @@ func harborJobFileProblems(top map[string]any) []string {
 	if on, ok := top["install_only"].(bool); ok && on {
 		problems = append(problems, "install_only: a managed job always runs the agent and the verifier")
 	}
+	if !harborYAMLBlank(top["dry_run"]) {
+		problems = append(problems, "dry_run is no longer supported; remove it to submit. A job file with dry_run is not submitted, so nothing is billed")
+	}
 	return problems
 }
 
 func (f *harborJobFile) noteIgnored(top map[string]any) {
 	accepted := map[string]bool{
-		"job_name": true, "n_attempts": true, "n_concurrent_trials": true, "dry_run": true,
+		"job_name": true, "n_attempts": true, "n_concurrent_trials": true,
 		"retry": true, "agents": true, "datasets": true,
 	}
 	for key, val := range top {

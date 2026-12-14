@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/digitalocean/doctl"
 	"github.com/digitalocean/doctl/commands/displayers"
@@ -47,9 +48,9 @@ A job runs one dataset, named with `+"`-d`"+` or `+"`--dataset`"+`. To run only 
 
 The same job can come from a Harbor job file. `+"`-c`"+` is doctl's own config file, so pass the job file with `+"`--job-config`"+`. A flag replaces the matching field in the file. The file's dataset is a published name (`+"`datasets[].name`"+`), not a local folder. Local task paths and an `+"`environment`"+` block are not sent.
 
-Use `+"`--dry-run`"+` to validate a job without starting it.
+A retried submission with the same `+"`--idempotency-key`"+` returns the original job instead of starting another one, which makes the command safe to retry in CI. A new key is generated for every run by default.
 
-A retried submission with the same `+"`--idempotency-key`"+` returns the original job instead of starting another one, which makes the command safe to retry in CI. A new key is generated for every run by default.`,
+`+harborInteractiveHelp,
 		Writer,
 		displayerType(&displayers.HarborJobs{}),
 		overrideCmdNS(harborNS),
@@ -63,7 +64,6 @@ A retried submission with the same `+"`--idempotency-key`"+` returns the origina
 	AddIntFlag(cmd, doctl.ArgHarborMaxRetries, "", 1, "How many times an errored trial is retried")
 	AddStringFlag(cmd, doctl.ArgHarborName, "", "", "A name for the job")
 	AddStringFlag(cmd, doctl.ArgHarborIdempotencyKey, "", "", "A key that makes a retried submission return the original job (default: a new random key)")
-	AddBoolFlag(cmd, doctl.ArgHarborDryRun, "", false, "Validates the job and shows the trials it would run, without starting it")
 	AddStringFlag(cmd, doctl.ArgHarborJobConfig, "", "", "A Harbor job file in YAML or JSON. Flags replace the matching fields. -c is doctl's own config file and does not select this file")
 	cmd.Example = `The following example runs claude-code against one task of a dataset three times: ` +
 		"`doctl genai harbor run -d my-dataset -T fix-login-bug -a claude-code -m anthropic-claude-sonnet-4 --attempts 3`" + `
@@ -79,7 +79,7 @@ func HarborJobCmd() *Command {
 			Use:     "job",
 			Aliases: []string{"jobs"},
 			Short:   "Display commands that inspect Harbor jobs",
-			Long:    "The subcommands of `doctl genai harbor job` list, cancel, delete, and download the results of jobs started with `doctl genai harbor run`.",
+			Long:    "The subcommands of `doctl genai harbor job` get, list, summarize, cancel, delete, and download jobs started with `doctl genai harbor run`.\n\n" + harborInteractiveHelp,
 		},
 	}
 
@@ -87,7 +87,7 @@ func HarborJobCmd() *Command {
   - The job UUID
   - The job name
   - The status: queued, running, cancelling, cancelled, successful, partially_successful, or failed
-  - Progress, as completed trials out of all trials
+  - Trial progress, as completed trials out of all trials
   - The number of errored trials
   - The creation time`
 
@@ -104,12 +104,45 @@ func HarborJobCmd() *Command {
 	AddStringFlag(cmdList, doctl.ArgHarborStatus, "", "", "Only jobs in this status: queued, running, cancelling, cancelled, successful, partially_successful, or failed")
 	cmdList.Example = "The following example lists running jobs: `doctl genai harbor job list --status running`"
 
+	cmdGet := CmdBuilder(
+		cmd,
+		RunHarborJobGet,
+		"get <job-uuid>",
+		"Get a Harbor job",
+		"Shows one job: its status, trial progress as completed trials out of all trials, the number of errored trials, and the creation time. A failed job also shows its error.",
+		Writer,
+		displayerType(&displayers.HarborJobs{}),
+		overrideCmdNS(harborJobNS),
+	)
+	cmdGet.Example = "The following example shows one job: " +
+		"`doctl genai harbor job get 3f2a5c1e-9b7d-4c6a-8e1f-2d4b6a8c0e12`"
+
+	cmdSummary := CmdBuilder(
+		cmd,
+		RunHarborJobSummary,
+		"summary <job-uuid>",
+		"Show a Harbor job's run summary",
+		`Shows pass rate, pass@k and mean reward for each candidate of a job, aggregated from its trials. A candidate is one agent, version and model. A running job returns a partial summary.
+
+Finished trials have status completed, errored or cancelled; unfinished trials are excluded from every rate. Errored, cancelled and completed trials without a numeric reward count as failures. Use `+"`--reward-key`"+` when the trials report more than one labelled reward. `+"`--pass-threshold`"+` sets the reward at or above which a trial passes.`,
+		Writer,
+		displayerType(&displayers.HarborJobSummary{}),
+		overrideCmdNS(harborJobNS),
+	)
+	AddStringFlag(cmdSummary, doctl.ArgHarborRewardKey, "", "", "The labelled reward to summarize (default: reward when present, else the only key, else the first key alphabetically)")
+	AddFloatFlag(cmdSummary, doctl.ArgHarborPassThreshold, "", 1, "The reward at or above which a trial passes")
+	cmdSummary.Example = "The following example summarizes a job: " +
+		"`doctl genai harbor job summary 3f2a5c1e-9b7d-4c6a-8e1f-2d4b6a8c0e12`" + `
+
+Summarizing a named reward with a 0.5 pass threshold: ` +
+		"`doctl genai harbor job summary 3f2a5c1e-9b7d-4c6a-8e1f-2d4b6a8c0e12 --reward-key accuracy --pass-threshold 0.5`"
+
 	cmdCancel := CmdBuilder(
 		cmd,
 		RunHarborJobCancel,
 		"cancel <job-uuid>",
 		"Cancel a Harbor job",
-		"Cancels a queued or running job. Trials that already finished keep their results.",
+		"Cancels a queued or running job. Trials that already finished keep their results. "+harborConfirmHelp,
 		Writer,
 		displayerType(&displayers.HarborJobs{}),
 		overrideCmdNS(harborJobNS),
@@ -123,7 +156,7 @@ func HarborJobCmd() *Command {
 		RunHarborJobDelete,
 		"delete <job-uuid>",
 		"Delete a Harbor job",
-		"Deletes a finished job and its stored results. A queued or running job must be cancelled first.",
+		"Deletes a finished job and its stored results. A queued or running job must be cancelled first. "+harborConfirmHelp,
 		Writer, aliasOpt("rm"),
 		overrideCmdNS(harborJobNS),
 	)
@@ -156,11 +189,56 @@ func RunHarborRun(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
+	stop := startHarborSubmitProgress()
 	job, err := c.Harbor().CreateJob(req, key)
+	stop()
 	if err != nil {
 		return err
 	}
+	// Submit does not return created_at. The job was just accepted, so the
+	// time of this response is the created time the table shows.
+	if job != nil && job.JobUUID != "" && (job.CreatedAt == nil || job.CreatedAt.IsZero()) {
+		now := time.Now().UTC()
+		job.CreatedAt = &now
+	}
 	return displayHarborJob(c, job)
+}
+
+// startHarborSubmitProgress shows that run is waiting on the API. On a
+// terminal the line is cleared when the call returns, so the job table is
+// what remains. Anywhere else one line is enough, and it stays in the log.
+func startHarborSubmitProgress() func() {
+	if !uiEnv().ErrTTY {
+		harborProgress("Submitting job")
+		return func() {}
+	}
+	started := time.Now()
+	var line harborStatusLine
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		line.show(harborSubmitText(0))
+		for {
+			select {
+			case <-stop:
+				line.clear()
+				return
+			case <-tick.C:
+				line.show(harborSubmitText(time.Since(started)))
+			}
+		}
+	}()
+	return func() {
+		close(stop)
+		<-done
+	}
+}
+
+func harborSubmitText(elapsed time.Duration) string {
+	return fmt.Sprintf("Submitting job  %s  %s", harborProgressBar(elapsed), elapsed.Truncate(time.Second))
 }
 
 func buildHarborJobRequest(c *CmdConfig) (*do.HarborJobRequest, string, error) {
@@ -200,10 +278,6 @@ func buildHarborJobRequest(c *CmdConfig) (*do.HarborJobRequest, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	dryRun, err := c.Doit.GetBool(c.NS, doctl.ArgHarborDryRun)
-	if err != nil {
-		return nil, "", err
-	}
 	configPath, err := c.Doit.GetString(c.NS, doctl.ArgHarborJobConfig)
 	if err != nil {
 		return nil, "", err
@@ -227,7 +301,6 @@ func buildHarborJobRequest(c *CmdConfig) (*do.HarborJobRequest, string, error) {
 	attempts = harborChosenInt(c, doctl.ArgHarborAttempts, attempts, fileInt(file, func(f *harborJobFile) *int { return f.NAttempts }), 1)
 	concurrency = harborChosenInt(c, doctl.ArgHarborConcurrency, concurrency, fileInt(file, func(f *harborJobFile) *int { return f.NConcurrentTrials }), 4)
 	maxRetries = harborChosenInt(c, doctl.ArgHarborMaxRetries, maxRetries, fileRetry(file), 1)
-	dryRun = harborChosenBool(c, doctl.ArgHarborDryRun, dryRun, fileBool(file, func(f *harborJobFile) *bool { return f.DryRun }))
 
 	if dataset == "" {
 		if len(harborTrimAll(tasks)) > 0 {
@@ -292,7 +365,6 @@ func buildHarborJobRequest(c *CmdConfig) (*do.HarborJobRequest, string, error) {
 		NAttempts:         attempts,
 		NConcurrentTrials: concurrency,
 		Retry:             do.HarborJobRetry{MaxRetries: maxRetries},
-		DryRun:            dryRun,
 	}, key, nil
 }
 
@@ -376,16 +448,6 @@ func harborChosenInt(c *CmdConfig, key string, flagVal int, fileVal *int, fallba
 	return fallback
 }
 
-func harborChosenBool(c *CmdConfig, key string, flagVal bool, fileVal *bool) bool {
-	if harborFlagProvided(c, key) {
-		return flagVal
-	}
-	if fileVal != nil {
-		return *fileVal
-	}
-	return flagVal
-}
-
 func fileJobName(file *harborJobFile) string {
 	if file == nil {
 		return ""
@@ -394,13 +456,6 @@ func fileJobName(file *harborJobFile) string {
 }
 
 func fileInt(file *harborJobFile, pick func(*harborJobFile) *int) *int {
-	if file == nil {
-		return nil
-	}
-	return pick(file)
-}
-
-func fileBool(file *harborJobFile, pick func(*harborJobFile) *bool) *bool {
 	if file == nil {
 		return nil
 	}
@@ -491,6 +546,38 @@ func harborKnownJobStatus(status string) bool {
 
 func displayHarborJob(c *CmdConfig, job *do.HarborJob) error {
 	return c.Display(&displayers.HarborJobs{Jobs: []do.HarborJob{*job}, Single: true})
+}
+
+// RunHarborJobGet shows one job.
+func RunHarborJobGet(c *CmdConfig) error {
+	if err := ensureOneArg(c); err != nil {
+		return err
+	}
+	job, err := c.Harbor().GetJob(c.Args[0])
+	if err != nil {
+		return err
+	}
+	return displayHarborJob(c, job)
+}
+
+// RunHarborJobSummary shows a job's run summary.
+func RunHarborJobSummary(c *CmdConfig) error {
+	if err := ensureOneArg(c); err != nil {
+		return err
+	}
+	rewardKey, err := c.Doit.GetString(c.NS, doctl.ArgHarborRewardKey)
+	if err != nil {
+		return err
+	}
+	passThreshold, err := c.Doit.GetFloat64(c.NS, doctl.ArgHarborPassThreshold)
+	if err != nil {
+		return err
+	}
+	summary, err := c.Harbor().GetJobSummary(c.Args[0], strings.TrimSpace(rewardKey), passThreshold)
+	if err != nil {
+		return err
+	}
+	return c.Display(&displayers.HarborJobSummary{Summary: *summary})
 }
 
 // RunHarborJobCancel cancels a job.

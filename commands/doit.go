@@ -238,6 +238,7 @@ func addCommands() {
 	DoitCmd.AddCommand(Nfs())
 	DoitCmd.AddCommand(Security())
 	DoitCmd.AddCommand(Agents())
+	DoitCmd.AddCommand(ActionGateway())
 	DoitCmd.AddCommand(Secrets())
 	DoitCmd.AddCommand(Signals())
 }

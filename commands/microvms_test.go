@@ -261,6 +261,59 @@ func TestBuildEgressPolicy(t *testing.T) {
 	}
 }
 
+func TestMicroVMCreate_registryCredential(t *testing.T) {
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	require.NoError(t, os.WriteFile(tokenFile, []byte("file-token\n"), 0o600))
+
+	tests := []struct {
+		name       string
+		flag       string
+		checkpoint bool
+		want       *godo.MicroVMRegistryCredential
+		wantErr    string
+	}{
+		{name: "literal password", flag: "AWS=registry-token", want: &godo.MicroVMRegistryCredential{Username: "AWS", Password: "registry-token"}},
+		{name: "password with an equals sign", flag: "sammy=abc=", want: &godo.MicroVMRegistryCredential{Username: "sammy", Password: "abc="}},
+		{name: "password from a file", flag: "AWS=@" + tokenFile, want: &godo.MicroVMRegistryCredential{Username: "AWS", Password: "file-token"}},
+		{name: "no separator", flag: "registry-token", wantErr: "expected USERNAME=PASSWORD"},
+		{name: "no user name", flag: "=registry-token", wantErr: "expected USERNAME=PASSWORD"},
+		{name: "empty password", flag: "AWS=", wantErr: "the password is empty"},
+		{name: "with a checkpoint", flag: "AWS=registry-token", checkpoint: true, wantErr: "only valid with --oci-ref"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+				config.Args = append(config.Args, "sammy-microvm")
+				config.Doit.Set(config.NS, "registry-credential", tt.flag)
+				if tt.checkpoint {
+					config.Doit.Set(config.NS, "checkpoint-id", testMicroVMCheckpoint.ID)
+				} else {
+					config.Doit.Set(config.NS, doctl.ArgRegionSlug, "nyc1")
+					config.Doit.Set(config.NS, "cpu", 2)
+					config.Doit.Set(config.NS, "memory", 4096)
+					config.Doit.Set(config.NS, "oci-ref", "registry.example.com/app:v1")
+				}
+				if tt.want != nil {
+					tm.microVMs.EXPECT().Create(&godo.MicroVMCreateRequest{
+						Name:   "sammy-microvm",
+						Region: "nyc1",
+						Size:   &godo.MicroVMSizeRequest{CPU: 2, Memory: 4096},
+						Source: &godo.MicroVMSource{OCIRef: "registry.example.com/app:v1", RegistryCredential: tt.want},
+					}).Return(&testMicroVM, nil)
+				}
+
+				err := RunMicroVMCreate(config)
+				if tt.wantErr == "" {
+					require.NoError(t, err)
+					return
+				}
+				require.ErrorContains(t, err, tt.wantErr)
+				require.NotContains(t, err.Error(), "registry-token")
+			})
+		})
+	}
+}
+
 func TestMicroVMCreate_fromCheckpoint(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		expected := &godo.MicroVMCreateRequest{

@@ -613,12 +613,16 @@ func Agents() *Command {
 		Writer, agentsNS(
 			displayerType(&displayers.HostedAgentSession{}))...)
 	AddBoolFlag(cmdUpdate, doctl.ArgAgentResumeOnTopoff, "", false, agentResumeOnTopoffFlagDesc)
-	AddStringFlag(cmdUpdate, doctl.ArgAgentSpec, "f", "", `Path to a partial manifest (YAML) holding only the sections to change: tools, env, secrets, egress, permissions, skills. Absent sections are untouched; "tools" is the full replacement list, "env" and "secrets" are full sets (a key left out is removed), "egress" replaces allow_hosts and allow_ips (the VPC cannot change), "permissions" is the full policy (a rule left out is removed, {} removes the policy unless it holds a rule the agent can't change; what can change depends on the agent, see the command help), and "skills" is the full skill list ([] removes every skill; claude-code, codex and opencode only). Equivalently --file. Set to "-" to read from stdin. ${VAR} references are resolved from the local environment. Mutually exclusive with --resume-on-topoff.`)
+	AddStringFlag(cmdUpdate, doctl.ArgAgentName, "", "", agentRenameFlagDesc)
+	AddBoolFlag(cmdUpdate, doctl.ArgAgentKeepWarm, "", false, agentKeepWarmFlagDesc)
+	AddStringFlag(cmdUpdate, doctl.ArgAgentSpec, "f", "", `Path to a partial manifest (YAML) holding only the sections to change: tools, env, secrets, egress, permissions, skills. Absent sections are untouched; "tools" is the full replacement list, "env" and "secrets" are full sets (a key left out is removed), "egress" replaces allow_hosts and allow_ips (the VPC cannot change), "permissions" is the full policy (a rule left out is removed, {} removes the policy unless it holds a rule the agent can't change; what can change depends on the agent, see the command help), and "skills" is the full skill list ([] removes every skill; claude-code, codex and opencode only). Equivalently --file. Set to "-" to read from stdin. ${VAR} references are resolved from the local environment. Mutually exclusive with --resume-on-topoff, --name and --keep-warm.`)
 	acceptFileAliasFor(cmdUpdate)
 	AddIntFlag(cmdUpdate, doctl.ArgAgentWaitTimeout, "", 300, "Maximum seconds to wait for a config update to finish (0 uses the default). Only used with --spec. Ignored with -o json.")
 	AddBoolFlag(cmdUpdate, doctl.ArgAgentNoWait, "", false, "With --spec, return once the config update is accepted instead of waiting for it to finish. Implied by -o json.")
 	cmdUpdate.MarkFlagsMutuallyExclusive(doctl.ArgAgentSpec, doctl.ArgAgentResumeOnTopoff)
-	cmdUpdate.Example = agentCLI + ` update my-session --resume-on-topoff; ` + agentCLI + ` update sess_abc123 --resume-on-topoff=false; ` + agentCLI + ` update my-session --spec tools.yaml; ` + agentCLI + ` update my-session --file - < tools.yaml`
+	cmdUpdate.MarkFlagsMutuallyExclusive(doctl.ArgAgentSpec, doctl.ArgAgentName)
+	cmdUpdate.MarkFlagsMutuallyExclusive(doctl.ArgAgentSpec, doctl.ArgAgentKeepWarm)
+	cmdUpdate.Example = agentCLI + ` update my-session --resume-on-topoff; ` + agentCLI + ` update sess_abc123 --resume-on-topoff=false; ` + agentCLI + ` update my-session --name my-refactor-session; ` + agentCLI + ` update my-session --keep-warm=false; ` + agentCLI + ` update my-session --spec tools.yaml; ` + agentCLI + ` update my-session --file - < tools.yaml`
 
 	cmdUpload := CmdBuilder(cmd, RunAgentsUpload, "upload <session>",
 		"Upload a file into a session workspace",
@@ -827,6 +831,18 @@ const agentWorkspaceFlagDesc = "ID of a persistent workspace to keep this sessio
 const agentResumeOnTopoffFlagDesc = "Let DigitalOcean resume this session automatically once funds are added after the prepayment gate pauses it. " +
 	"Off by default and per-session (never inherited from an Agent Config or by a fork). Revoke it with --resume-on-topoff=false. " +
 	"Only a session paused by the prepayment gate whose last run was unfinished is resumed; one you paused yourself, or that idled out, stays paused."
+
+// agentRenameFlagDesc documents --name on update, which is a rename rather
+// than the create flag's "name the new session".
+const agentRenameFlagDesc = "Rename the session. 1-64 letters, digits, '-', '.' and '_', starting and ending with a letter or digit, and never a UUID. " +
+	"Must be unique among your team's live sessions, and the old name stops resolving at once. " +
+	"The Agent Config the session came from keeps its own name."
+
+// agentKeepWarmFlagDesc documents the idle auto-pause exemption, which is set
+// in the manifest at create and changed here afterwards.
+const agentKeepWarmFlagDesc = "Keep this session out of idle auto-pause, whatever its manifest or agent set at create. End the exemption with --keep-warm=false, " +
+	"which starts a full idle timeout from now. Turning it on neither resumes a paused session (use '" + agentCLI + " resume') nor stops a pause already under way. " +
+	"A session created with an idle timeout cannot be kept warm."
 
 func markAgentCreationSourcesExclusive(cmd *Command) {
 	cmd.MarkFlagsMutuallyExclusive(doctl.ArgAgentHarness, doctl.ArgAgentSpec)
@@ -2501,15 +2517,20 @@ func RunAgentsUpdate(c *CmdConfig) error {
 	if err := rejectBoolFlagValueAsArg(c, doctl.ArgAgentResumeOnTopoff); err != nil {
 		return err
 	}
+	if err := rejectBoolFlagValueAsArg(c, doctl.ArgAgentKeepWarm); err != nil {
+		return err
+	}
 	sessionID, err := sessionIDArg(c)
 	if err != nil {
 		return err
 	}
 
 	if agentFlagChanged(c, doctl.ArgAgentSpec) {
-		if agentFlagChanged(c, doctl.ArgAgentResumeOnTopoff) {
-			return fmt.Errorf("--%s and --%s cannot be combined; run them as two updates",
-				doctl.ArgAgentSpec, doctl.ArgAgentResumeOnTopoff)
+		for _, setting := range []string{doctl.ArgAgentResumeOnTopoff, doctl.ArgAgentName, doctl.ArgAgentKeepWarm} {
+			if agentFlagChanged(c, setting) {
+				return fmt.Errorf("--%s and --%s cannot be combined; run them as two updates",
+					doctl.ArgAgentSpec, setting)
+			}
 		}
 		return runAgentsUpdateConfig(c, sessionID)
 	}
@@ -2539,6 +2560,18 @@ func RunAgentsUpdate(c *CmdConfig) error {
 			printAgentSuccess(c.Out, fmt.Sprintf("Session %s will resume automatically after a balance top-off", displaySessionRef(sess)))
 		} else {
 			printAgentSuccess(c.Out, fmt.Sprintf("Session %s will no longer resume automatically after a balance top-off", displaySessionRef(sess)))
+		}
+	}
+	if update.Name != nil {
+		printAgentSuccess(c.Out, fmt.Sprintf("Session renamed to %s", *update.Name))
+	}
+	// Same reason as the top-off line: the card says nothing about an
+	// exemption that was just turned off.
+	if update.KeepWarm != nil {
+		if *update.KeepWarm {
+			printAgentSuccess(c.Out, fmt.Sprintf("Session %s is exempt from idle auto-pause", displaySessionRef(sess)))
+		} else {
+			printAgentSuccess(c.Out, fmt.Sprintf("Session %s pauses again after its idle timeout", displaySessionRef(sess)))
 		}
 	}
 	printSessionShowCard(c.Out, sess)
@@ -2633,11 +2666,26 @@ func agentSessionUpdateRequest(c *CmdConfig) (*godo.HostedAgentSessionUpdateRequ
 		}
 		update.ResumeOnTopoff = &resumeOnTopoff
 	}
-	if update.ResumeOnTopoff == nil {
+	if c.Doit.IsSet(doctl.ArgAgentName) {
+		name, err := c.Doit.GetString(c.NS, doctl.ArgAgentName)
+		if err != nil {
+			return nil, err
+		}
+		update.Name = &name
+	}
+	if c.Doit.IsSet(doctl.ArgAgentKeepWarm) {
+		keepWarm, err := c.Doit.GetBool(c.NS, doctl.ArgAgentKeepWarm)
+		if err != nil {
+			return nil, err
+		}
+		update.KeepWarm = &keepWarm
+	}
+	if update.ResumeOnTopoff == nil && update.Name == nil && update.KeepWarm == nil {
 		// The server answers an empty body with a 400, so say what to pass
 		// instead of forwarding a request that cannot succeed.
-		return nil, fmt.Errorf("nothing to update: pass --%s (or --%s=false to revoke), or --%s to change tools, env, secrets, permissions or skills",
-			doctl.ArgAgentResumeOnTopoff, doctl.ArgAgentResumeOnTopoff, doctl.ArgAgentSpec)
+		return nil, fmt.Errorf("nothing to update: pass --%s (or --%s=false to revoke), --%s to rename the session, --%s (or --%s=false), or --%s to change tools, env, secrets, permissions or skills",
+			doctl.ArgAgentResumeOnTopoff, doctl.ArgAgentResumeOnTopoff, doctl.ArgAgentName,
+			doctl.ArgAgentKeepWarm, doctl.ArgAgentKeepWarm, doctl.ArgAgentSpec)
 	}
 	return update, nil
 }

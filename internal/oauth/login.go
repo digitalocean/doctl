@@ -46,6 +46,10 @@ const DefaultLoginTimeout = 5 * time.Minute
 // the following OAuth consent before the local callback listener gives up.
 const DefaultSignupTimeout = 10 * time.Minute
 
+// OnboardingOrigin tags doctl authorization requests. It is appended to the
+// OAuth authorize URL so login and signup both carry it.
+const OnboardingOrigin = "doctl"
+
 // RedirectURIs are the redirect URIs the doctl OAuth application registers
 // with DigitalOcean. Neither carries a port: the authorization server matches
 // loopback redirects on any port (RFC 8252 section 7.3), which lets doctl bind
@@ -219,7 +223,9 @@ func authorizationURL(opts LoginOptions, redirectURI, state, verifier string) st
 		separator = "&"
 	}
 
-	return opts.Metadata.AuthorizationEndpoint + separator + query.Encode()
+	// Append onboarding_origin last so it stays at the end of the query string.
+	return opts.Metadata.AuthorizationEndpoint + separator + query.Encode() +
+		"&onboarding_origin=" + url.QueryEscape(OnboardingOrigin)
 }
 
 type callbackResult struct {
