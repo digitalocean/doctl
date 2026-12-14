@@ -4233,7 +4233,7 @@ func handleOpenAIAttachByte(c *CmdConfig, ctx context.Context, client openAIAgen
 		echoAttachSubmitNewline(state.display, visual)
 		if line != "" {
 			if n, ok := needsLargePasteConfirmation(line); ok {
-				state.setLargePasteConfirmation(line, n)
+				state.setLargePasteConfirmation(line, n, false)
 				state.display.redraw()
 				return false, nil
 			}
@@ -4527,6 +4527,7 @@ func (s *thinkingState) markCancelUnsupported() {
 
 const (
 	cancelTurnHint    = "ctrl-c to cancel"
+	queueTurnHint     = "tab queues"
 	cancellingTurnTag = "cancelling… ctrl-c again detaches"
 )
 
@@ -4546,14 +4547,30 @@ func (s *thinkingState) frameLabel() string {
 }
 
 func (s *thinkingState) decorateLocked(label string) string {
-	switch {
-	case !s.turnRunning || s.turnRunID == "" || s.cancelUnsupported:
+	if !s.turnRunning || s.turnRunID == "" {
 		return label
-	case s.cancelRequested == s.turnRunID:
-		return label + " · " + cancellingTurnTag
-	default:
-		return label + " · " + cancelTurnHint
 	}
+	switch {
+	case s.cancelRequested == s.turnRunID:
+		label += " · " + cancellingTurnTag
+	case !s.cancelUnsupported:
+		label += " · " + cancelTurnHint
+	}
+	// Enter steers while a turn is open, so say how to queue instead.
+	return label + " · " + queueTurnHint
+}
+
+// steerTarget returns the run_id of the open turn a typed message would steer,
+// or "" when there is none (no open turn, or its RunStarted carried no id).
+// Like claimTurnCancel it reads only what the stream set, never a SendInput's
+// run_id, which may name a turn queued behind the running one.
+func (s *thinkingState) steerTarget() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.turnRunning {
+		return ""
+	}
+	return s.turnRunID
 }
 
 // isTurnRunning reports whether a run is currently open — used by the input
@@ -6196,6 +6213,9 @@ type attachState struct {
 type largePasteConfirmation struct {
 	text  string
 	lines int
+	// queue is set when the paste was submitted with Tab: it goes to the next
+	// turn rather than steering the one running.
+	queue bool
 }
 
 type largePasteDecision int
@@ -6283,9 +6303,9 @@ func (s *attachState) resetHITLSelection() {
 	s.mu.Unlock()
 }
 
-func (s *attachState) setLargePasteConfirmation(text string, lines int) {
+func (s *attachState) setLargePasteConfirmation(text string, lines int, queue bool) {
 	s.mu.Lock()
-	s.confirm = &largePasteConfirmation{text: text, lines: lines}
+	s.confirm = &largePasteConfirmation{text: text, lines: lines, queue: queue}
 	s.mu.Unlock()
 }
 
@@ -7696,7 +7716,7 @@ func handleAttachByte(c *CmdConfig, svc do.HostedAgentsService, sessionID string
 			state.display.echo([]byte{b, '\r', '\n'})
 			state.takeLargePasteConfirmation()
 			if detach := state.call(func() bool {
-				return processAttachLine(c, svc, sessionID, confirm.text, state, nil, thinking)
+				return dispatchAttachLine(c, svc, sessionID, confirm.text, state, nil, thinking, confirm.queue)
 			}); detach {
 				return true, nil
 			}
@@ -7710,7 +7730,7 @@ func handleAttachByte(c *CmdConfig, svc do.HostedAgentsService, sessionID string
 			// and have to reach the session in the pasted order.
 			if detach := state.call(func() bool {
 				for _, part := range parts {
-					if processAttachLine(c, svc, sessionID, part, state, nil, thinking) {
+					if dispatchAttachLine(c, svc, sessionID, part, state, nil, thinking, confirm.queue) {
 						return true
 					}
 				}
@@ -7806,26 +7826,8 @@ func handleAttachByte(c *CmdConfig, svc do.HostedAgentsService, sessionID string
 	}
 
 	switch b {
-	case 0x0d, 0x0a: // Enter
-		state.mu.Lock()
-		visual := displayInputBuffer(state.lineBuf)
-		state.mu.Unlock()
-		line := readSubmittedInput(state)
-		echoAttachSubmitNewline(state.display, visual)
-		if line != "" {
-			if n, ok := needsLargePasteConfirmation(line); ok {
-				state.setLargePasteConfirmation(line, n)
-				state.display.redraw()
-				return false, nil
-			}
-			if detach := state.call(func() bool {
-				return processAttachLine(c, svc, sessionID, line, state, warmup, thinking)
-			}); detach {
-				return true, nil
-			}
-		}
-		state.display.redraw()
-		return false, nil
+	case 0x0d, 0x0a: // Enter: steers the running turn, or starts the next one
+		return submitAttachBuffer(c, svc, sessionID, state, warmup, thinking, false), nil
 	case 0x7f, 0x08: // Backspace / DEL
 		state.mu.Lock()
 		atEnd := state.cursor == len(state.lineBuf)
@@ -7857,7 +7859,13 @@ func handleAttachByte(c *CmdConfig, svc do.HostedAgentsService, sessionID string
 		return true, nil
 	case 0x04: // Ctrl-D on non-empty line: forward delete handled above
 		return false, nil
-	case 0x09: // Tab: autocomplete the "/" command verb (arguments aren't completed)
+	case 0x09:
+		// Tab queues a typed message for the next turn instead of steering
+		// the running one. With no turn running, or on a "/" command, it
+		// autocompletes the command verb (arguments aren't completed).
+		if tabQueuesAttachInput(state, thinking) {
+			return submitAttachBuffer(c, svc, sessionID, state, warmup, thinking, true), nil
+		}
 		completeAttachSlashCommand(c, state)
 		return false, nil
 	default:
@@ -7946,10 +7954,55 @@ func completeAttachSlashCommand(c *CmdConfig, state *attachState) {
 	}
 }
 
-// processAttachLine dispatches an Enter-submitted line: HITL word shortcut,
-// slash command, or SendInput. Returns detach=true when the session can no
-// longer accept input (terminal run) and the loop should exit.
+// submitAttachBuffer takes the typed line off the prompt and dispatches it:
+// queue is true for Tab (next turn), false for Enter (steer the running turn
+// if there is one). Returns true when the attach should end.
+func submitAttachBuffer(c *CmdConfig, svc do.HostedAgentsService, sessionID string, state *attachState, warmup *warmupState, thinking *thinkingState, queue bool) (stop bool) {
+	state.mu.Lock()
+	visual := displayInputBuffer(state.lineBuf)
+	state.mu.Unlock()
+	line := readSubmittedInput(state)
+	echoAttachSubmitNewline(state.display, visual)
+	if line != "" {
+		if n, ok := needsLargePasteConfirmation(line); ok {
+			state.setLargePasteConfirmation(line, n, queue)
+			state.display.redraw()
+			return false
+		}
+		if detach := state.call(func() bool {
+			return dispatchAttachLine(c, svc, sessionID, line, state, warmup, thinking, queue)
+		}); detach {
+			return true
+		}
+	}
+	state.display.redraw()
+	return false
+}
+
+// tabQueuesAttachInput reports whether Tab should queue the typed message
+// rather than complete a slash command: a turn is running, so Enter would
+// steer it, and there is a message (not a command) to send.
+func tabQueuesAttachInput(state *attachState, thinking *thinkingState) bool {
+	if thinking == nil || thinking.steerTarget() == "" {
+		return false
+	}
+	state.mu.Lock()
+	line := strings.TrimSpace(string(state.lineBuf))
+	state.mu.Unlock()
+	return line != "" && !strings.HasPrefix(line, "/")
+}
+
+// processAttachLine dispatches an Enter-submitted line. See dispatchAttachLine.
 func processAttachLine(c *CmdConfig, svc do.HostedAgentsService, sessionID, line string, state *attachState, warmup *warmupState, thinking *thinkingState) (detach bool) {
+	return dispatchAttachLine(c, svc, sessionID, line, state, warmup, thinking, false)
+}
+
+// dispatchAttachLine dispatches a submitted line: HITL word shortcut, slash
+// command, a steer of the running turn, or SendInput. A message goes to the
+// running turn as a steer unless queue is set (Tab) or no turn is running, in
+// which case it is sent as the next turn. Returns detach=true when the session
+// can no longer accept input (terminal run) and the loop should exit.
+func dispatchAttachLine(c *CmdConfig, svc do.HostedAgentsService, sessionID, line string, state *attachState, warmup *warmupState, thinking *thinkingState, queue bool) (detach bool) {
 	if outcome, ok := hitlLetterShortcut(line); ok {
 		if id := state.pending.get(); id != "" {
 			if err := svc.ResolveHITL(sessionID, id, &godo.HostedAgentResolveHITLRequest{
@@ -7974,6 +8027,11 @@ func processAttachLine(c *CmdConfig, svc do.HostedAgentsService, sessionID, line
 		}
 		return false
 	}
+	if !queue && thinking != nil {
+		if runID := thinking.steerTarget(); runID != "" {
+			return steerAttachLine(c, svc, sessionID, runID, line, state)
+		}
+	}
 	if _, err := svc.SendInput(sessionID, &godo.HostedAgentSendInputRequest{Text: line}); err != nil {
 		if isRunTerminalErr(err) {
 			printSessionEndedNotice(c.Out, state.sessionRef)
@@ -7995,6 +8053,44 @@ func processAttachLine(c *CmdConfig, svc do.HostedAgentsService, sessionID, line
 		warmup.markInputQueued()
 	}
 	printAttachSendAck(c.Out, warmup, thinking)
+	return false
+}
+
+// steerAttachLine sends line into the running turn runID. A steer that lands
+// prints nothing here: where it landed arrives as run.steered and renders from
+// the stream. A steer that was not sent gives the message back, so Enter sends
+// it as the next turn (or Tab queues it) without retyping. NO_TURN is not
+// resent automatically.
+func steerAttachLine(c *CmdConfig, svc do.HostedAgentsService, sessionID, runID, line string, state *attachState) (detach bool) {
+	res, err := svc.SteerTurn(sessionID, runID, line)
+	if err != nil {
+		if isRunTerminalErr(err) {
+			printSessionEndedNotice(c.Out, state.sessionRef)
+			return true
+		}
+		if prepayBlockedErr(err) {
+			printPrepayBlocked(c, state, err)
+			restoreInput(state, line)
+			return false
+		}
+		fmt.Fprintf(c.Out, "steer failed: %v\n", beautifyAgentError(err))
+		fmt.Fprintln(c.Out, colorize("Your message was not sent. Tab queues it for the next turn.", colMuted))
+		restoreInput(state, line)
+		return false
+	}
+	state.clearPrepayBlocked()
+	switch res.Outcome {
+	case do.HostedAgentSteerTurnSteered:
+	case do.HostedAgentSteerTurnNoTurn:
+		fmt.Fprintln(c.Out, colorize(fmt.Sprintf("Run %s had already ended, so your message was not sent. Press Enter to send it as a new prompt.", runID), colMuted))
+		restoreInput(state, line)
+	case do.HostedAgentSteerTurnUnsupported:
+		fmt.Fprintln(c.Out, colorize("This agent can't be steered mid-turn, so your message was not sent. Tab queues it for the next turn.", colMuted))
+		restoreInput(state, line)
+	default:
+		fmt.Fprintf(c.Out, "steer failed: unexpected outcome %q\n", res.Outcome)
+		restoreInput(state, line)
+	}
 	return false
 }
 
@@ -8706,6 +8802,57 @@ func renderEvent(w io.Writer, ev godo.HostedAgentEvent) {
 		fmt.Fprintf(w, "\n%s\n", colorize("• sandbox allocated", colMuted))
 	case godo.HostedAgentEventKindRunSandboxReleased:
 		fmt.Fprintf(w, "\n%s\n", colorize("• sandbox released", colMuted))
+	case hostedAgentEventKindRunSteered:
+		var p runSteeredPayload
+		if err := json.Unmarshal(ev.Payload, &p); err == nil {
+			fmt.Fprintf(w, "\n%s\n", colorize(p.line(ev.RunID), colMuted))
+		}
+	}
+}
+
+// hostedAgentEventKindRunSteered is run.steered, which godo does not name yet.
+// The envelope's run_id is always the turn the steer was aimed at.
+const hostedAgentEventKindRunSteered godo.HostedAgentEventKind = "run.steered"
+
+// Values of run.steered's data.outcome (RunSteeredOutcome).
+const (
+	runSteeredDelivered = 1
+	runSteeredNewTurn   = 2
+	runSteeredDropped   = 3
+)
+
+// runSteeredPayload is run.steered's data. RunID is the turn that carries the
+// steer: the aimed-at turn, the new turn, or empty for a drop.
+type runSteeredPayload struct {
+	Outcome int32     `json:"outcome"`
+	RunID   string    `json:"run_id,omitempty"`
+	Text    string    `json:"text"`
+	Actor   *runActor `json:"actor,omitempty"`
+}
+
+// maxSteerEchoRunes caps the steer text echoed in the transcript, which only
+// has to say which message this was: the user typed it, and it is above.
+const maxSteerEchoRunes = 80
+
+// line renders where a steer landed, for the turn aimedAt.
+func (p runSteeredPayload) line(aimedAt string) string {
+	text := strings.Join(strings.Fields(p.Text), " ")
+	if r := []rune(text); len(r) > maxSteerEchoRunes {
+		text = string(r[:maxSteerEchoRunes-1]) + "…"
+	}
+	by := ""
+	if who := p.Actor.label(); who != "" {
+		by = " by " + who
+	}
+	switch p.Outcome {
+	case runSteeredDelivered:
+		return fmt.Sprintf("↳ steered%s: %q", by, text)
+	case runSteeredNewTurn:
+		return fmt.Sprintf("↳ steer%s arrived after run %s ended; it runs as the next turn: %q", by, aimedAt, text)
+	case runSteeredDropped:
+		return fmt.Sprintf("↳ steer%s dropped: run %s was cancelled first: %q", by, aimedAt, text)
+	default:
+		return fmt.Sprintf("↳ steer%s: %q", by, text)
 	}
 }
 
