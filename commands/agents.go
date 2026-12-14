@@ -6187,6 +6187,7 @@ type attachState struct {
 	cursor     int // byte index into lineBuf (ASCII-only input today)
 	hitlSel    int // highlighted HITL menu option: 0 approve, 1 reject, 2 defer
 	escSeq     []byte
+	escAt      time.Time // when escSeq's leading ESC arrived; see loneEscTimeout
 	pasting    bool
 	confirm    *largePasteConfirmation
 	// form drives a schema-bearing MCP elicitation's field-by-field prompt.
@@ -6559,13 +6560,30 @@ func (s *attachState) cancelInputLine() bool {
 	return true
 }
 
-// handlePendingEscTimeout treats a lone ESC (no follow-up within ~50ms) as
-// cancel-input, matching common terminal/readline behavior. With nothing to
-// clear it cancels the open turn instead, so a draft is never lost to a
-// cancel and a second Esc stops the turn. Not while an approval is pending:
-// that prompt has its own reject, and a cancel would strand the request.
+// loneEscTimeout is how long an ESC must wait with no follow-up byte before it
+// counts as the Esc key rather than the start of an escape sequence. It is
+// generous because a lone Esc on an empty prompt cancels the running turn:
+// a bracketed paste opens with ESC [200~, and a terminal or a loaded machine
+// can deliver that ESC on its own, a few tens of milliseconds ahead of the
+// rest. Read as a keypress, the paste would cancel the turn it was meant to
+// steer, and then go out as a new turn.
+const loneEscTimeout = 250 * time.Millisecond
+
+// escClock is the time source for loneEscTimeout; tests replace it.
+var escClock = time.Now
+
+// handlePendingEscTimeout treats a lone ESC (no follow-up within
+// loneEscTimeout) as cancel-input, matching common terminal/readline behavior.
+// With nothing to clear it cancels the open turn instead, so a draft is never
+// lost to a cancel and a second Esc stops the turn. Not while an approval is
+// pending: that prompt has its own reject, and a cancel would strand the
+// request. Not during a bracketed paste either, whose own ESC bytes belong to
+// the paste.
 func (s *attachState) handlePendingEscTimeout() bool {
-	if len(s.escSeq) != 1 || s.escSeq[0] != 0x1b {
+	if s.pasting || len(s.escSeq) != 1 || s.escSeq[0] != 0x1b {
+		return false
+	}
+	if !s.escAt.IsZero() && escClock().Sub(s.escAt) < loneEscTimeout {
 		return false
 	}
 	s.escSeq = nil
@@ -6795,6 +6813,7 @@ func handleAttachEscapeSequence(b byte, state *attachState) bool {
 			return false
 		}
 		state.escSeq = []byte{b}
+		state.escAt = escClock()
 		return true
 	}
 
@@ -7036,6 +7055,11 @@ type promptDisplay struct {
 	// midLine: cursor is at the end of a previous tokenless write. Next
 	// Write must not clear-line, next echo must not paint to that line.
 	midLine bool
+	// pinned: while midLine, the prompt and what the user is typing are painted
+	// on the rows below the stream, with the cursor left at the stream's end.
+	// Without it a reply that is still streaming hides every keystroke — which
+	// is exactly when a user types a steer. See pinPromptLocked.
+	pinned bool
 	// warmupStatusLines reserves status rows above the prompt while the warm-up
 	// banner is active (spinner + optional grey phase + optional queued notice).
 	warmupStatusLines  int
@@ -7134,6 +7158,13 @@ func (p *promptDisplay) replaceStreamed(raw, replacement string) {
 		return
 	}
 
+	p.unpinPromptLocked()
+	defer func() {
+		if p.midLine {
+			p.pinPromptLocked()
+		}
+	}()
+
 	cols := p.columnsLocked()
 
 	// A newline inside the draft may have painted the prompt under the cursor;
@@ -7191,6 +7222,48 @@ func (p *promptDisplay) appendClearPromptRows(b *strings.Builder) {
 	p.promptRows = 0
 }
 
+// pinPromptLocked paints the prompt and the typed line under an open stream
+// line (midLine) and puts the cursor back at the stream's end, so the next
+// token continues where the last one stopped. It paints only when there is
+// something typed: an empty prompt under every streaming reply would be noise.
+//
+// Row by row: line feeds (raw mode, so no carriage return) make sure the rows
+// exist, scrolling the screen if the stream is on the bottom row, and the
+// cursor climbs back to the same column; DECSC saves that spot; the prompt
+// goes on the next row with everything below it erased; DECRC returns.
+func (p *promptDisplay) pinPromptLocked() {
+	p.unpinPromptLocked()
+	if !p.raw || !p.midLine || p.freezeLine || p.lineBuf == nil {
+		return
+	}
+	line := p.lineBuf()
+	if line == "" {
+		return
+	}
+	prompt := p.prompt()
+	rows := promptRowCount(prompt, line, p.columnsLocked())
+	var b strings.Builder
+	b.WriteString(strings.Repeat("\n", rows))
+	fmt.Fprintf(&b, "\x1b[%dA", rows)
+	b.WriteString("\x1b7\r\n\x1b[J")
+	b.WriteString(prompt)
+	b.WriteString(line)
+	b.WriteString("\x1b8")
+	io.WriteString(p.out, b.String())
+	p.pinned = true
+}
+
+// unpinPromptLocked erases a pinned prompt, leaving the cursor at the stream's
+// end as if it had never been painted. Every write that can happen mid-stream
+// calls it first, so stream text never lands on top of the pinned rows.
+func (p *promptDisplay) unpinPromptLocked() {
+	if !p.pinned {
+		return
+	}
+	p.pinned = false
+	io.WriteString(p.out, "\x1b7\r\n\x1b[J\x1b8")
+}
+
 func (p *promptDisplay) Write(b []byte) (int, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -7200,6 +7273,12 @@ func (p *promptDisplay) Write(b []byte) (int, error) {
 	if len(b) == 0 {
 		return 0, nil
 	}
+	p.unpinPromptLocked()
+	defer func() {
+		if p.midLine {
+			p.pinPromptLocked()
+		}
+	}()
 
 	startsWithNL := b[0] == '\n'
 	endsWithNL := b[len(b)-1] == '\n'
@@ -7267,13 +7346,14 @@ func (p *promptDisplay) paintPromptLocked(clear bool) {
 	}
 }
 
-// echo writes a single keystroke for user feedback. Silent mid-stream so
-// chars don't land on the agent's line; lineBuf still captures them and they
-// reappear on the next prompt redraw.
+// echo writes a single keystroke for user feedback. Mid-stream the keystroke
+// must not land on the agent's line, so the pinned prompt below the stream is
+// repainted from lineBuf instead (it already holds the key).
 func (p *promptDisplay) echo(b []byte) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.raw && p.midLine {
+		p.pinPromptLocked()
 		return
 	}
 	p.out.Write(b)
@@ -7288,6 +7368,15 @@ func (p *promptDisplay) finishInputLine(visual string) {
 	defer p.mu.Unlock()
 	if !p.raw {
 		fmt.Fprint(p.out, "\r\n")
+		return
+	}
+	if p.midLine {
+		// Sent while a reply is still streaming (a steer, or Tab to queue):
+		// drop the pinned prompt and leave the stream alone. Clearing the
+		// cursor's row here would wipe the reply's current line, and
+		// committing the text mid-reply would split it; run.steered or the
+		// queued notice says where the message went.
+		p.unpinPromptLocked()
 		return
 	}
 	if p.warmupStatusLines > 0 {
@@ -7315,8 +7404,12 @@ func (p *promptDisplay) redraw() {
 		return
 	}
 	if p.midLine {
-		fmt.Fprint(p.out, "\r\n")
-		p.midLine = false
+		// Under a reply that is still streaming, the prompt is repainted below
+		// it (or erased, once the line is empty) rather than breaking the
+		// reply's line: the next event line or the reply's own end brings the
+		// regular prompt back.
+		p.pinPromptLocked()
+		return
 	}
 	if p.warmupStatusLines > 0 {
 		p.warmupPaintLocked()
@@ -7334,6 +7427,7 @@ func (p *promptDisplay) spinnerInit(frame, label string) {
 	if !p.raw {
 		return
 	}
+	p.unpinPromptLocked()
 	if p.midLine {
 		fmt.Fprint(p.out, "\r\n")
 		p.midLine = false
@@ -7394,6 +7488,7 @@ func (p *promptDisplay) warmupInit(frame, label string) {
 	if !p.raw {
 		return
 	}
+	p.unpinPromptLocked()
 	if p.midLine {
 		fmt.Fprint(p.out, "\r\n")
 		p.midLine = false
@@ -7439,6 +7534,7 @@ func (p *promptDisplay) warmupSetQueued(text string) {
 // Each new row is claimed by pushing the prompt down one line; the block itself
 // is painted afterwards by warmupPaintLocked, which clears every row it touches.
 func (p *promptDisplay) warmupEnsureRowsLocked() {
+	p.unpinPromptLocked()
 	for p.warmupStatusLines < len(p.warmupBlockLinesLocked()) {
 		if p.midLine {
 			fmt.Fprint(p.out, "\r\n")
@@ -7572,6 +7668,7 @@ func (p *promptDisplay) warmupStopLocked() {
 	if !p.raw || p.warmupStatusLines == 0 {
 		return
 	}
+	p.unpinPromptLocked()
 	if p.midLine {
 		fmt.Fprint(p.out, "\r\n")
 		p.midLine = false
