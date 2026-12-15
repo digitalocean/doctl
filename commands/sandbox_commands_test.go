@@ -146,10 +146,28 @@ func TestSandboxCommandRun(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		var out bytes.Buffer
 		config.Out = &out
+		config.Args = []string{testSandboxID, "bash", "-c", "sleep 600"}
+		config.Doit.Set(config.NS, doctl.ArgSandboxCwd, "/workspace")
+		config.Doit.Set(config.NS, doctl.ArgSandboxEnv, []string{"A=b"})
+		config.Doit.Set(config.NS, doctl.ArgSandboxTimeout, 0)
+		tm.sandboxes.EXPECT().StartCommand(testSandboxID, &godo.SandboxCommandStartRequest{
+			Cmd: "bash", Args: []string{"-c", "sleep 600"}, Cwd: "/workspace", EnvVars: map[string]string{"A": "b"},
+		}).Return(int64(42), nil)
+
+		require.NoError(t, RunSandboxCommandRun(config))
+		assert.Equal(t, "42\n", out.String())
+	})
+}
+
+func TestSandboxCommandRunWait(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		var out bytes.Buffer
+		config.Out = &out
 		config.Args = []string{testSandboxID, "ls", "-la"}
 		config.Doit.Set(config.NS, doctl.ArgSandboxCwd, "/workspace")
 		config.Doit.Set(config.NS, doctl.ArgSandboxEnv, []string{"A=b"})
 		config.Doit.Set(config.NS, doctl.ArgSandboxTimeout, 30)
+		config.Doit.Set(config.NS, doctl.ArgCommandWait, true)
 		tm.sandboxes.EXPECT().StartCommandWait(gomock.Any(), testSandboxID, &godo.SandboxCommandStartRequest{
 			Cmd: "ls", Args: []string{"-la"}, Cwd: "/workspace", EnvVars: map[string]string{"A": "b"}, TimeoutSeconds: 30,
 		}).Return(&godo.SandboxCommandResult{Stdout: []byte("hi\n")}, nil)
@@ -180,10 +198,14 @@ func TestSandboxCommandRunValidation(t *testing.T) {
 		assert.Error(t, RunSandboxCommandRun(config))
 
 		config.Args = []string{testSandboxID, "ls"}
-		for _, v := range []int{-1, 901} {
-			config.Doit.Set(config.NS, doctl.ArgSandboxTimeout, v)
-			assert.ErrorContains(t, RunSandboxCommandRun(config), "invalid --timeout")
-		}
+		config.Doit.Set(config.NS, doctl.ArgSandboxTimeout, -1)
+		assert.ErrorContains(t, RunSandboxCommandRun(config), "invalid --timeout")
+
+		config.Doit.Set(config.NS, doctl.ArgCommandWait, true)
+		config.Doit.Set(config.NS, doctl.ArgSandboxTimeout, 901)
+		assert.ErrorContains(t, RunSandboxCommandRun(config), "invalid --timeout")
+
+		config.Doit.Set(config.NS, doctl.ArgCommandWait, false)
 		config.Doit.Set(config.NS, doctl.ArgSandboxTimeout, 0)
 		config.Doit.Set(config.NS, doctl.ArgSandboxEnv, []string{"bad"})
 		assert.Error(t, RunSandboxCommandRun(config))
@@ -193,6 +215,7 @@ func TestSandboxCommandRunValidation(t *testing.T) {
 func TestSandboxCommandRunUnsupportedHint(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		config.Args = []string{testSandboxID, "ls"}
+		config.Doit.Set(config.NS, doctl.ArgCommandWait, true)
 		tm.sandboxes.EXPECT().StartCommandWait(gomock.Any(), testSandboxID, gomock.Any()).
 			Return(nil, errors.New("400 wait=true is unavailable for this sandbox; upgrade the guest image and ensure the data plane supports wait"))
 		err := RunSandboxCommandRun(config)
@@ -211,7 +234,7 @@ func TestSandboxCommandRunFlags(t *testing.T) {
 		for _, c := range sub.Commands() {
 			if c.Name() == "run" {
 				assert.Equal(t, []string{"r"}, c.Aliases)
-				for _, f := range []string{"cwd", "env", "timeout"} {
+				for _, f := range []string{"cwd", "env", "timeout", "wait"} {
 					assert.NotNil(t, c.Flags().Lookup(f), f)
 				}
 				return

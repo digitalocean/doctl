@@ -616,11 +616,13 @@ doctl sandbox exec <sandbox-id> -- bash -lc 'echo hello'
 cat data.txt | doctl sandbox exec <sandbox-id> --stdin -- wc -l
 doctl sandbox exec <sandbox-id> --cwd /workspace --env KEY=value --timeout 60 -- ./run.sh
 ```
-* List the running commands, attach to one, or stop one (`--signal term` is the default, `--signal kill` forces it):
+* Start a background command (prints its pid; the process keeps running), list running commands, attach to one, or stop one (`--signal term` is the default, `--signal kill` forces it). Add `--wait` to block until exit and print buffered output instead of the pid:
 ```
+doctl sandbox command run <sandbox-id> -- bash -c 'sleep 600'
 doctl sandbox command list <sandbox-id>
 doctl sandbox command attach <sandbox-id> <pid>
 doctl sandbox command kill <sandbox-id> <pid> --signal kill
+doctl sandbox command run <sandbox-id> --wait -- ls -la
 ```
 
 * Build and manage custom templates. A template is an OCI image rebased onto a base template (`coding-base` by default); `--wait` waits for the asynchronous build, and a failed build is reported with its error:

@@ -39,26 +39,32 @@ func addSandboxCommandCmds(parent *Command) {
 			Use:     "command",
 			Aliases: []string{"commands", "cmd"},
 			Short:   "Manage the commands running in a sandbox",
-			Long: "The subcommands of `doctl sandbox command` run, list, attach to and stop the commands in a sandbox. " +
-				"`run` starts a command, waits for it to exit in a single request and returns its output and exit code. " +
-				"For interactive or long-running commands, use `doctl sandbox exec`.",
+			Long: "The subcommands of `doctl sandbox command` start, list, attach to and stop background commands in a sandbox. " +
+				"`run` starts a command and returns its process ID; the process keeps running. " +
+				"Use `list`, `attach` and `kill` to manage it. For a one-shot streamed command, use `doctl sandbox exec`. " +
+				"Add `--wait` to `run` to block until the command exits and print its buffered output instead.",
 		},
 	}
 	parent.AddCommand(cmd)
 
 	cmdRun := CmdBuilder(cmd, RunSandboxCommandRun, "run <sandbox-id> -- <cmd> [args...]",
-		"Run a command and wait for its output",
-		"Runs a command in a sandbox, waits for it to exit in a single request, then prints its standard output to standard output and its standard error to standard error. "+
-			"Exits with a non-zero status when the command does. The output is buffered, so it appears when the command exits; the API may truncate very large output. "+
+		"Start a background command",
+		"Starts a command in a sandbox and prints its process ID. The process keeps running after doctl returns; "+
+			"use `doctl sandbox command list`, `attach` and `kill` to manage it. "+
 			"The command is an executable, not a shell string: use `-- bash -lc \"...\"` for a shell. "+
-			"This needs a sandbox image that supports waiting; otherwise use `doctl sandbox exec`.",
+			"Add `--wait` to block until the command exits in a single request and print its buffered standard output and standard error "+
+			"(exits non-zero when the command does; the API may truncate very large output; needs a sandbox image that supports waiting). "+
+			"For interactive or streaming one-shot commands, use `doctl sandbox exec`.",
 		Writer, aliasOpt("r"))
 	AddStringFlag(cmdRun, doctl.ArgSandboxCwd, "", "", "The working directory of the command")
 	AddStringArrayFlag(cmdRun, doctl.ArgSandboxEnv, "", nil,
 		"An environment variable for the command, as KEY=VALUE. Repeat the flag for more than one")
 	AddIntFlag(cmdRun, doctl.ArgSandboxTimeout, "", 0,
-		"Kill the command after this many seconds, from 1 to 900. Zero uses the API default of 60 seconds")
-	cmdRun.Example = "The following example runs ls in /workspace: doctl sandbox command run 01a0ef1a-d873-793d-ae6a-5dd6239be62a --cwd /workspace -- ls -la"
+		"Kill the command after this many seconds. Zero means no timeout when starting in the background; with `--wait`, zero uses the API default of 60 seconds (max 900)")
+	AddBoolFlag(cmdRun, doctl.ArgCommandWait, "", false,
+		"Wait for the command to exit and print its buffered output instead of returning the process ID")
+	cmdRun.Example = "The following example starts a long-running command: doctl sandbox command run 01a0ef1a-d873-793d-ae6a-5dd6239be62a -- bash -c 'sleep 600'\n\n" +
+		"The following example waits for ls and prints its output: doctl sandbox command run 01a0ef1a-d873-793d-ae6a-5dd6239be62a --wait --cwd /workspace -- ls -la"
 
 	cmdList := CmdBuilder(cmd, RunSandboxCommandList, "list <sandbox-id>",
 		"List the commands running in a sandbox",
@@ -202,8 +208,9 @@ func streamSandboxCommand(ctx context.Context, svc do.SandboxesService, id strin
 // cannot serve wait=true.
 const sandboxWaitUnsupportedText = "wait=true is unavailable for this sandbox"
 
-// RunSandboxCommandRun starts a command with wait=true, prints its output and
-// returns an error carrying its exit code when it is non-zero.
+// RunSandboxCommandRun starts a background command and prints its pid. With
+// --wait it uses wait=true, prints buffered output and returns an error
+// carrying a non-zero exit code.
 func RunSandboxCommandRun(c *CmdConfig) error {
 	if len(c.Args) < 2 {
 		return doctl.NewMissingArgsErr(c.NS)
@@ -224,8 +231,15 @@ func RunSandboxCommandRun(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
-	if timeout < 0 || timeout > godo.SandboxCommandWaitMaxTimeoutSeconds {
-		return fmt.Errorf("invalid --timeout %d: expected 0 to %d seconds (0 uses the API default of %d)",
+	wait, err := c.Doit.GetBool(c.NS, doctl.ArgCommandWait)
+	if err != nil {
+		return err
+	}
+	if timeout < 0 {
+		return fmt.Errorf("invalid --timeout %d: expected a non-negative number of seconds", timeout)
+	}
+	if wait && timeout > godo.SandboxCommandWaitMaxTimeoutSeconds {
+		return fmt.Errorf("invalid --timeout %d: expected 0 to %d seconds with --wait (0 uses the API default of %d)",
 			timeout, godo.SandboxCommandWaitMaxTimeoutSeconds, godo.SandboxCommandWaitDefaultTimeoutSeconds)
 	}
 
@@ -237,6 +251,15 @@ func RunSandboxCommandRun(c *CmdConfig) error {
 	}
 	if len(env) > 0 {
 		req.EnvVars = env
+	}
+
+	if !wait {
+		pid, err := c.Sandboxes().StartCommand(c.Args[0], req)
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintln(c.Out, pid)
+		return err
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
