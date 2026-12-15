@@ -213,6 +213,10 @@ type HostedAgentsService interface {
 	ForkSession(context.Context, string, *HostedAgentForkSessionRequest) (*HostedAgentForkSessionResponse, *Response, error)
 	RollbackToCheckpoint(context.Context, string, string) (*HostedAgentSession, *Response, error)
 
+	// Session upgrade (swap the session's workload to another config's template).
+	UpgradeSession(context.Context, string, *HostedAgentSessionUpgradeRequest) (*HostedAgentSessionUpgrade, *Response, error)
+	GetSessionUpgrade(context.Context, string, string) (*HostedAgentSessionUpgrade, *Response, error)
+
 	// Persistent workspaces (separate sets of files that outlive sessions, attached to a
 	// session at create time). Routes live under /v2/harness-runtime/workspaces. These are
 	// distinct from the session /workspace file transfer APIs above.
