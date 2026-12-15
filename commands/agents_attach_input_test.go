@@ -180,6 +180,15 @@ func screenAfter(out string, cols int) []string {
 			rows = append(rows, nil)
 		}
 	}
+	// Like a real terminal (xterm, iTerm2, Terminal.app), a character in the
+	// last column leaves the cursor there with a wrap pending, and anything
+	// that moves or restores the cursor forgets the pending wrap: the cursor
+	// stays on the last column, and the next character overwrites it.
+	forgetWrap := func() {
+		if x >= cols {
+			x = cols - 1
+		}
+	}
 	put := func(r rune) {
 		if x >= cols {
 			y, x = y+1, 0
@@ -197,6 +206,7 @@ func screenAfter(out string, cols int) []string {
 		case '\r':
 			x = 0
 		case '\n':
+			forgetWrap()
 			y++
 			ensure()
 		case 0x1b:
@@ -207,6 +217,7 @@ func screenAfter(out string, cols int) []string {
 			}
 			if i+1 < len(s) && s[i+1] == '8' {
 				y, x = sy, sx
+				forgetWrap()
 				i++
 				continue
 			}
@@ -221,6 +232,7 @@ func screenAfter(out string, cols int) []string {
 			}
 			switch s[j] {
 			case 'A':
+				forgetWrap()
 				y -= n
 				if y < 0 {
 					y = 0
@@ -526,4 +538,31 @@ func TestAttachDisplay_NoFollowUpHintOnTheApprovalMenu(t *testing.T) {
 	state.display.redraw()
 	assert.Equal(t, strings.TrimSpace(attachPlainPrompt)+" "+attachFollowUpHint, last(screenAfter(out.String(), 120)),
 		"back once the approval is answered and the turn is still running")
+}
+
+// A chunk of a long reply that ends exactly in the last column, while a
+// prompt is pinned under the reply (text typed mid-reply, a held notice).
+// Pinning saves and restores the cursor, which makes a real terminal forget
+// the pending wrap, so the next chunk's first character overwrote the last
+// one: "thousands of years" showed as "thousands o years".
+func TestAttachDisplay_ChunkEndingAtTheRightEdgeKeepsItsLastCharacter(t *testing.T) {
+	state, out := draftDisplay(t, 20, 50)
+	state.display.lineBuf = func() string { return "make it" }
+	state.display.streamDraft("for thousands of") // 16 columns
+	state.display.streamDraft(" ye")              // ends on column 19
+	state.display.streamDraft("a")                // column 20: the last one
+	state.display.streamDraft("rs ago.")
+
+	// The steered header takes the first two 20-column rows.
+	screen := screenAfter(out.String(), 20)
+	assert.Equal(t, []string{"for thousands of yea", "rs ago."}, screen[2:4])
+
+	// A newline right after the edge is the wrap itself, not an extra row.
+	state2, out2 := draftDisplay(t, 20, 50)
+	state2.display.lineBuf = func() string { return "make it" }
+	state2.display.streamDraft("exactly twenty chars")
+	state2.display.streamDraft("\nnext line")
+	screen2 := screenAfter(out2.String(), 20)
+	assert.Equal(t, []string{"exactly twenty chars", "next line"}, screen2[2:4])
+	assert.Equal(t, 2, state2.display.draftRows)
 }

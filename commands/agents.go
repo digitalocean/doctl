@@ -7217,6 +7217,9 @@ type promptDisplay struct {
 	draftRows   int
 	draftCol    int
 	draftSealed bool
+	// draftEdgeWrapped: the last chunk ended in the last column and its row
+	// was ended for it, so a newline that follows must not add another row.
+	draftEdgeWrapped bool
 	// held keeps notices ("\r\n" lines) printed while a draft too tall to
 	// redraw streams. They show in the pinned rows under the draft and print
 	// for good once it ends, instead of splitting the reply mid-sentence.
@@ -7265,6 +7268,12 @@ func (p *promptDisplay) rowsLocked() int {
 // right after the last column does not add a second row.
 func (p *promptDisplay) writeDraftTextLocked(s string) {
 	cols := p.columnsLocked()
+	if p.draftEdgeWrapped {
+		// The last chunk ended in the last column and the row was already
+		// ended for it: a newline now is that same line break, not a new row.
+		p.draftEdgeWrapped = false
+		s = strings.TrimPrefix(s, "\n")
+	}
 	for _, r := range s {
 		if r == '\n' {
 			p.draftRows++
@@ -7278,7 +7287,19 @@ func (p *promptDisplay) writeDraftTextLocked(s string) {
 		}
 		p.draftCol += w
 	}
-	io.WriteString(p.out, strings.ReplaceAll(s, "\n", "\r\n"))
+	out := strings.ReplaceAll(s, "\n", "\r\n")
+	if cols > 0 && p.draftCol >= cols {
+		// A chunk that ends exactly in the last column leaves the terminal
+		// with a wrap pending, and the cursor save and restore of the pinned
+		// prompt makes it forget that: the next chunk's first character
+		// would overwrite this one ("thousands o years"). End the row here
+		// instead, so the next chunk starts on a fresh row.
+		out += "\r\n"
+		p.draftRows++
+		p.draftCol = 0
+		p.draftEdgeWrapped = true
+	}
+	io.WriteString(p.out, out)
 }
 
 // eraseDraftLocked clears every row the draft occupies and leaves the cursor
@@ -7305,6 +7326,7 @@ func (p *promptDisplay) endDraftLocked() {
 	p.draftRows = 0
 	p.draftCol = 0
 	p.draftSealed = false
+	p.draftEdgeWrapped = false
 }
 
 // streamDraft draws a reply's live tokens. Unlike Write it adds nothing of
