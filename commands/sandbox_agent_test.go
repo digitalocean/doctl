@@ -49,6 +49,9 @@ func TestSandboxCreateAgentRefusals(t *testing.T) {
 		{"mount", map[string]any{doctl.ArgSandboxAgent: "opencode", doctl.ArgSandboxMount: []string{"path=/workspace/d;bucket=b;endpoint=https://e;access-key=a;secret-key=s"}}, "--mount cannot be used with an agent"},
 		{"bad permission", map[string]any{doctl.ArgSandboxAgent: "opencode", doctl.ArgAgentPermission: "maybe"}, "supported values: allow, ask, deny"},
 		{"secret also env", map[string]any{doctl.ArgSandboxAgent: "opencode", doctl.ArgSandboxAgentSecret: []string{"K=V"}, doctl.ArgSandboxEnv: []string{"K=1"}}, "both"},
+		{"crewai needs spec", map[string]any{doctl.ArgSandboxAgent: "crewai"}, "use --agent-spec"},
+		{"langgraph needs spec", map[string]any{doctl.ArgSandboxAgent: "langgraph"}, "use --agent-spec"},
+		{"cursor needs spec", map[string]any{doctl.ArgSandboxAgent: "cursor"}, "use --agent-spec"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

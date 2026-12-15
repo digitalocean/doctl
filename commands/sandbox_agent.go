@@ -35,7 +35,7 @@ const sandboxAgentCreateHelp = "With `--agent <harness>` (such as claude-code, o
 // and meaning follow `doctl harness-runtime create` where it has the same flag.
 func addSandboxAgentFlags(cmd *Command) {
 	AddStringFlag(cmd, doctl.ArgSandboxAgent, "", "",
-		"Run this coding agent in the sandbox: claude-code, opencode, codex, cursor, hermes, openhands, crewai, langgraph or codex-agentapi. Mutually exclusive with --agent-spec")
+		"Run this coding agent in the sandbox: opencode, claude-code, codex, codex-agentapi, openhands, hermes or minimax-code (same set as 'doctl harness-runtime create --harness'). For other agents such as crewai or langgraph, use --agent-spec. Mutually exclusive with --agent-spec")
 	AddStringFlag(cmd, doctl.ArgSandboxAgentSpec, "f", "",
 		`Path to an agent manifest in YAML or JSON, the same one 'doctl harness-runtime create' takes, or "-" for stdin. ${VAR} references are expanded from the environment. A key the sandbox create request has no field for is refused by name. Mutually exclusive with --agent`)
 	AddStringFlag(cmd, doctl.ArgInferenceModel, "", "",
@@ -93,6 +93,11 @@ func applySandboxAgent(c *CmdConfig, req *godo.SandboxCreateRequest) (bool, erro
 		return true, applySandboxAgentSpec(c, req, specPath)
 	}
 
+	harness, err = resolveSandboxAgentHarness(harness)
+	if err != nil {
+		return false, err
+	}
+
 	agent := &godo.SandboxAgent{Harness: harness}
 	if agent.Model, err = invocationString(c, doctl.ArgInferenceModel); err != nil {
 		return false, err
@@ -133,6 +138,19 @@ func applySandboxAgent(c *CmdConfig, req *godo.SandboxCreateRequest) (bool, erro
 		req.Template = sandboxAgentTemplatePrefix + harness
 	}
 	return true, nil
+}
+
+// resolveSandboxAgentHarness accepts the same harness names as
+// `doctl harness-runtime create --harness`. Anything else (crewai, langgraph,
+// cursor, …) needs a full manifest via --agent-spec.
+func resolveSandboxAgentHarness(harness string) (string, error) {
+	key := strings.ToLower(strings.TrimSpace(harness))
+	agent, ok := harnessAgentNames[key]
+	if !ok || agent == bareSandboxAgent {
+		return "", fmt.Errorf("unsupported --%s %q; supported values: opencode, claude-code, codex, codex-agentapi, openhands, hermes, minimax-code. For other agents, use --%s",
+			doctl.ArgSandboxAgent, harness, doctl.ArgSandboxAgentSpec)
+	}
+	return agent, nil
 }
 
 // applySandboxAgentSpec builds the request from a manifest, then lets the
