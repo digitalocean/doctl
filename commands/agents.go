@@ -7579,23 +7579,16 @@ func (p *promptDisplay) Write(b []byte) (int, error) {
 	if p.draftActive {
 		// Something printed while a reply streams — a queued-message notice, a
 		// failed steer. Stream events never get here: each flushes the draft
-		// first. Print it above the draft and redraw the draft below, so the
-		// draft stays one block that replaceStreamed can erase.
+		// first. Hold it: it is pinned under the draft while the reply streams
+		// and printed below the reply when it ends. Printed above the draft
+		// instead, it would be left at the top of the reply once the reply
+		// grows, far from the prompt and easy to miss; printed into the draft,
+		// it would split the reply mid-sentence.
 		text := strings.ReplaceAll(string(b), "\n", "\r\n")
 		if !strings.HasSuffix(text, "\r\n") {
 			text += "\r\n"
 		}
-		if p.draftMovableLocked() {
-			p.eraseDraftLocked()
-			io.WriteString(p.out, text)
-			p.draftRows, p.draftCol = 1, 0
-			p.writeDraftTextLocked(p.draft.String())
-		} else {
-			// Too tall to redraw: printing it here would split the reply, and
-			// the rest would stream on under it mid-sentence. Hold it; it is
-			// pinned under the draft now and printed when the draft ends.
-			p.held.WriteString(text)
-		}
+		p.held.WriteString(text)
 		p.midLine = true
 		return len(b), nil
 	}

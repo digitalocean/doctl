@@ -288,15 +288,21 @@ func TestAttachDisplay_ReplyDraftIsReplacedExactly(t *testing.T) {
 	assert.Equal(t, []string{`↳ steered: "windmills instead"`, "RENDERED ONE", "RENDERED TWO", strings.TrimSpace(state.promptString())}, screen)
 }
 
-func TestAttachDisplay_NoticeMidReplyGoesAboveTheDraft(t *testing.T) {
+// A notice while a short reply streams (Tab mid-reply) waits for the reply to
+// end and prints below it. Put above the draft, it was left at the top of the
+// reply once the reply grew, far from the prompt.
+func TestAttachDisplay_NoticeMidReplyPrintsBelowTheReply(t *testing.T) {
 	state, out := draftDisplay(t, 40, 50)
 	state.display.streamDraft("Windmills began as practical machines.\n\nIn the")
 	fmt.Fprintln(state.display, "Message queued")
+	pinned := screenAfter(out.String(), 40)
+	assert.Equal(t, []string{`↳ steered: "windmills instead"`, "Windmills began as practical machines.", "", "In the", "Message queued"}, pinned,
+		"shown under the reply, next to the prompt, while it streams")
 	state.display.streamDraft(" Netherlands.")
 	state.display.replaceStreamed("ignored", "RENDERED\n")
 
 	screen := screenAfter(out.String(), 40)
-	assert.Equal(t, []string{`↳ steered: "windmills instead"`, "Message queued", "RENDERED", strings.TrimSpace(state.promptString())}, screen)
+	assert.Equal(t, []string{`↳ steered: "windmills instead"`, "RENDERED", "Message queued", strings.TrimSpace(state.promptString())}, screen)
 }
 
 func TestAttachDisplay_DraftTallerThanTheScreenIsKept(t *testing.T) {
