@@ -18,6 +18,7 @@ import (
 	"errors"
 	"io"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/digitalocean/doctl/do"
@@ -127,7 +128,7 @@ func TestHandleAttachByte_SteerNotSentRestoresTheMessage(t *testing.T) {
 	}{
 		{"no turn", do.HostedAgentSteerTurnResult{Outcome: do.HostedAgentSteerTurnNoTurn, RunID: "run-1"}, nil, "Run run-1 had already ended"},
 		{"unsupported", do.HostedAgentSteerTurnResult{Outcome: do.HostedAgentSteerTurnUnsupported, RunID: "run-1"}, nil, "can't be steered"},
-		{"error", do.HostedAgentSteerTurnResult{}, errors.New("POST /steer: 403 turn steering is not enabled for this team"), "steer failed"},
+		{"error", do.HostedAgentSteerTurnResult{}, errors.New("POST /steer: 403 turn steering is not enabled for this team"), "Steer not sent: "},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -140,6 +141,10 @@ func TestHandleAttachByte_SteerNotSentRestoresTheMessage(t *testing.T) {
 				state := typeAndPress(t, config, tm.hostedAgents, runningTurn("run-1"), "use v2", 0x0d)
 
 				assert.Contains(t, out.String(), tc.wantOut)
+				if tc.err != nil {
+					assert.Equal(t, 1, strings.Count(strings.TrimSpace(out.String()), "\n")+1, "reason and hint on one line: %q", out.String())
+					assert.Contains(t, out.String(), "Tab queues it for the next turn.")
+				}
 				assert.Equal(t, "use v2", string(state.lineBuf), "the message comes back to the prompt")
 			})
 		})

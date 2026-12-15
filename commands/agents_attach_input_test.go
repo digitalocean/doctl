@@ -225,6 +225,11 @@ func screenAfter(out string, cols int) []string {
 				if y < 0 {
 					y = 0
 				}
+			case 'D':
+				x -= n
+				if x < 0 {
+					x = 0
+				}
 			case 'K':
 				ensure()
 				if x < len(rows[y]) {
@@ -399,4 +404,85 @@ func TestAttachDisplay_NoticeWhileSpinnerShowsStaysAboveIt(t *testing.T) {
 	d.replaceStreamed("ignored", "RENDERED\n")
 	assert.Equal(t, []string{`↳ steered: "windmills instead"`, "Message queued", "RENDERED", strings.TrimSpace(state.promptString())},
 		screenAfter(out.String(), 60))
+}
+
+// hintDisplay is draftDisplay with the follow-up hint wired to thinking.
+func hintDisplay(t *testing.T, cols, rows int) (*attachState, *thinkingState, *bytes.Buffer) {
+	t.Helper()
+	state, out := draftDisplay(t, cols, rows)
+	thinking := newThinkingState(io.Discard)
+	state.display.setHint(thinking.followUpHint)
+	return state, thinking, out
+}
+
+// While a turn runs, the empty prompt says a message can be sent now, as
+// Cursor's "Add a follow-up" does. It is a placeholder, not input.
+func TestAttachDisplay_EmptyPromptShowsFollowUpHintWhileTurnRuns(t *testing.T) {
+	state, thinking, out := hintDisplay(t, 60, 50)
+	prompt := strings.TrimSpace(state.promptString())
+
+	state.display.redraw()
+	assert.Equal(t, prompt, last(screenAfter(out.String(), 60)), "no turn running: plain prompt")
+
+	thinking.startTurn("run-1")
+	state.display.redraw()
+	assert.Equal(t, prompt+" Add a follow-up", last(screenAfter(out.String(), 60)))
+	assert.Empty(t, string(state.lineBuf), "the hint is never input")
+
+	state.mu.Lock()
+	state.lineBuf, state.cursor = []byte("hi"), 2
+	state.mu.Unlock()
+	state.display.redraw()
+	assert.Equal(t, prompt+" hi", last(screenAfter(out.String(), 60)), "typing replaces the hint")
+
+	state.mu.Lock()
+	state.lineBuf, state.cursor = nil, 0
+	state.mu.Unlock()
+	thinking.setTurnRunning(false)
+	state.display.redraw()
+	assert.Equal(t, prompt, last(screenAfter(out.String(), 60)), "gone once the turn ends")
+}
+
+// Under a reply that is streaming, the pinned prompt carries the hint too.
+func TestAttachDisplay_FollowUpHintUnderAStreamingReply(t *testing.T) {
+	state, thinking, out := hintDisplay(t, 60, 50)
+	thinking.startTurn("run-1")
+	state.display.streamDraft("Tides rise and")
+	state.display.streamDraft(" fall.")
+
+	prompt := strings.TrimSpace(state.promptString())
+	assert.Equal(t, []string{`↳ steered: "windmills instead"`, "Tides rise and fall.", prompt + " Add a follow-up"},
+		screenAfter(out.String(), 60))
+}
+
+// A narrow window cuts the hint rather than letting it wrap onto a new row.
+func TestAttachDisplay_FollowUpHintFitsANarrowWindow(t *testing.T) {
+	state, thinking, out := hintDisplay(t, 14, 50)
+	thinking.startTurn("run-1")
+	state.display.redraw()
+	got := last(screenAfter(out.String(), 14))
+	assert.LessOrEqual(t, len([]rune(got)), 13)
+	assert.True(t, strings.HasSuffix(got, "…"), got)
+}
+
+func last(lines []string) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	return lines[len(lines)-1]
+}
+
+// The first keystroke goes through echo, which writes just the byte: the rest
+// of the hint must not stay on the row behind it.
+func TestAttachDisplay_TypingOverTheHintClearsIt(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		state, thinking, out := hintDisplay(t, 60, 50)
+		thinking.startTurn("run-1")
+		state.display.redraw()
+		for _, b := range []byte("hi") {
+			_, err := handleAttachByte(config, tm.hostedAgents, "sess", b, state, nil, thinking)
+			require.NoError(t, err)
+		}
+		assert.Equal(t, strings.TrimSpace(state.promptString())+" hi", last(screenAfter(out.String(), 60)))
+	})
 }

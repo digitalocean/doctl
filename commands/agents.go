@@ -37,6 +37,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -47,6 +48,7 @@ import (
 	"github.com/charmbracelet/glamour/ansi"
 	"github.com/charmbracelet/glamour/styles"
 	"github.com/charmbracelet/lipgloss"
+	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/digitalocean/doctl"
 	"github.com/digitalocean/doctl/commands/charm"
 	"github.com/digitalocean/doctl/commands/displayers"
@@ -3565,6 +3567,7 @@ func attachToSession(c *CmdConfig, sess *do.HostedAgentSession) error {
 
 	thinking := newThinkingState(c.Out)
 	defer thinking.stop()
+	state.display.setHint(thinking.followUpHint)
 
 	warmup := newWarmupState(c.Out, sess.CreatedAt.Time)
 	warmup.enableStatusPoll(func() (*do.HostedAgentSession, error) {
@@ -4425,6 +4428,7 @@ const (
 	maxReconnectBackoff      = 30 * time.Second
 	msgReconnecting          = "Reconnecting..."
 	msgReconnectFailed       = "Failed to reconnect to agent activity stream."
+	attachFollowUpHint       = "Add a follow-up"
 	msgSuperseded            = "This session was attached from another window on this device. Stopping the stream here."
 
 	// Shown when the server replayed the session's head instead of the point
@@ -4523,6 +4527,10 @@ type thinkingState struct {
 	out         io.Writer
 	active      bool
 	turnRunning bool
+	// open mirrors turnRunning without the lock, for the prompt painter: it
+	// runs under the display's lock, and this state writes to the display
+	// while holding its own, so taking s.mu there could deadlock.
+	open atomic.Bool
 	// turnRunID is the run_id of the open turn, taken from its RunStarted;
 	// empty when no turn is open or the opening event carried none. It is
 	// what an Esc cancel names, so it is only ever set from the stream: a
@@ -4550,6 +4558,7 @@ func newThinkingState(out io.Writer) *thinkingState {
 func (s *thinkingState) setTurnRunning(v bool) {
 	s.mu.Lock()
 	s.turnRunning = v
+	s.open.Store(v)
 	if !v {
 		s.turnRunID = ""
 		s.cancelRequested = ""
@@ -4561,6 +4570,7 @@ func (s *thinkingState) setTurnRunning(v bool) {
 func (s *thinkingState) startTurn(runID string) {
 	s.mu.Lock()
 	s.turnRunning = true
+	s.open.Store(true)
 	s.turnRunID = runID
 	s.cancelRequested = ""
 	s.mu.Unlock()
@@ -4645,6 +4655,16 @@ func (s *thinkingState) steerTarget() string {
 		return ""
 	}
 	return s.turnRunID
+}
+
+// followUpHint is the placeholder the empty prompt shows while a turn runs,
+// so it is plain that a message can be sent now. Enter adds it to the running
+// turn, Tab sends it once the turn is done.
+func (s *thinkingState) followUpHint() string {
+	if s == nil || !s.open.Load() {
+		return ""
+	}
+	return attachFollowUpHint
 }
 
 // isTurnRunning reports whether a run is currently open — used by the input
@@ -7130,7 +7150,10 @@ type promptDisplay struct {
 	prompt    func() string
 	lineBuf   func() string
 	cursorPos func() int // caret within lineBuf; nil / at-end leaves cursor at EOL
-	raw       bool
+	// hint, when set and returning non-empty, is shown dimmed in an empty
+	// prompt and never becomes input: the first keystroke replaces it.
+	hint func() string
+	raw  bool
 	// midLine: cursor is at the end of a previous tokenless write. Next
 	// Write must not clear-line, next echo must not paint to that line.
 	midLine bool
@@ -7468,7 +7491,11 @@ func (p *promptDisplay) pinPromptLocked() {
 		line = p.lineBuf()
 	}
 	held := strings.TrimSuffix(p.held.String(), "\r\n")
-	if line == "" && held == "" {
+	hint := ""
+	if line == "" {
+		hint = p.hintLocked(p.prompt())
+	}
+	if line == "" && held == "" && hint == "" {
 		return
 	}
 	cols := p.columnsLocked()
@@ -7480,7 +7507,7 @@ func (p *promptDisplay) pinPromptLocked() {
 		}
 		body.WriteString(held)
 	}
-	if line != "" {
+	if line != "" || hint != "" {
 		if held != "" {
 			body.WriteString("\r\n")
 		}
@@ -7488,6 +7515,9 @@ func (p *promptDisplay) pinPromptLocked() {
 		rows += promptRowCount(prompt, line, cols)
 		body.WriteString(prompt)
 		body.WriteString(line)
+		if hint != "" {
+			body.WriteString("\x1b[2m" + hint + "\x1b[22m")
+		}
 	}
 	var b strings.Builder
 	b.WriteString(strings.Repeat("\n", rows))
@@ -7606,6 +7636,38 @@ func (p *promptDisplay) Write(b []byte) (int, error) {
 // paintPromptLocked draws prompt + lineBuf and restores the caret. When clear
 // is true it first erases every row the previous prompt occupied; when false
 // it paints on the current (fresh) line after a newline-terminated write.
+// setHint installs the empty-prompt placeholder. See promptDisplay.hint.
+func (p *promptDisplay) setHint(hint func() string) {
+	p.mu.Lock()
+	p.hint = hint
+	p.mu.Unlock()
+}
+
+// hintLocked returns the placeholder to show after prompt, cut to fit on the
+// prompt's row, or "" when there is none.
+func (p *promptDisplay) hintLocked(prompt string) string {
+	if p.hint == nil || p.freezeLine {
+		return ""
+	}
+	h := p.hint()
+	if h == "" {
+		return ""
+	}
+	room := p.columnsLocked() - lipgloss.Width(prompt) - 1
+	if room < 4 {
+		return ""
+	}
+	if lipgloss.Width(h) > room {
+		h = xansi.Truncate(h, room-1, "") + "…"
+	}
+	return h
+}
+
+// writeHintLocked paints h dimmed and puts the cursor back where typing starts.
+func (p *promptDisplay) writeHintLocked(h string) {
+	fmt.Fprintf(p.out, "\x1b[2m%s\x1b[22m\x1b[%dD", h, lipgloss.Width(h))
+}
+
 func (p *promptDisplay) paintPromptLocked(clear bool) {
 	line := ""
 	if p.lineBuf != nil && !p.freezeLine {
@@ -7617,6 +7679,12 @@ func (p *promptDisplay) paintPromptLocked(clear bool) {
 	}
 	fmt.Fprintf(p.out, "%s%s", prompt, line)
 	p.promptRows = promptRowCount(prompt, line, p.columnsLocked())
+	if line == "" {
+		if h := p.hintLocked(prompt); h != "" {
+			p.writeHintLocked(h)
+		}
+		return
+	}
 	if p.cursorPos == nil || p.freezeLine {
 		return
 	}
@@ -7643,6 +7711,12 @@ func (p *promptDisplay) echo(b []byte) {
 		return
 	}
 	p.out.Write(b)
+	if p.raw && p.hint != nil {
+		// The first character lands on the follow-up hint: clear what is
+		// left of it. The caret is at the end of the line, so nothing typed
+		// is lost.
+		io.WriteString(p.out, "\x1b[K")
+	}
 }
 
 // finishInputLine commits the in-progress (possibly multi-row) prompt to
@@ -8466,8 +8540,10 @@ func steerAttachLine(c *CmdConfig, svc do.HostedAgentsService, sessionID, runID,
 			restoreInput(state, line)
 			return false
 		}
-		fmt.Fprintf(c.Out, "steer failed: %v\n", beautifyAgentError(err))
-		fmt.Fprintln(c.Out, colorize("Your message was not sent. Tab queues it for the next turn.", colMuted))
+		// One line: the reason and what to do next read together. As two
+		// lines, the reason could scroll out of the pinned area under a long
+		// reply and leave only the hint.
+		fmt.Fprintf(c.Out, "Steer not sent: %v. Tab queues it for the next turn.\n", strings.TrimSuffix(beautifyAgentError(err).Error(), "."))
 		restoreInput(state, line)
 		return false
 	}
