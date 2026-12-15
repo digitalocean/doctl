@@ -503,3 +503,21 @@ func TestAttachDisplay_FollowUpHintGoesWhenTheTurnCloses(t *testing.T) {
 	thinking.setTurnRunning(false)
 	assert.Equal(t, []string{"✓ run complete", prompt}, screenAfter(out.String(), 60)[1:])
 }
+
+// An approval menu replaces the message prompt; a key there answers it, so
+// the follow-up hint must not sit after the menu (a "y" landed on its first
+// letter and left "dd a follow-up" behind).
+func TestAttachDisplay_NoFollowUpHintOnTheApprovalMenu(t *testing.T) {
+	state, thinking, out := hintDisplay(t, 120, 50)
+	thinking.startTurn("run-1")
+	state.pending.set("hitl-1", "ls -la /var")
+	state.display.redraw()
+	got := last(screenAfter(out.String(), 120))
+	assert.NotContains(t, got, attachFollowUpHint)
+	assert.Contains(t, got, "Approve (y)")
+
+	state.pending.reset()
+	state.display.redraw()
+	assert.Equal(t, strings.TrimSpace(attachPlainPrompt)+" "+attachFollowUpHint, last(screenAfter(out.String(), 120)),
+		"back once the approval is answered and the turn is still running")
+}

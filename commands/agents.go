@@ -4432,7 +4432,11 @@ const (
 	msgReconnecting          = "Reconnecting..."
 	msgReconnectFailed       = "Failed to reconnect to agent activity stream."
 	attachFollowUpHint       = "Add a follow-up"
-	msgSuperseded            = "This session was attached from another window on this device. Stopping the stream here."
+	// attachPlainPrompt is the message prompt. An approval menu, a paste
+	// confirmation or a form replaces it with its own question, where a key
+	// is an answer rather than a message: the follow-up hint is not shown.
+	attachPlainPrompt = "> "
+	msgSuperseded     = "This session was attached from another window on this device. Stopping the stream here."
 
 	// Shown when the server replayed the session's head instead of the point
 	// this device left off at, so the events in between are missing from the
@@ -6395,7 +6399,7 @@ func (s *attachState) promptString() string {
 	}
 	n := s.pending.len()
 	if n == 0 {
-		return "> "
+		return attachPlainPrompt
 	}
 	return hitlMenuPrompt(sel, n)
 }
@@ -7662,7 +7666,7 @@ func (p *promptDisplay) setHint(hint func() string) {
 // hintLocked returns the placeholder to show after prompt, cut to fit on the
 // prompt's row, or "" when there is none.
 func (p *promptDisplay) hintLocked(prompt string) string {
-	if p.hint == nil || p.freezeLine {
+	if p.hint == nil || p.freezeLine || prompt != attachPlainPrompt {
 		return ""
 	}
 	h := p.hint()
