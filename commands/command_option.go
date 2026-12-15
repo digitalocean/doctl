@@ -71,6 +71,15 @@ func agentPrettyErrors() cmdOption {
 	}
 }
 
+// sandboxPrettyErrors opts a command into sandboxPrettyError enrichment
+// before checkErr, so 401/403 policy errors do not suggest doctl auth.
+// Commands under `doctl sandbox` also get this automatically via CmdBuilder.
+func sandboxPrettyErrors() cmdOption {
+	return func(c *Command) {
+		c.prettySandboxErrors = true
+	}
+}
+
 // agentsNS keeps viper keys under agents.* after the primary command became
 // `doctl harness-runtime` (with agent/agents/ohr aliases). Spread into CmdBuilder options.
 func agentsNS(opts ...cmdOption) []cmdOption {

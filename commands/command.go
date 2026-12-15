@@ -47,6 +47,10 @@ type Command struct {
 	// agentPrettyError (title/reason/tips) before checkErr renders them with
 	// the shared structured layout.
 	prettyAgentErrors bool
+
+	// prettySandboxErrors rewrites sandbox 401/403 policy failures into
+	// sandboxPrettyError so checkErr does not suggest doctl auth login/list.
+	prettySandboxErrors bool
 }
 
 // AddCommand adds child commands and adds child commands for cobra as well.
@@ -160,6 +164,19 @@ func CmdBuilder(parent *Command, cr CmdRunner, cliText, shortdesc string, longde
 	return cmdBuilderWithInit(parent, cr, cliText, shortdesc, longdesc, out, true, options...)
 }
 
+// underSandboxCommand reports whether c sits under `doctl sandbox`.
+func underSandboxCommand(c *Command) bool {
+	if c == nil || c.Command == nil {
+		return false
+	}
+	for cmd := c.Command; cmd != nil; cmd = cmd.Parent() {
+		if cmd.Name() == "sandbox" {
+			return true
+		}
+	}
+	return false
+}
+
 func cmdBuilderWithInit(parent *Command, cr CmdRunner, cliText, shortdesc string, longdesc string, out io.Writer, initCmd bool, options ...cmdOption) *Command {
 	cc := &cobra.Command{
 		Use:   cliText,
@@ -176,6 +193,10 @@ func cmdBuilderWithInit(parent *Command, cr CmdRunner, cliText, shortdesc string
 	for _, co := range options {
 		co(c)
 	}
+	// Every command under `doctl sandbox` gets policy-aware 401/403 hints.
+	if underSandboxCommand(c) {
+		c.prettySandboxErrors = true
+	}
 
 	// Aggregated so every missing or invalid flag is reported together, before
 	// Cobra's bare required-flag check and before the handler executes.
@@ -185,6 +206,7 @@ func cmdBuilderWithInit(parent *Command, cr CmdRunner, cliText, shortdesc string
 
 	// Defined after the options are applied so their changes are visible here.
 	prettyAgentErrors := c.prettyAgentErrors
+	prettySandboxErrors := c.prettySandboxErrors
 	c.Command.Run = func(cmd *cobra.Command, args []string) {
 		// Recorded so checkErr can suggest `<command> --help` as the default
 		// next step without threading cmd through every call site.
@@ -217,6 +239,9 @@ func cmdBuilderWithInit(parent *Command, cr CmdRunner, cliText, shortdesc string
 		err = withUsage(err, cmd, len(args))
 		if prettyAgentErrors {
 			err = beautifyAgentErrorFor(cfg, err)
+		}
+		if prettySandboxErrors {
+			err = beautifySandboxError(err)
 		}
 		checkErr(err)
 
