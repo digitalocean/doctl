@@ -363,15 +363,17 @@ func TestSandboxDeleteWithForce(t *testing.T) {
 	})
 }
 
-func TestSandboxDeleteStopsAtTheFirstFailureAndNamesIt(t *testing.T) {
+func TestSandboxDeleteContinuesAfterFailureAndReportsIt(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		tm.sandboxes.EXPECT().Delete("sb-1").Return(errors.New("boom"))
-		config.Args = []string{"sb-1", "sb-2"}
+		tm.sandboxes.EXPECT().Delete("sb-1").Return(nil)
+		tm.sandboxes.EXPECT().Delete("bogus").Return(errors.New("not found"))
+		tm.sandboxes.EXPECT().Delete("sb-3").Return(nil)
+		config.Args = []string{"sb-1", "bogus", "sb-3"}
 		config.Doit.Set(config.NS, doctl.ArgForce, true)
 
 		err := RunSandboxDelete(config)
-		assert.ErrorContains(t, err, "sb-1")
-		assert.ErrorContains(t, err, "boom")
+		assert.ErrorContains(t, err, "bogus")
+		assert.ErrorContains(t, err, "not found")
 	})
 }
 

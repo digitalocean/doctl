@@ -473,12 +473,13 @@ func RunSandboxDelete(c *CmdConfig) error {
 		return err
 	}
 	svc := c.Sandboxes()
+	var errs []error
 	for _, id := range c.Args {
 		if err := svc.Delete(id); err != nil {
-			return fmt.Errorf("deleting sandbox %s: %w", id, err)
+			errs = append(errs, fmt.Errorf("deleting sandbox %s: %w", id, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // parseSandboxState turns the --state flag into an API state. It accepts the
