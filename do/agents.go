@@ -126,6 +126,9 @@ type HostedAgentsService interface {
 	// connection that needs authorizing comes back with an Authorization.
 	ReconnectConnection(provider, id string) (*godo.HostedAgentConnectionEnvelope, error)
 	StreamSession(ctx context.Context, sessionID string, opt *godo.HostedAgentSessionStreamOptions) (*godo.HostedAgentSessionStream, error)
+	// ReplaySession opens a replay-only stream of the session's stored history
+	// and also returns the response headers.
+	ReplaySession(ctx context.Context, sessionID string) (*godo.HostedAgentSessionStream, http.Header, error)
 	// Workspace file transfer APIs (/workspace/transfers). Used for all upload/download sizes.
 	CreateWorkspaceTransfer(sessionID string, create *godo.HostedAgentWorkspaceTransferCreateRequest) (*godo.HostedAgentWorkspaceTransfer, error)
 	CreateWorkspaceTransferPartUploadURLs(sessionID, transferID string, input *godo.HostedAgentWorkspaceTransferPartUploadURLsRequest) (*godo.HostedAgentWorkspaceTransferPartUploadURLs, error)
@@ -459,6 +462,20 @@ func (s *hostedAgentsService) ReconnectConnection(provider, id string) (*godo.Ho
 func (s *hostedAgentsService) StreamSession(ctx context.Context, sessionID string, opt *godo.HostedAgentSessionStreamOptions) (*godo.HostedAgentSessionStream, error) {
 	stream, _, err := s.client.HostedAgents.StreamSession(ctx, sessionID, opt)
 	return stream, err
+}
+
+// ReplaySession is StreamSession with ReplayOnly set, keeping the response
+// headers that StreamSession drops.
+func (s *hostedAgentsService) ReplaySession(ctx context.Context, sessionID string) (*godo.HostedAgentSessionStream, http.Header, error) {
+	stream, resp, err := s.client.HostedAgents.StreamSession(ctx, sessionID, &godo.HostedAgentSessionStreamOptions{ReplayOnly: true})
+	if err != nil {
+		return nil, nil, err
+	}
+	var h http.Header
+	if resp != nil && resp.Response != nil {
+		h = resp.Header
+	}
+	return stream, h, nil
 }
 
 func (s *hostedAgentsService) CreateWorkspaceTransfer(sessionID string, create *godo.HostedAgentWorkspaceTransferCreateRequest) (*godo.HostedAgentWorkspaceTransfer, error) {

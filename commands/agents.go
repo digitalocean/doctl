@@ -573,6 +573,8 @@ func Agents() *Command {
 		agentsLogsHelpMD,
 		Writer, agentsNS()...)
 	AddBoolFlag(cmdLogs, doctl.ArgAgentPretty, "", false, "Indent each JSON event for reading. Implies -o json.")
+	AddBoolFlag(cmdLogs, doctl.ArgAgentHistorySources, "", false, "Print the replay's history sources code on stderr")
+	cmdLogs.Flags().MarkHidden(doctl.ArgAgentHistorySources)
 
 	cmdApprove := CmdBuilder(cmd, RunAgentsApprove, "approve <session> <request-id> <approve|reject|defer>",
 		"Resolve a pending HITL request out of band",
@@ -3347,13 +3349,15 @@ func runAgentsLogs(c *CmdConfig, pretty, asJSON bool) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	stream, err := c.HostedAgents().StreamSession(ctx, sessionID, &godo.HostedAgentSessionStreamOptions{
-		ReplayOnly: true,
-	})
+	stream, header, err := c.HostedAgents().ReplaySession(ctx, sessionID)
 	if err != nil {
 		return err
 	}
 	defer stream.Close()
+
+	if showSources, _ := c.Doit.GetBool(c.NS, doctl.ArgAgentHistorySources); showSources {
+		fmt.Fprintln(uiEnv().ErrWriter(), historySourcesLine(header))
+	}
 
 	if asJSON {
 		return writeEventsJSON(c.Out, stream, pretty)
@@ -3383,6 +3387,19 @@ func runAgentsLogs(c *CmdConfig, pretty, asJSON bool) error {
 	}
 	acc.flush(c.Out)
 	return stream.Err()
+}
+
+// historySourcesHeader names the stores that served a replay as opaque codes.
+const historySourcesHeader = "X-History-Sources"
+
+// historySourcesLine is what --history-sources prints: the header's value, or
+// "none" when the response has no such header (nothing was replayed).
+func historySourcesLine(h http.Header) string {
+	v := strings.Join(h.Values(historySourcesHeader), ",")
+	if v == "" {
+		v = "none"
+	}
+	return "history-sources: " + v
 }
 
 // logEventJSON is the subset of the server's event envelope that godo keeps,

@@ -11,6 +11,7 @@ package mocks
 
 import (
 	context "context"
+	http "net/http"
 	reflect "reflect"
 
 	do "github.com/digitalocean/doctl/do"
@@ -688,6 +689,22 @@ func (m *MockHostedAgentsService) ReconnectConnection(provider, id string) (*god
 func (mr *MockHostedAgentsServiceMockRecorder) ReconnectConnection(provider, id any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReconnectConnection", reflect.TypeOf((*MockHostedAgentsService)(nil).ReconnectConnection), provider, id)
+}
+
+// ReplaySession mocks base method.
+func (m *MockHostedAgentsService) ReplaySession(ctx context.Context, sessionID string) (*godo.HostedAgentSessionStream, http.Header, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ReplaySession", ctx, sessionID)
+	ret0, _ := ret[0].(*godo.HostedAgentSessionStream)
+	ret1, _ := ret[1].(http.Header)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// ReplaySession indicates an expected call of ReplaySession.
+func (mr *MockHostedAgentsServiceMockRecorder) ReplaySession(ctx, sessionID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ReplaySession", reflect.TypeOf((*MockHostedAgentsService)(nil).ReplaySession), ctx, sessionID)
 }
 
 // ResolveHITL mocks base method.

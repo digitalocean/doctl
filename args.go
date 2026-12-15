@@ -1203,6 +1203,10 @@ const (
 	// ArgAgentPretty indents each JSON event printed by `logs`.
 	ArgAgentPretty = "pretty"
 
+	// ArgAgentHistorySources makes `logs` print the replay's X-History-Sources
+	// header on stderr. Hidden: the value is an opaque diagnostic code.
+	ArgAgentHistorySources = "history-sources"
+
 	// ArgAgentResumeOnTopoff opts a session in to automatic resumption when the
 	// team's prepayment balance is topped off after a low-balance pause. Set at
 	// create, or changed later on an existing session with `agents update`.

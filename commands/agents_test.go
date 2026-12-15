@@ -6218,10 +6218,9 @@ func runLogsForTest(t *testing.T, body string, trailErr error, output string, fl
 		require.NoError(t, err)
 		if wantStream {
 			tm.hostedAgents.EXPECT().
-				StreamSession(gomock.Any(), "sess_x", gomock.Any()).
-				DoAndReturn(func(_ context.Context, _ string, opt *godo.HostedAgentSessionStreamOptions) (*godo.HostedAgentSessionStream, error) {
-					assert.True(t, opt.ReplayOnly)
-					return openHostedAgentStream(t, client, opt), nil
+				ReplaySession(gomock.Any(), "sess_x").
+				DoAndReturn(func(_ context.Context, _ string) (*godo.HostedAgentSessionStream, http.Header, error) {
+					return openHostedAgentStream(t, client, &godo.HostedAgentSessionStreamOptions{ReplayOnly: true}), nil, nil
 				}).
 				Times(1)
 		}
@@ -6389,12 +6388,12 @@ func runLogsThroughCheckErr(t *testing.T, output string, flags map[string]any, b
 		client, cerr := godo.New(nil, godo.SetBaseURL(srv.URL+"/"))
 		require.NoError(t, cerr)
 		tm.hostedAgents.EXPECT().
-			StreamSession(gomock.Any(), "sess_x", gomock.Any()).
-			DoAndReturn(func(_ context.Context, _ string, opt *godo.HostedAgentSessionStreamOptions) (*godo.HostedAgentSessionStream, error) {
+			ReplaySession(gomock.Any(), "sess_x").
+			DoAndReturn(func(_ context.Context, _ string) (*godo.HostedAgentSessionStream, http.Header, error) {
 				if startErr != nil {
-					return nil, startErr
+					return nil, nil, startErr
 				}
-				return openHostedAgentStream(t, client, opt), nil
+				return openHostedAgentStream(t, client, &godo.HostedAgentSessionStreamOptions{ReplayOnly: true}), nil, nil
 			})
 		var buf bytes.Buffer
 		config.Out = &buf
@@ -6483,9 +6482,9 @@ func runLogsCobra(t *testing.T, args ...string) (string, error) {
 		client, cerr := godo.New(nil, godo.SetBaseURL(srv.URL+"/"))
 		require.NoError(t, cerr)
 		tm.hostedAgents.EXPECT().
-			StreamSession(gomock.Any(), "sess_x", gomock.Any()).
-			DoAndReturn(func(_ context.Context, _ string, opt *godo.HostedAgentSessionStreamOptions) (*godo.HostedAgentSessionStream, error) {
-				return openHostedAgentStream(t, client, opt), nil
+			ReplaySession(gomock.Any(), "sess_x").
+			DoAndReturn(func(_ context.Context, _ string) (*godo.HostedAgentSessionStream, http.Header, error) {
+				return openHostedAgentStream(t, client, &godo.HostedAgentSessionStreamOptions{ReplayOnly: true}), nil, nil
 			}).
 			AnyTimes()
 		var buf bytes.Buffer
@@ -6523,4 +6522,64 @@ func TestRunAgentsLogs_JSONModePaymentRequiredShowsAddFunds(t *testing.T) {
 	assert.Empty(t, stderr)
 	assert.Contains(t, stdout, prepayBlockedTitle)
 	assert.Contains(t, stdout, prepayTopUpURL)
+}
+
+// runLogsWithSources runs `logs` with the replay returning header, and
+// returns stdout and stderr.
+func runLogsWithSources(t *testing.T, header http.Header, flags map[string]any) (string, string) {
+	t.Helper()
+	prev := Output
+	Output = "json"
+	t.Cleanup(func() { Output = prev })
+	var errBuf, uiOut bytes.Buffer
+	withUIEnv(t, ui.Plain(&uiOut, &errBuf))
+
+	var out string
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		srv := httptest.NewServer(hostedAgentSSEHandler(logsTestBody, nil))
+		t.Cleanup(srv.Close)
+		client, err := godo.New(nil, godo.SetBaseURL(srv.URL+"/"))
+		require.NoError(t, err)
+		tm.hostedAgents.EXPECT().
+			ReplaySession(gomock.Any(), "sess_x").
+			Return(openHostedAgentStream(t, client, &godo.HostedAgentSessionStreamOptions{ReplayOnly: true}), header, nil)
+		var buf bytes.Buffer
+		config.Out = &buf
+		config.Args = []string{"sess_x"}
+		for k, v := range flags {
+			config.Doit.Set(config.NS, k, v)
+		}
+		require.NoError(t, RunAgentsLogs(config))
+		out = buf.String()
+	})
+	return out, errBuf.String()
+}
+
+func TestRunAgentsLogs_HistorySourcesGoToStderr(t *testing.T) {
+	h := http.Header{}
+	h.Set("X-History-Sources", "0,1")
+	out, stderr := runLogsWithSources(t, h, map[string]any{doctl.ArgAgentHistorySources: true})
+	assert.Equal(t, "history-sources: 0,1\n", stderr)
+	assert.Len(t, strings.Split(strings.TrimSuffix(out, "\n"), "\n"), 3, "stdout still holds only the events")
+	assert.NotContains(t, out, "history-sources")
+}
+
+func TestRunAgentsLogs_HistorySourcesNoneWhenTheHeaderIsAbsent(t *testing.T) {
+	_, stderr := runLogsWithSources(t, http.Header{}, map[string]any{doctl.ArgAgentHistorySources: true})
+	assert.Equal(t, "history-sources: none\n", stderr)
+}
+
+func TestRunAgentsLogs_HistorySourcesNotPrintedWithoutTheFlag(t *testing.T) {
+	h := http.Header{}
+	h.Set("X-History-Sources", "0")
+	_, stderr := runLogsWithSources(t, h, nil)
+	assert.Empty(t, stderr)
+}
+
+func TestRunAgentsLogs_HistorySourcesFlagIsHidden(t *testing.T) {
+	logs, _, err := Agents().Find([]string{"logs"})
+	require.NoError(t, err)
+	f := logs.Flags().Lookup(doctl.ArgAgentHistorySources)
+	require.NotNil(t, f)
+	assert.True(t, f.Hidden)
 }
