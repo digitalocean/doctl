@@ -3568,6 +3568,9 @@ func attachToSession(c *CmdConfig, sess *do.HostedAgentSession) error {
 	thinking := newThinkingState(c.Out)
 	defer thinking.stop()
 	state.display.setHint(thinking.followUpHint)
+	// The run's closing line repaints the prompt while the turn still reads
+	// open; repaint once more when it closes, or the hint outlives the turn.
+	thinking.onOpenChange = state.display.redraw
 
 	warmup := newWarmupState(c.Out, sess.CreatedAt.Time)
 	warmup.enableStatusPoll(func() (*do.HostedAgentSession, error) {
@@ -4531,6 +4534,9 @@ type thinkingState struct {
 	// runs under the display's lock, and this state writes to the display
 	// while holding its own, so taking s.mu there could deadlock.
 	open atomic.Bool
+	// onOpenChange, when set, runs after open flips, outside s.mu: the
+	// prompt repaints so its follow-up hint matches. Set before use.
+	onOpenChange func()
 	// turnRunID is the run_id of the open turn, taken from its RunStarted;
 	// empty when no turn is open or the opening event carried none. It is
 	// what an Esc cancel names, so it is only ever set from the stream: a
@@ -4558,7 +4564,8 @@ func newThinkingState(out io.Writer) *thinkingState {
 func (s *thinkingState) setTurnRunning(v bool) {
 	s.mu.Lock()
 	s.turnRunning = v
-	s.open.Store(v)
+	changed := s.open.Swap(v) != v
+	defer s.openChanged(changed)
 	if !v {
 		s.turnRunID = ""
 		s.cancelRequested = ""
@@ -4570,7 +4577,8 @@ func (s *thinkingState) setTurnRunning(v bool) {
 func (s *thinkingState) startTurn(runID string) {
 	s.mu.Lock()
 	s.turnRunning = true
-	s.open.Store(true)
+	changed := !s.open.Swap(true)
+	defer s.openChanged(changed)
 	s.turnRunID = runID
 	s.cancelRequested = ""
 	s.mu.Unlock()
@@ -4655,6 +4663,14 @@ func (s *thinkingState) steerTarget() string {
 		return ""
 	}
 	return s.turnRunID
+}
+
+// openChanged repaints the prompt after a turn opened or closed. Deferred by
+// the setters, so it runs once s.mu is released (they unlock before return).
+func (s *thinkingState) openChanged(changed bool) {
+	if changed && s.onOpenChange != nil {
+		s.onOpenChange()
+	}
 }
 
 // followUpHint is the placeholder the empty prompt shows while a turn runs,

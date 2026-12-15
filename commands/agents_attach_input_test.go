@@ -486,3 +486,20 @@ func TestAttachDisplay_TypingOverTheHintClearsIt(t *testing.T) {
 		assert.Equal(t, strings.TrimSpace(state.promptString())+" hi", last(screenAfter(out.String(), 60)))
 	})
 }
+
+// The run's closing line repaints the prompt while the turn still reads open,
+// so the hint was painted again; closing the turn must take it away without
+// waiting for a keystroke to repaint.
+func TestAttachDisplay_FollowUpHintGoesWhenTheTurnCloses(t *testing.T) {
+	state, thinking, out := hintDisplay(t, 60, 50)
+	thinking.onOpenChange = state.display.redraw
+	thinking.startTurn("run-1")
+	prompt := strings.TrimSpace(state.promptString())
+	assert.Equal(t, prompt+" Add a follow-up", last(screenAfter(out.String(), 60)), "shown as the turn opens")
+
+	fmt.Fprintln(state.display, "✓ run complete")
+	assert.Equal(t, prompt+" Add a follow-up", last(screenAfter(out.String(), 60)))
+
+	thinking.setTurnRunning(false)
+	assert.Equal(t, []string{"✓ run complete", prompt}, screenAfter(out.String(), 60)[1:])
+}
