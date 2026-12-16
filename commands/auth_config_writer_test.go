@@ -16,6 +16,7 @@ package commands
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/spf13/viper"
@@ -53,9 +54,12 @@ func TestDefaultConfigFileWriterReplacesOnClose(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "access-token: new\n", string(b))
 
-	info, err := os.Stat(cfgFile)
-	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
+	// Windows has no permission bits; Go reports 0666 for any writable file there.
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(cfgFile)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0600), info.Mode().Perm())
+	}
 
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
