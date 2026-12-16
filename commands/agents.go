@@ -626,7 +626,7 @@ func Agents() *Command {
 	for _, other := range []string{doctl.ArgAgentSpec, doctl.ArgAgentResumeOnTopoff, doctl.ArgAgentName, doctl.ArgAgentKeepWarm} {
 		cmdUpdate.MarkFlagsMutuallyExclusive(doctl.ArgAgentEffort, other)
 	}
-	cmdUpdate.Example = agentCLI + ` update my-session --resume-on-topoff; ` + agentCLI + ` update sess_abc123 --resume-on-topoff=false; ` + agentCLI + ` update my-session --name my-refactor-session; ` + agentCLI + ` update my-session --keep-warm=false; ` + agentCLI + ` update my-session --spec tools.yaml; ` + agentCLI + ` update my-session --file - < tools.yaml`
+	cmdUpdate.Example = agentCLI + ` update my-session --resume-on-topoff; ` + agentCLI + ` update sess_abc123 --resume-on-topoff=false; ` + agentCLI + ` update my-session --name my-refactor-session; ` + agentCLI + ` update my-session --keep-warm=false; ` + agentCLI + ` update my-session --effort high; ` + agentCLI + ` update my-session --effort default; ` + agentCLI + ` update my-session --spec tools.yaml; ` + agentCLI + ` update my-session --file - < tools.yaml`
 
 	cmdUpload := CmdBuilder(cmd, RunAgentsUpload, "upload <session>",
 		"Upload a file into a session workspace",
@@ -2621,7 +2621,7 @@ var agentEffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 // agentEffortFlagDesc is the help text of `update --effort`.
 var agentEffortFlagDesc = "Reasoning effort of the session: one of " + strings.Join(agentEffortLevels, ", ") +
 	`, or "default" to clear it so the agent runs its own default. Applied to the running agent as a live update, ` +
-	"so it waits for an idle session and needs no restart. Only claude-code sessions take it for now. Mutually exclusive with --spec, --resume-on-topoff, --name and --keep-warm."
+	"so it waits for an idle session and needs no restart. Only claude-code sessions take it for now, and it does not take none or minimal. Mutually exclusive with --spec, --resume-on-topoff, --name and --keep-warm."
 
 // agentEffortValue maps the --effort flag to the value the API takes: a level
 // as it is, "default" as the empty string that clears the effort.
