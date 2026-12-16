@@ -413,3 +413,11 @@ func TestAttachDisplay_QueuedMessagesPinnedAboveThePrompt(t *testing.T) {
 	state.display.redraw()
 	assert.NotContains(t, out.String(), "queued:")
 }
+
+func TestPrintAttachHelpListsSteerAndQueue(t *testing.T) {
+	var out bytes.Buffer
+	printAttachHelp(&out)
+	help := out.String()
+	assert.Contains(t, help, "steer the turn")
+	assert.Contains(t, help, "queue the message for the next turn")
+}

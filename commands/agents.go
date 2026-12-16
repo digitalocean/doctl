@@ -9730,6 +9730,8 @@ func printAttachHelp(w io.Writer) {
 	fmt.Fprintf(&body, "%s\n\n", boldColor("Attach help", colHighlight))
 
 	writeHelpSection(&body, "Turn in progress", []helpRow{
+		{"Enter", "steer the turn: add the message without stopping it"},
+		{"Tab", "queue the message for the next turn"},
 		{"Ctrl-C, Esc on an empty prompt", "cancel the turn; the session stays ready"},
 	})
 	fmt.Fprintln(&body)
