@@ -15,7 +15,6 @@ package commands
 
 import (
 	"errors"
-	"strconv"
 	"testing"
 
 	"github.com/digitalocean/doctl/do"
@@ -24,7 +23,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const testNfsActionNumericID = 123456
+// NFS action IDs are UUIDs, not the numeric IDs Droplet actions use.
+const testNfsActionID = "3c1f0b7e-5a52-4f7c-9d0e-2c6a8b1e4f90"
 
 var (
 	testId  = "9bf36b9e-1306-4f5d-aa33-d2b73ab1497a"
@@ -52,8 +52,15 @@ var (
 	}
 	testNfsAction = do.NfsAction{
 		NfsAction: &godo.NfsAction{
-			ID:     strconv.Itoa(testNfsActionNumericID),
-			Status: "in-progress",
+			ID:     testNfsActionID,
+			Status: godo.NfsActionStatusInProgress,
+			Type:   "snapshot",
+		},
+	}
+	testNfsActionCompleted = do.NfsAction{
+		NfsAction: &godo.NfsAction{
+			ID:     testNfsActionID,
+			Status: godo.NfsActionStatusCompleted,
 			Type:   "snapshot",
 		},
 	}
@@ -90,6 +97,15 @@ func TestNfsCommand(t *testing.T) {
 	cmd := Nfs()
 	assert.NotNil(t, cmd)
 	assertCommandNames(t, cmd, "create", "list", "get", "delete", "snapshot", "resize", "attach", "detach", "reassign", "switch-performance-tier", "access-point")
+
+	for _, name := range []string{"get", "list"} {
+		sub, _, err := cmd.Find([]string{name})
+		require.NoError(t, err)
+		formatFlag := sub.Flags().Lookup("format")
+		require.NotNil(t, formatFlag)
+		assert.Contains(t, formatFlag.Usage, "`Host`")
+		assert.Contains(t, formatFlag.Usage, "`MountPath`")
+	}
 }
 
 func TestRunNfsAccessPointCreate(t *testing.T) {
@@ -417,7 +433,7 @@ func TestRunNfsSnapshotCreate(t *testing.T) {
 				if !tc.expectErr {
 					tm.nfsActions.EXPECT().Snapshot(tc.shareID, tc.snapName, tc.region).Return(&testNfsAction, nil)
 					if tc.wait {
-						tm.actions.EXPECT().Get(testNfsActionNumericID).Return(&testAction, nil)
+						tm.nfsActions.EXPECT().Get(testNfsActionID).Return(&testNfsActionCompleted, nil)
 					}
 				}
 
@@ -479,7 +495,7 @@ func TestRunNfsResize(t *testing.T) {
 					size := uint64(2048)
 					tm.nfsActions.EXPECT().Resize(tc.id, size, tc.region).Return(&testNfsAction, nil)
 					if tc.wait {
-						tm.actions.EXPECT().Get(testNfsActionNumericID).Return(&testAction, nil)
+						tm.nfsActions.EXPECT().Get(testNfsActionID).Return(&testNfsActionCompleted, nil)
 					}
 				}
 
@@ -533,7 +549,7 @@ func TestRunNfsAttach(t *testing.T) {
 					vpcID := "vpc-1234"
 					tm.nfsActions.EXPECT().Attach(tc.id, vpcID, tc.region).Return(&testNfsAction, nil)
 					if tc.wait {
-						tm.actions.EXPECT().Get(testNfsActionNumericID).Return(&testAction, nil)
+						tm.nfsActions.EXPECT().Get(testNfsActionID).Return(&testNfsActionCompleted, nil)
 					}
 				}
 
@@ -587,7 +603,7 @@ func TestRunNfsDetach(t *testing.T) {
 					vpcID := "vpc-1234"
 					tm.nfsActions.EXPECT().Detach(tc.id, vpcID, tc.region).Return(&testNfsAction, nil)
 					if tc.wait {
-						tm.actions.EXPECT().Get(testNfsActionNumericID).Return(&testAction, nil)
+						tm.nfsActions.EXPECT().Get(testNfsActionID).Return(&testNfsActionCompleted, nil)
 					}
 				}
 
@@ -640,7 +656,7 @@ func TestRunNfsReassign(t *testing.T) {
 				if !tc.expectErr {
 					tm.nfsActions.EXPECT().Reassign(tc.id, tc.oldVpcID, tc.newVpcID).Return(&testNfsAction, nil)
 					if tc.wait {
-						tm.actions.EXPECT().Get(testNfsActionNumericID).Return(&testAction, nil)
+						tm.nfsActions.EXPECT().Get(testNfsActionID).Return(&testNfsActionCompleted, nil)
 					}
 				}
 
@@ -690,7 +706,7 @@ func TestRunNfsSwitchPerformanceTier(t *testing.T) {
 				if !tc.expectErr {
 					tm.nfsActions.EXPECT().SwitchPerformanceTier(tc.id, tc.performanceTier).Return(&testNfsAction, nil)
 					if tc.wait {
-						tm.actions.EXPECT().Get(testNfsActionNumericID).Return(&testAction, nil)
+						tm.nfsActions.EXPECT().Get(testNfsActionID).Return(&testNfsActionCompleted, nil)
 					}
 				}
 

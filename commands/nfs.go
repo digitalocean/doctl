@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/digitalocean/doctl"
 	"github.com/digitalocean/doctl/commands/displayers"
@@ -225,7 +226,7 @@ func nfsCreate(c *CmdConfig) error {
 		return err
 	}
 
-	return displayNfs(c, *share)
+	return displayNfs(c, true, *share)
 }
 
 func nfsGet(c *CmdConfig) error {
@@ -239,7 +240,7 @@ func nfsGet(c *CmdConfig) error {
 		return err
 	}
 
-	return displayNfs(c, *share)
+	return displayNfs(c, false, *share)
 }
 
 func nfsList(c *CmdConfig) error {
@@ -249,7 +250,7 @@ func nfsList(c *CmdConfig) error {
 		return err
 	}
 
-	return displayNfs(c, shares...)
+	return displayNfs(c, true, shares...)
 }
 
 func nfsDelete(c *CmdConfig) error {
@@ -291,13 +292,8 @@ func nfsSnapshotCreate(c *CmdConfig) error {
 		return err
 	}
 
-	actionID, err := strconv.Atoi(action.ID)
-	if err != nil {
-		return err
-	}
-
 	if wait {
-		_, err := actionWait(c, actionID, 5)
+		action, err = nfsActionWait(c, action)
 		if err != nil {
 			return err
 		}
@@ -381,12 +377,7 @@ func nfsResize(c *CmdConfig) error {
 	}
 
 	if wait {
-		actionID, err := strconv.Atoi(action.ID)
-		if err != nil {
-			return err
-		}
-
-		_, err = actionWait(c, actionID, 5)
+		action, err = nfsActionWait(c, action)
 		if err != nil {
 			return err
 		}
@@ -420,12 +411,7 @@ func nfsAttach(c *CmdConfig) error {
 	}
 
 	if wait {
-		actionID, err := strconv.Atoi(action.ID)
-		if err != nil {
-			return err
-		}
-
-		_, err = actionWait(c, actionID, 5)
+		action, err = nfsActionWait(c, action)
 		if err != nil {
 			return err
 		}
@@ -458,12 +444,7 @@ func nfsDetach(c *CmdConfig) error {
 	}
 
 	if wait {
-		actionID, err := strconv.Atoi(action.ID)
-		if err != nil {
-			return err
-		}
-
-		_, err = actionWait(c, actionID, 5)
+		action, err = nfsActionWait(c, action)
 		if err != nil {
 			return err
 		}
@@ -498,12 +479,7 @@ func nfsReassign(c *CmdConfig) error {
 	}
 
 	if wait {
-		actionID, err := strconv.Atoi(action.ID)
-		if err != nil {
-			return err
-		}
-
-		_, err = actionWait(c, actionID, 5)
+		action, err = nfsActionWait(c, action)
 		if err != nil {
 			return err
 		}
@@ -535,12 +511,7 @@ func nfsSwitchPerformanceTier(c *CmdConfig) error {
 	}
 
 	if wait {
-		actionID, err := strconv.Atoi(action.ID)
-		if err != nil {
-			return err
-		}
-
-		_, err = actionWait(c, actionID, 5)
+		action, err = nfsActionWait(c, action)
 		if err != nil {
 			return err
 		}
@@ -729,8 +700,65 @@ func normalizeProtocols(protocols []string) []string {
 	return out
 }
 
-func displayNfs(c *CmdConfig, shares ...do.Nfs) error {
-	item := &displayers.Nfs{NfsShares: shares}
+// nfsActionWait waits for an NFS action started by this command, honoring
+// --wait-timeout. NFS action IDs are UUIDs and live under /v2/nfs/actions, so
+// they must not go through the numeric Droplet-style action poller.
+func nfsActionWait(c *CmdConfig, action *do.NfsAction) (*do.NfsAction, error) {
+	w, err := newWaiter(c)
+	if err != nil {
+		return nil, err
+	}
+
+	return waitForNfsAction(w, c.NfsActions(), action, defaultWaitInterval)
+}
+
+// waitForNfsAction polls an NFS action until it completes or fails. It only
+// reads the action; it never re-submits the operation. On failure or timeout
+// it returns the last action it saw (when any) along with the error.
+func waitForNfsAction(w waiter, as do.NfsActionsService, action *do.NfsAction, interval time.Duration) (*do.NfsAction, error) {
+	if action == nil || action.NfsAction == nil || action.ID == "" {
+		return action, fmt.Errorf("cannot wait: the API returned an NFS action without an ID")
+	}
+
+	actionID := action.ID
+	last := action
+
+	err := w.wait(waitOp{
+		Activity: fmt.Sprintf("Running NFS action (%s)", actionID),
+		Subject:  fmt.Sprintf("NFS action (%s) to complete", actionID),
+		Success:  fmt.Sprintf("NFS action (%s) completed", actionID),
+		Interval: interval,
+	}, func() (bool, string, error) {
+		a, err := as.Get(actionID)
+		if err != nil {
+			return false, "", err
+		}
+		if a == nil || a.NfsAction == nil {
+			return false, "", fmt.Errorf("empty response polling NFS action (%s)", actionID)
+		}
+
+		last = a
+
+		switch a.Status {
+		case godo.NfsActionStatusCompleted:
+			return true, a.Status, nil
+		case godo.NfsActionStatusFailed:
+			return false, "", fmt.Errorf("NFS action (%s) failed", actionID)
+		default:
+			// IN_PROGRESS and anything not terminal: keep polling until
+			// --wait-timeout ends the wait.
+			return false, "", nil
+		}
+	})
+	if err != nil {
+		return last, err
+	}
+
+	return last, nil
+}
+
+func displayNfs(c *CmdConfig, short bool, shares ...do.Nfs) error {
+	item := &displayers.Nfs{NfsShares: shares, Short: short}
 	return c.Display(item)
 }
 
