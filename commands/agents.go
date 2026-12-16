@@ -2616,7 +2616,7 @@ func runAgentsUpdateConfig(c *CmdConfig, sessionID string) error {
 }
 
 // agentEffortLevels are the reasoning effort levels `update --effort` takes.
-var agentEffortLevels = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+var agentEffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
 
 // agentEffortFlagDesc is the help text of `update --effort`.
 var agentEffortFlagDesc = "Reasoning effort of the session: one of " + strings.Join(agentEffortLevels, ", ") +

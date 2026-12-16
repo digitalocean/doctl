@@ -436,7 +436,7 @@ func TestRunAgentsUpdate_EffortRefusesALevelItDoesNotKnowBeforeTheCall(t *testin
 		// No UpdateSessionConfig expectation: the call is never made.
 		err := RunAgentsUpdate(config)
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "must be one of none, minimal, low, medium, high, xhigh, max")
+		assert.Contains(t, err.Error(), "must be one of low, medium, high, xhigh, max")
 	})
 }
 
