@@ -97,6 +97,15 @@ func TestNfsCommand(t *testing.T) {
 	cmd := Nfs()
 	assert.NotNil(t, cmd)
 	assertCommandNames(t, cmd, "create", "list", "get", "delete", "snapshot", "resize", "attach", "detach", "reassign", "switch-performance-tier", "access-point")
+
+	for _, name := range []string{"get", "list"} {
+		sub, _, err := cmd.Find([]string{name})
+		require.NoError(t, err)
+		formatFlag := sub.Flags().Lookup("format")
+		require.NotNil(t, formatFlag)
+		assert.Contains(t, formatFlag.Usage, "`Host`")
+		assert.Contains(t, formatFlag.Usage, "`MountPath`")
+	}
 }
 
 func TestRunNfsAccessPointCreate(t *testing.T) {

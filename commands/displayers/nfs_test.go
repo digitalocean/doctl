@@ -24,11 +24,13 @@ import (
 func TestNfsMountInfoColumns(t *testing.T) {
 	share := do.Nfs{Nfs: &godo.Nfs{ID: "share-id", Host: "10.0.0.5", MountPath: "/123/share-id"}}
 
-	list := &Nfs{NfsShares: []do.Nfs{share}}
+	list := &Nfs{NfsShares: []do.Nfs{share}, Short: true}
 	assert.NotContains(t, list.Cols(), "Host")
 	assert.NotContains(t, list.Cols(), "MountPath")
+	assert.Contains(t, list.ColMap(), "Host")
+	assert.Contains(t, list.ColMap(), "MountPath")
 
-	get := &Nfs{NfsShares: []do.Nfs{share}, ShowMountInfo: true}
+	get := &Nfs{NfsShares: []do.Nfs{share}}
 	assert.Equal(t, []string{"Host", "MountPath"}, get.Cols()[len(get.Cols())-2:])
 
 	row := get.KV()[0]

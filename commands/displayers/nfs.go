@@ -23,8 +23,8 @@ import (
 
 type Nfs struct {
 	NfsShares []do.Nfs
-	// ShowMountInfo adds Host and MountPath to the default columns.
-	ShowMountInfo bool
+	// Short omits Host and MountPath from the default columns.
+	Short bool
 }
 
 var _ Displayable = &Nfs{}
@@ -37,10 +37,10 @@ func (n *Nfs) Cols() []string {
 	cols := []string{
 		"ID", "Name", "Size", "Region", "Status", "CreatedAt", "VpcIDs",
 	}
-	if n.ShowMountInfo {
-		cols = append(cols, "Host", "MountPath")
+	if n.Short {
+		return cols
 	}
-	return cols
+	return append(cols, "Host", "MountPath")
 }
 
 func (n *Nfs) ColMap() map[string]string {

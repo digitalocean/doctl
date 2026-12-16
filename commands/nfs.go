@@ -226,7 +226,7 @@ func nfsCreate(c *CmdConfig) error {
 		return err
 	}
 
-	return displayNfs(c, *share)
+	return displayNfs(c, true, *share)
 }
 
 func nfsGet(c *CmdConfig) error {
@@ -240,7 +240,7 @@ func nfsGet(c *CmdConfig) error {
 		return err
 	}
 
-	return c.Display(&displayers.Nfs{NfsShares: []do.Nfs{*share}, ShowMountInfo: true})
+	return displayNfs(c, false, *share)
 }
 
 func nfsList(c *CmdConfig) error {
@@ -250,7 +250,7 @@ func nfsList(c *CmdConfig) error {
 		return err
 	}
 
-	return displayNfs(c, shares...)
+	return displayNfs(c, true, shares...)
 }
 
 func nfsDelete(c *CmdConfig) error {
@@ -757,8 +757,8 @@ func waitForNfsAction(w waiter, as do.NfsActionsService, action *do.NfsAction, i
 	return last, nil
 }
 
-func displayNfs(c *CmdConfig, shares ...do.Nfs) error {
-	item := &displayers.Nfs{NfsShares: shares}
+func displayNfs(c *CmdConfig, short bool, shares ...do.Nfs) error {
+	item := &displayers.Nfs{NfsShares: shares, Short: short}
 	return c.Display(item)
 }
 
