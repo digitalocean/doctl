@@ -5548,8 +5548,37 @@ func drainStream(stream *godo.HostedAgentSessionStream, out io.Writer, pending *
 		}
 		cursor.set(ev.EventID)
 	}
+	// A delivered steer can land while the reply it cut off is still arriving:
+	// the agent switches as soon as it takes the steer, but the last words of
+	// the old reply are already on their way and reach us after run.steered.
+	// Printed as they come, those words land under the "↳ steered" line and
+	// the new reply is glued onto them ("…interest inWindmills"). So the line
+	// is held while tokens of the cut-off message (same source_event_id) keep
+	// coming, and printed — after the old draft is closed — at the first event
+	// that is anything else. Without a source id there is no telling the two
+	// replies apart, and the line prints at once as before.
+	var lastTokenSrc string
+	var heldSteer *godo.HostedAgentEvent
+	var heldSteerSrc string
+	releaseSteer := func() {
+		if heldSteer == nil {
+			return
+		}
+		ev := *heldSteer
+		heldSteer = nil
+		reasoning.end()
+		thinking.stop()
+		acc.flush(out)
+		dedup.reset()
+		renderEvent(out, ev)
+	}
 	for stream.Next() {
 		ev := stream.Current()
+
+		if heldSteer != nil && ev.Kind != godo.HostedAgentEventKindStreamState &&
+			ev.Kind != godo.HostedAgentEventKindRunLog && !continuesCutOffReply(ev, heldSteerSrc) {
+			releaseSteer()
+		}
 
 		// stream.state reports the health of the connection, not session
 		// activity, so it never renders as an event and never moves the cursor.
@@ -5612,6 +5641,9 @@ func drainStream(stream *godo.HostedAgentSessionStream, out io.Writer, pending *
 			warmup.clear()
 			var p tokenChunkPayload
 			if err := json.Unmarshal(ev.Payload, &p); err == nil && dedup.allow(p.Text) {
+				if !p.IsReasoning {
+					lastTokenSrc = ev.SourceEventID
+				}
 				if p.IsReasoning {
 					// SPI TokenChunk.is_reasoning: stream live and separately
 					// from the final answer, which starts at the first
@@ -5731,6 +5763,19 @@ func drainStream(stream *godo.HostedAgentSessionStream, out io.Writer, pending *
 					renderApprovalResolvedLine(out, p.HitlID, label, p.Outcome)
 				}
 			}
+		case hostedAgentEventKindRunSteered:
+			if acc.buf.Len() > 0 && lastTokenSrc != "" && steerDelivered(ev) {
+				held := ev
+				heldSteer, heldSteerSrc = &held, lastTokenSrc
+				break
+			}
+			warmup.clear()
+			reasoning.end()
+			thinking.stop()
+			acc.flush(out)
+			flushAwaitingApproval(out, &awaiting, hitlLabels)
+			dedup.reset()
+			renderEvent(out, ev)
 		case godo.HostedAgentEventKindRunLog:
 			// renderEvent prints nothing for run.log, and the runtime emits it
 			// interleaved with token chunks. Flushing the accumulator on it cut
@@ -5825,6 +5870,7 @@ func drainStream(stream *godo.HostedAgentSessionStream, out io.Writer, pending *
 	}
 	// Stream ended without a terminal run event (e.g. transient disconnect):
 	// render whatever assistant text we have so it isn't lost.
+	releaseSteer()
 	reasoning.end()
 	thinking.stop()
 	acc.flush(out)
@@ -9347,6 +9393,23 @@ type runSteeredPayload struct {
 	RunID   string    `json:"run_id,omitempty"`
 	Text    string    `json:"text"`
 	Actor   *runActor `json:"actor,omitempty"`
+}
+
+// steerDelivered reports whether ev is a run.steered that joined the running
+// turn, the only outcome that can cut a reply off mid-stream.
+func steerDelivered(ev godo.HostedAgentEvent) bool {
+	var p runSteeredPayload
+	return json.Unmarshal(ev.Payload, &p) == nil && p.Outcome == runSteeredDelivered
+}
+
+// continuesCutOffReply reports whether ev is another answer token of the
+// message a held steer cut off, which belongs above the "↳ steered" line.
+func continuesCutOffReply(ev godo.HostedAgentEvent, src string) bool {
+	if ev.Kind != godo.HostedAgentEventKindTokenChunk || ev.SourceEventID != src {
+		return false
+	}
+	var p tokenChunkPayload
+	return json.Unmarshal(ev.Payload, &p) == nil && !p.IsReasoning
 }
 
 // maxSteerEchoRunes caps the steer text echoed in the transcript, which only

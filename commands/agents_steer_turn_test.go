@@ -15,7 +15,9 @@ package commands
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http/httptest"
 	"strings"
@@ -194,4 +196,75 @@ func TestDrainStream_RendersRunSteered(t *testing.T) {
 
 	assert.Contains(t, out.String(), `↳ steered: "use v2"`)
 	assert.Equal(t, "run-1", thinking.steerTarget())
+}
+
+// srcTokenFrame is an answer token of the agent message src.
+func srcTokenFrame(eventID, runID, src, text string) string {
+	data, _ := json.Marshal(map[string]any{"text": text})
+	return fmt.Sprintf(
+		"id: %s\ndata: {\"event_id\":\"%s\",\"run_id\":\"%s\",\"source_event_id\":\"%s\",\"type\":\"%s\",\"data\":%s}\n\n",
+		eventID, eventID, runID, src, godo.HostedAgentEventKindTokenChunk, data,
+	)
+}
+
+func drainSteerFrames(t *testing.T, body string) string {
+	t.Helper()
+	srv := httptest.NewServer(hostedAgentSSEHandler(body, nil))
+	t.Cleanup(srv.Close)
+	client, err := godo.New(nil, godo.SetBaseURL(srv.URL+"/"))
+	require.NoError(t, err)
+	stream := openHostedAgentStream(t, client, nil)
+	defer stream.Close()
+	var out bytes.Buffer
+	drainStream(stream, &out, &pendingHITL{}, &eventCursor{}, newThinkingState(io.Discard), nil, &tokenDeduper{})
+	return out.String()
+}
+
+// The last words of a reply cut off by a steer arrive after run.steered. They
+// belong to the old reply, above the steered line, and the new reply starts
+// below it instead of being glued onto them.
+func TestDrainStream_CutOffReplyTailPrintsAboveTheSteeredLine(t *testing.T) {
+	out := drainSteerFrames(t,
+		promptFrame("evt-1", "run-1", godo.HostedAgentEventKindRunStarted, `{}`)+
+			srcTokenFrame("evt-2", "run-1", "msg-old", "The Renaissance")+
+			promptFrame("evt-3", "run-1", hostedAgentEventKindRunSteered, `{"outcome":1,"run_id":"run-1","text":"windmills"}`)+
+			srcTokenFrame("evt-4", "run-1", "msg-old", " brought renewed interest in")+
+			srcTokenFrame("evt-5", "run-1", "msg-new", "Windmills have a long history.")+
+			promptFrame("evt-6", "run-1", godo.HostedAgentEventKindRunCompleted, `{}`))
+
+	tail := strings.Index(out, "renewed interest in")
+	steer := strings.Index(out, `↳ steered: "windmills"`)
+	reply := strings.Index(out, "Windmills have")
+	require.True(t, tail >= 0 && steer >= 0 && reply >= 0, out)
+	assert.Less(t, tail, steer, "the cut-off reply's tail prints above the steered line")
+	assert.Less(t, steer, reply, "the new reply prints below the steered line")
+	assert.NotContains(t, out, "inWindmills")
+}
+
+// A steer that is held for the cut-off reply still prints when the turn ends
+// with no new reply after it.
+func TestDrainStream_HeldSteerPrintsAtRunEnd(t *testing.T) {
+	out := drainSteerFrames(t,
+		promptFrame("evt-1", "run-1", godo.HostedAgentEventKindRunStarted, `{}`)+
+			srcTokenFrame("evt-2", "run-1", "msg-old", "Partial")+
+			promptFrame("evt-3", "run-1", hostedAgentEventKindRunSteered, `{"outcome":1,"run_id":"run-1","text":"stop"}`)+
+			promptFrame("evt-4", "run-1", godo.HostedAgentEventKindRunCompleted, `{}`))
+
+	steer := strings.Index(out, `↳ steered: "stop"`)
+	done := strings.Index(out, "run complete")
+	require.True(t, steer >= 0 && done >= 0, out)
+	assert.Less(t, strings.Index(out, "Partial"), steer)
+	assert.Less(t, steer, done)
+}
+
+// Tokens without a source id cannot be told apart, so the line prints at once.
+func TestDrainStream_SteerWithoutSourceIDsPrintsImmediately(t *testing.T) {
+	out := drainSteerFrames(t,
+		promptFrame("evt-1", "run-1", godo.HostedAgentEventKindRunStarted, `{}`)+
+			promptTokenFrame("evt-2", "run-1", "Old", false)+
+			promptFrame("evt-3", "run-1", hostedAgentEventKindRunSteered, `{"outcome":1,"run_id":"run-1","text":"go"}`)+
+			promptTokenFrame("evt-4", "run-1", "New", false)+
+			promptFrame("evt-5", "run-1", godo.HostedAgentEventKindRunCompleted, `{}`))
+
+	assert.Less(t, strings.Index(out, `↳ steered: "go"`), strings.Index(out, "New"), out)
 }
