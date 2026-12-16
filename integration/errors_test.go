@@ -14,6 +14,7 @@ var (
 
 Did you mean this?
 	apps
+	ads
 
 Run 'doctl --help' for usage.`
 )
