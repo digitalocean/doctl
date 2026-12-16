@@ -35,6 +35,7 @@ type NfsActionsService interface {
 	Detach(id, vpcID, region string) (*NfsAction, error)
 	Reassign(id, oldVpcID, newVpcID string) (*NfsAction, error)
 	SwitchPerformanceTier(id, tier string) (*NfsAction, error)
+	Get(actionID string) (*NfsAction, error)
 }
 
 type nfsActionsService struct {
@@ -92,6 +93,14 @@ func (s *nfsActionsService) Reassign(id, oldVpcID, newVpcID string) (*NfsAction,
 
 func (s *nfsActionsService) SwitchPerformanceTier(id, tier string) (*NfsAction, error) {
 	action, _, err := s.client.NfsActions.SwitchPerformanceTier(context.TODO(), id, tier)
+	if err != nil {
+		return nil, err
+	}
+	return &NfsAction{NfsAction: action}, nil
+}
+
+func (s *nfsActionsService) Get(actionID string) (*NfsAction, error) {
+	action, _, err := s.client.NfsActions.Get(context.TODO(), actionID)
 	if err != nil {
 		return nil, err
 	}
