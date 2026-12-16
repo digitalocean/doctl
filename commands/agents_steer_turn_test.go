@@ -18,7 +18,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/charmbracelet/lipgloss"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -267,4 +269,147 @@ func TestDrainStream_SteerWithoutSourceIDsPrintsImmediately(t *testing.T) {
 			promptFrame("evt-5", "run-1", godo.HostedAgentEventKindRunCompleted, `{}`))
 
 	assert.Less(t, strings.Index(out, `↳ steered: "go"`), strings.Index(out, "New"), out)
+}
+
+// steerOffErr is harness-api's refusal when the team is not on
+// open_harness_steer_turn.
+func steerOffErr() error {
+	return &godo.ErrorResponse{
+		Response: &http.Response{StatusCode: http.StatusForbidden},
+		Message:  "turn steering is not enabled for this team",
+	}
+}
+
+// With steering off for the team, the first Enter explains once and gives the
+// message back; from then on Enter queues instead of asking again, so repeated
+// Enters cannot stack up identical refusals.
+func TestHandleAttachByte_SteeringOffForTheTeamQueuesAfterOneNotice(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		var out bytes.Buffer
+		config.Out = &out
+		thinking := runningTurn("run-1")
+		gomock.InOrder(
+			tm.hostedAgents.EXPECT().SteerTurn("sess", "run-1", "use v2").Return(do.HostedAgentSteerTurnResult{}, steerOffErr()),
+			tm.hostedAgents.EXPECT().SendInput("sess", &godo.HostedAgentSendInputRequest{Text: "use v2"}).
+				Return(&godo.HostedAgentSendInputResponse{RunID: "run-2"}, nil),
+			tm.hostedAgents.EXPECT().SendInput("sess", &godo.HostedAgentSendInputRequest{Text: "and v3"}).
+				Return(&godo.HostedAgentSendInputResponse{RunID: "run-3"}, nil),
+		)
+
+		state := typeAndPress(t, config, tm.hostedAgents, thinking, "use v2", 0x0d)
+		assert.Equal(t, "use v2", string(state.lineBuf), "the refused message comes back to the prompt")
+		assert.Equal(t, 1, strings.Count(out.String(), "Steering is off for this team"))
+		assert.NotContains(t, out.String(), "Steer not sent")
+
+		typeAndPress(t, config, tm.hostedAgents, thinking, "use v2", 0x0d)
+		typeAndPress(t, config, tm.hostedAgents, thinking, "and v3", 0x0d)
+		assert.Equal(t, 1, strings.Count(out.String(), "Steering is off for this team"), "explained once: %q", out.String())
+		assert.Equal(t, 2, strings.Count(out.String(), "Message queued"), out.String())
+	})
+}
+
+// Steering off retires the "tab queues" hint, since Enter queues too, while
+// Tab still queues as the notice said.
+func TestSteeringOff_HintAndTab(t *testing.T) {
+	thinking := runningTurn("run-1")
+	assert.Contains(t, thinking.frameLabel(), queueTurnHint)
+	thinking.markSteerDisabled()
+	assert.NotContains(t, thinking.frameLabel(), queueTurnHint)
+	assert.Empty(t, thinking.steerTarget())
+
+	state := newAttachState(io.Discard, &pendingHITL{})
+	state.lineBuf = []byte("later")
+	assert.True(t, tabQueuesAttachInput(state, thinking))
+}
+
+// Any other 403 (or error) is not taken as steering being off.
+func TestSteerDisabledErr(t *testing.T) {
+	assert.True(t, steerDisabledErr(steerOffErr()))
+	assert.False(t, steerDisabledErr(&godo.ErrorResponse{Response: &http.Response{StatusCode: http.StatusForbidden}, Message: "forbidden"}))
+	assert.False(t, steerDisabledErr(errors.New("403 turn steering is not enabled for this team")))
+}
+
+// An agent that cannot steer is treated like steering being off: one notice,
+// the message back, then Enter queues for the rest of the attach.
+func TestHandleAttachByte_UnsupportedAgentQueuesAfterOneNotice(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		var out bytes.Buffer
+		config.Out = &out
+		thinking := runningTurn("run-1")
+		gomock.InOrder(
+			tm.hostedAgents.EXPECT().SteerTurn("sess", "run-1", "use v2").
+				Return(do.HostedAgentSteerTurnResult{Outcome: do.HostedAgentSteerTurnUnsupported, RunID: "run-1"}, nil),
+			tm.hostedAgents.EXPECT().SendInput("sess", &godo.HostedAgentSendInputRequest{Text: "use v2"}).
+				Return(&godo.HostedAgentSendInputResponse{RunID: "run-2"}, nil),
+		)
+
+		state := typeAndPress(t, config, tm.hostedAgents, thinking, "use v2", 0x0d)
+		assert.Equal(t, "use v2", string(state.lineBuf))
+		typeAndPress(t, config, tm.hostedAgents, thinking, "use v2", 0x0d)
+
+		assert.Equal(t, 1, strings.Count(out.String(), "can't be steered"), out.String())
+		assert.Equal(t, 1, strings.Count(out.String(), "Message queued"), out.String())
+		assert.NotContains(t, thinking.frameLabel(), queueTurnHint)
+	})
+}
+
+// A message queued behind the open turn stays listed until a turn starts, then
+// the oldest one goes first.
+func TestThinkingState_QueuedMessagesPopInOrder(t *testing.T) {
+	thinking := runningTurn("run-1")
+	changes := 0
+	thinking.onQueueChange = func() { changes++ }
+	thinking.addQueued("cats")
+	thinking.addQueued("dogs")
+	assert.Equal(t, []string{"cats", "dogs"}, thinking.queuedMessages())
+	assert.Contains(t, thinking.frameLabel(), "2 queued")
+
+	thinking.startTurn("run-2")
+	assert.Equal(t, []string{"dogs"}, thinking.queuedMessages())
+	assert.Contains(t, thinking.frameLabel(), "1 queued")
+	thinking.startTurn("run-3")
+	assert.Empty(t, thinking.queuedMessages())
+	assert.NotContains(t, thinking.frameLabel(), "queued")
+	assert.Equal(t, 4, changes)
+}
+
+// Enter with steering off, and Tab, both add the message to the list; a steer
+// does not.
+func TestHandleAttachByte_QueuedSendIsListed(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Out = io.Discard
+		thinking := runningTurn("run-1")
+		tm.hostedAgents.EXPECT().SteerTurn("sess", "run-1", "steer me").
+			Return(do.HostedAgentSteerTurnResult{Outcome: do.HostedAgentSteerTurnSteered, RunID: "run-1"}, nil)
+		tm.hostedAgents.EXPECT().SendInput("sess", &godo.HostedAgentSendInputRequest{Text: "later please"}).
+			Return(&godo.HostedAgentSendInputResponse{RunID: "run-2"}, nil)
+
+		typeAndPress(t, config, tm.hostedAgents, thinking, "steer me", 0x0d)
+		assert.Empty(t, thinking.queuedMessages())
+		typeAndPress(t, config, tm.hostedAgents, thinking, "later please", '\t')
+		assert.Equal(t, []string{"later please"}, thinking.queuedMessages())
+	})
+}
+
+// While a reply streams, each queued message is pinned on its own dim row
+// above the prompt, cut to the terminal's width.
+func TestAttachDisplay_QueuedMessagesPinnedAboveThePrompt(t *testing.T) {
+	state, out := streamingAttachState(t)
+	queued := []string{"Now write 3 short paragraphs about cats.", strings.Repeat("dogs ", 40)}
+	state.display.setQueued(func() []string { return queued })
+
+	state.display.redraw()
+
+	got := out.String()
+	assert.Contains(t, got, "\x1b7\r\n\x1b[J\x1b[2m  ⧗ queued: Now write 3 short paragraphs about cats.\x1b[22m\r\n\x1b[2m  ⧗ queued: dogs")
+	assert.Contains(t, got, "…\x1b[22m\x1b8", "a long message is cut to one row")
+	for _, row := range state.display.queuedRowsLocked() {
+		assert.LessOrEqual(t, lipgloss.Width(row), 80)
+	}
+	assert.True(t, state.display.pinned)
+
+	queued = nil
+	out.Reset()
+	state.display.redraw()
+	assert.NotContains(t, out.String(), "queued:")
 }

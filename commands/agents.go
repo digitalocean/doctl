@@ -3571,6 +3571,8 @@ func attachToSession(c *CmdConfig, sess *do.HostedAgentSession) error {
 	// The run's closing line repaints the prompt while the turn still reads
 	// open; repaint once more when it closes, or the hint outlives the turn.
 	thinking.onOpenChange = state.display.redraw
+	state.display.setQueued(thinking.queuedMessages)
+	thinking.onQueueChange = state.display.redraw
 
 	warmup := newWarmupState(c.Out, sess.CreatedAt.Time)
 	warmup.enableStatusPoll(func() (*do.HostedAgentSession, error) {
@@ -4552,9 +4554,20 @@ type thinkingState struct {
 	// cancelUnsupported latches once the server says this session's agent
 	// cannot cancel a turn, which retires the Esc hint for the attach.
 	cancelUnsupported bool
-	cancel            context.CancelFunc
-	done              chan struct{}
-	label             string
+	// steerDisabled latches once the server says steering can never work in
+	// this attach (off for the team, or an agent that cannot take input
+	// mid-turn): Enter mid-turn then queues, as it did before steering
+	// existed, instead of asking again and being refused again.
+	steerDisabled bool
+	// queued holds the messages this window queued behind the open turn, in
+	// order, so they stay on screen until each one's turn starts. Only this
+	// window's: the server has no queue to list yet (MARSOHS-3816).
+	queued []string
+	// onQueueChange, when set, runs after queued changes, outside s.mu.
+	onQueueChange func()
+	cancel        context.CancelFunc
+	done          chan struct{}
+	label         string
 }
 
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
@@ -4585,7 +4598,40 @@ func (s *thinkingState) startTurn(runID string) {
 	defer s.openChanged(changed)
 	s.turnRunID = runID
 	s.cancelRequested = ""
+	// The next turn is the oldest queued message's.
+	popped := len(s.queued) > 0
+	if popped {
+		s.queued = s.queued[1:]
+	}
+	notify := s.onQueueChange
 	s.mu.Unlock()
+	if popped && notify != nil {
+		notify()
+	}
+}
+
+// addQueued records a message sent behind the open turn.
+func (s *thinkingState) addQueued(text string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.queued = append(s.queued, text)
+	notify := s.onQueueChange
+	s.mu.Unlock()
+	if notify != nil {
+		notify()
+	}
+}
+
+// queuedMessages returns a copy of this window's queued messages, oldest first.
+func (s *thinkingState) queuedMessages() []string {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.queued...)
 }
 
 // claimTurnCancel returns the open turn's run_id and marks a cancel as sent
@@ -4652,8 +4698,24 @@ func (s *thinkingState) decorateLocked(label string) string {
 	case !s.cancelUnsupported:
 		label += " · " + cancelTurnHint
 	}
+	if n := len(s.queued); n > 0 {
+		label += fmt.Sprintf(" · %d queued", n)
+	}
+	if s.steerDisabled {
+		// Enter queues too, so there is no other key to point at.
+		return label
+	}
 	// Enter steers while a turn is open, so say how to queue instead.
 	return label + " · " + queueTurnHint
+}
+
+// markSteerDisabled records that steering cannot work for the rest of the
+// attach: the team's flag is off, or the agent cannot steer. Neither changes
+// mid-session, and a reattach asks again.
+func (s *thinkingState) markSteerDisabled() {
+	s.mu.Lock()
+	s.steerDisabled = true
+	s.mu.Unlock()
 }
 
 // steerTarget returns the run_id of the open turn a typed message would steer,
@@ -4663,7 +4725,7 @@ func (s *thinkingState) decorateLocked(label string) string {
 func (s *thinkingState) steerTarget() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.turnRunning {
+	if !s.turnRunning || s.steerDisabled {
 		return ""
 	}
 	return s.turnRunID
@@ -5443,6 +5505,15 @@ func isRunTerminalErr(err error) bool {
 	msg, status, ok := agentAPIError(err)
 	return ok && status == http.StatusConflict &&
 		strings.Contains(strings.ToLower(msg), "run is terminal")
+}
+
+// steerDisabledErr reports whether a steer was refused because steering is
+// not enabled for the caller's team (open_harness_steer_turn off), as opposed
+// to any other 403.
+func steerDisabledErr(err error) bool {
+	msg, status, ok := agentAPIError(err)
+	return ok && status == http.StatusForbidden &&
+		strings.Contains(strings.ToLower(msg), "steering is not enabled")
 }
 
 // agentAPIError unwraps err to a *godo.ErrorResponse and returns its effective
@@ -7219,7 +7290,10 @@ type promptDisplay struct {
 	// hint, when set and returning non-empty, is shown dimmed in an empty
 	// prompt and never becomes input: the first keystroke replaces it.
 	hint func() string
-	raw  bool
+	// queued, when set, lists the messages waiting for a later turn. While a
+	// reply streams they are pinned above the prompt, one row each.
+	queued func() []string
+	raw    bool
 	// midLine: cursor is at the end of a previous tokenless write. Next
 	// Write must not clear-line, next echo must not paint to that line.
 	midLine bool
@@ -7583,7 +7657,8 @@ func (p *promptDisplay) pinPromptLocked() {
 	if line == "" {
 		hint = p.hintLocked(p.prompt())
 	}
-	if line == "" && held == "" && hint == "" {
+	queued := p.queuedRowsLocked()
+	if line == "" && held == "" && hint == "" && len(queued) == 0 {
 		return
 	}
 	cols := p.columnsLocked()
@@ -7595,8 +7670,15 @@ func (p *promptDisplay) pinPromptLocked() {
 		}
 		body.WriteString(held)
 	}
+	for _, q := range queued {
+		if body.Len() > 0 {
+			body.WriteString("\r\n")
+		}
+		rows++
+		body.WriteString(q)
+	}
 	if line != "" || hint != "" {
-		if held != "" {
+		if body.Len() > 0 {
 			body.WriteString("\r\n")
 		}
 		prompt := p.prompt()
@@ -7717,6 +7799,39 @@ func (p *promptDisplay) Write(b []byte) (int, error) {
 // paintPromptLocked draws prompt + lineBuf and restores the caret. When clear
 // is true it first erases every row the previous prompt occupied; when false
 // it paints on the current (fresh) line after a newline-terminated write.
+// setQueued installs the queued-messages provider. See promptDisplay.queued.
+func (p *promptDisplay) setQueued(queued func() []string) {
+	p.mu.Lock()
+	p.queued = queued
+	p.mu.Unlock()
+}
+
+// queuedRowsLocked renders each queued message as one dim row cut to the
+// terminal's width.
+func (p *promptDisplay) queuedRowsLocked() []string {
+	if p.queued == nil || p.freezeLine {
+		return nil
+	}
+	msgs := p.queued()
+	if len(msgs) == 0 {
+		return nil
+	}
+	const lead = "  ⧗ queued: "
+	room := p.columnsLocked() - lipgloss.Width(lead) - 1
+	if room < 8 {
+		return nil
+	}
+	rows := make([]string, 0, len(msgs))
+	for _, m := range msgs {
+		m = strings.Join(strings.Fields(m), " ")
+		if lipgloss.Width(m) > room {
+			m = truncateRunes(m, room)
+		}
+		rows = append(rows, "\x1b[2m"+lead+m+"\x1b[22m")
+	}
+	return rows
+}
+
 // setHint installs the empty-prompt placeholder. See promptDisplay.hint.
 func (p *promptDisplay) setHint(hint func() string) {
 	p.mu.Lock()
@@ -8530,7 +8645,9 @@ func submitAttachBuffer(c *CmdConfig, svc do.HostedAgentsService, sessionID stri
 // rather than complete a slash command: a turn is running, so Enter would
 // steer it, and there is a message (not a command) to send.
 func tabQueuesAttachInput(state *attachState, thinking *thinkingState) bool {
-	if thinking == nil || thinking.steerTarget() == "" {
+	// isTurnRunning rather than steerTarget: with steering off for the team,
+	// Tab still queues, as the earlier refusal told the user it would.
+	if thinking == nil || !thinking.isTurnRunning() {
 		return false
 	}
 	state.mu.Lock()
@@ -8576,7 +8693,7 @@ func dispatchAttachLine(c *CmdConfig, svc do.HostedAgentsService, sessionID, lin
 	}
 	if !queue && thinking != nil {
 		if runID := thinking.steerTarget(); runID != "" {
-			return steerAttachLine(c, svc, sessionID, runID, line, state)
+			return steerAttachLine(c, svc, sessionID, runID, line, state, thinking)
 		}
 	}
 	turnRunning := thinking != nil && thinking.isTurnRunning()
@@ -8601,6 +8718,9 @@ func dispatchAttachLine(c *CmdConfig, svc do.HostedAgentsService, sessionID, lin
 		warmup.markInputQueued()
 	}
 	printAttachSendAck(c.Out, warmup, turnRunning)
+	if turnRunning && (warmup == nil || !warmup.isActive()) {
+		thinking.addQueued(line)
+	}
 	return false
 }
 
@@ -8609,7 +8729,7 @@ func dispatchAttachLine(c *CmdConfig, svc do.HostedAgentsService, sessionID, lin
 // the stream. A steer that was not sent gives the message back, so Enter sends
 // it as the next turn (or Tab queues it) without retyping. NO_TURN is not
 // resent automatically.
-func steerAttachLine(c *CmdConfig, svc do.HostedAgentsService, sessionID, runID, line string, state *attachState) (detach bool) {
+func steerAttachLine(c *CmdConfig, svc do.HostedAgentsService, sessionID, runID, line string, state *attachState, thinking *thinkingState) (detach bool) {
 	res, err := svc.SteerTurn(sessionID, runID, line)
 	if err != nil {
 		if isRunTerminalErr(err) {
@@ -8618,6 +8738,14 @@ func steerAttachLine(c *CmdConfig, svc do.HostedAgentsService, sessionID, runID,
 		}
 		if prepayBlockedErr(err) {
 			printPrepayBlocked(c, state, err)
+			restoreInput(state, line)
+			return false
+		}
+		if steerDisabledErr(err) {
+			// Said once: later messages queue instead of being refused again,
+			// so repeated Enters do not stack up identical refusals.
+			thinking.markSteerDisabled()
+			fmt.Fprintln(c.Out, colorize("Steering is off for this team, so from now on Enter queues messages for the next turn. This one was not sent: press Enter to queue it.", colMuted))
 			restoreInput(state, line)
 			return false
 		}
@@ -8635,7 +8763,10 @@ func steerAttachLine(c *CmdConfig, svc do.HostedAgentsService, sessionID, runID,
 		fmt.Fprintln(c.Out, colorize(fmt.Sprintf("Run %s had already ended, so your message was not sent. Press Enter to send it as a new prompt.", runID), colMuted))
 		restoreInput(state, line)
 	case do.HostedAgentSteerTurnUnsupported:
-		fmt.Fprintln(c.Out, colorize("This agent can't be steered mid-turn, so your message was not sent. Tab queues it for the next turn.", colMuted))
+		// Like steering being off: the agent will never take a steer, so say
+		// it once and queue from then on.
+		thinking.markSteerDisabled()
+		fmt.Fprintln(c.Out, colorize("This agent can't be steered mid-turn, so from now on Enter queues messages for the next turn. This one was not sent: press Enter to queue it.", colMuted))
 		restoreInput(state, line)
 	default:
 		fmt.Fprintf(c.Out, "steer failed: unexpected outcome %q\n", res.Outcome)
