@@ -1,5 +1,10 @@
 # Change Log
 
+## [1.257.0] - 2026-12-17
+
+- #1293 - @amandhaw - hosted agents: add ReasoningEffort to UpdateSessionConfig (MARSOHS-3762)
+- #1292 - @llDrLove - CON-14637 Add spot_reclaimed_at property to node pool response
+
 ## [1.256.0] - 2026-12-14
 
 - #1283 - @apinonformoso - microvms: add CreateCheckpointFromImage (MDROP-961)
