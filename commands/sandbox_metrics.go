@@ -14,6 +14,7 @@ limitations under the License.
 package commands
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -32,11 +33,16 @@ import (
 // hostmetrics for this fleet are stored in mem1; not overridable.
 const sandboxInsightsRegion = "mem1"
 
+// sandboxInsightsUnavailable matches godo/sandbox.InsightsUnavailableMsg.
+const sandboxInsightsUnavailable = "host metrics require the Insights API on https://api.digitalocean.com " +
+	"(token scopes insights:read or monitoring:read); " +
+	"this API URL returned a non-JSON Insights response"
+
 func addSandboxMetricsCmd(parent *Command) {
 	cmd := CmdBuilder(parent, RunSandboxMetrics, "metrics <sandbox-id>",
 		"Get sandbox host metrics",
 		"Returns E2B-shaped host metrics (CPU, memory, disk) for a sandbox from Insights PromQL. "+
-			"Requires a token with insights:read or monitoring:read.",
+			"Requires https://api.digitalocean.com (Insights is not on the sandbox preview host) and a token with insights:read or monitoring:read.",
 		Writer, displayerType(&displayers.SandboxMetric{}))
 	AddStringFlag(cmd, doctl.ArgSandboxMetricsStart, "", "",
 		"Unix timestamp (seconds) for the start of the window", requiredOpt())
@@ -113,7 +119,7 @@ func RunSandboxMetrics(c *CmdConfig) error {
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
-				errs[i] = fmt.Errorf("%s: %w", nq.key, err)
+				errs[i] = fmt.Errorf("%s: %w", nq.key, wrapSandboxInsightsErr(err))
 				return
 			}
 			results[nq.key] = out
@@ -128,6 +134,36 @@ func RunSandboxMetrics(c *CmdConfig) error {
 
 	metrics := assembleSandboxMetrics(results)
 	return c.Display(&displayers.SandboxMetric{Metrics: metrics})
+}
+
+func wrapSandboxInsightsErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	if sandboxInsightsResponseNotJSON(err) {
+		return fmt.Errorf("%s: %w", sandboxInsightsUnavailable, err)
+	}
+	return err
+}
+
+func sandboxInsightsResponseNotJSON(err error) bool {
+	var syn *json.SyntaxError
+	if errors.As(err, &syn) {
+		return true
+	}
+	var er *godo.ErrorResponse
+	if !errors.As(err, &er) {
+		return false
+	}
+	msg := strings.TrimSpace(er.Message)
+	if msg == "" {
+		return false
+	}
+	lower := strings.ToLower(msg)
+	return strings.HasPrefix(msg, "<!") ||
+		strings.HasPrefix(msg, "<html") ||
+		strings.Contains(lower, "<!doctype") ||
+		strings.Contains(lower, "<html")
 }
 
 func assembleSandboxMetrics(results map[string]*godo.PromQueryRangeResponse) []displayers.SandboxMetricRow {
