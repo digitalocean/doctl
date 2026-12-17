@@ -430,6 +430,43 @@ func TestMicroVMCreate_noIngress(t *testing.T) {
 	})
 }
 
+// --privileged=false must reach the API as an explicit false: omitting it
+// would create a privileged MicroVM on a team with Docker workloads.
+func TestMicroVMCreate_privilegedFalse(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		privileged := false
+		expected := &godo.MicroVMCreateRequest{
+			Name:       "sammy-microvm",
+			Region:     "nyc1",
+			Size:       &godo.MicroVMSizeRequest{CPU: 2, Memory: 4096},
+			Source:     &godo.MicroVMSource{OCIRef: "docker.io/library/nginx:1.27"},
+			Privileged: &privileged,
+		}
+		tm.microVMs.EXPECT().Create(expected).Return(&testMicroVM, nil)
+
+		config.Args = append(config.Args, "sammy-microvm")
+		config.Doit.Set(config.NS, doctl.ArgRegionSlug, "nyc1")
+		config.Doit.Set(config.NS, "cpu", 2)
+		config.Doit.Set(config.NS, "memory", 4096)
+		config.Doit.Set(config.NS, "oci-ref", "docker.io/library/nginx:1.27")
+		config.Doit.Set(config.NS, "privileged", false)
+
+		err := RunMicroVMCreate(config)
+		require.NoError(t, err)
+	})
+}
+
+func TestMicroVMCreate_privilegedNeedsOCIRef(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Args = append(config.Args, "sammy-microvm")
+		config.Doit.Set(config.NS, "checkpoint-id", "01a0ed98-0a74-75dd-a625-e4856adbc298")
+		config.Doit.Set(config.NS, "privileged", false)
+
+		err := RunMicroVMCreate(config)
+		require.ErrorContains(t, err, "--privileged is only valid with --oci-ref")
+	})
+}
+
 func TestMicroVMCreate_entrypointCommand(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		expected := &godo.MicroVMCreateRequest{

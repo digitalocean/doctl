@@ -56,6 +56,7 @@ func (m *MicroVM) ColMap() map[string]string {
 		"Egress":        "Egress",
 		"ForkID":        "Fork ID",
 		"ForkedFrom":    "Forked From",
+		"Privileged":    "Privileged",
 	}
 }
 
@@ -79,6 +80,7 @@ func (m *MicroVM) KV() []map[string]any {
 			"Egress":        formatMicroVMEgress(md.EgressPolicy),
 			"ForkID":        md.ForkID,
 			"ForkedFrom":    md.ForkedFrom,
+			"Privileged":    md.Privileged,
 		})
 	}
 	return out
