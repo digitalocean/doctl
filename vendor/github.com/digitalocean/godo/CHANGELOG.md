@@ -1,5 +1,10 @@
 # Change Log
 
+## [1.260.0] - 2026-12-18
+
+- #1300 - @schakraborty-do - microvms: add image mounts on create (MDROP-920)
+- #1289 - @sgupta832 - microvms: add the MicroVM image catalog calls (MDROP-971)
+
 ## [1.259.0] - 2026-12-18
 
 - #1297 - @zluther89 - SECSWE-5956: support for new resource limits endpoint
