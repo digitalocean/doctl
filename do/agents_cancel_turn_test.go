@@ -109,3 +109,58 @@ func TestHostedAgentsService_CancelTurnRequiresSessionID(t *testing.T) {
 	_, err = do.NewHostedAgentsService(client).CancelTurn("", "run-1")
 	assert.ErrorContains(t, err, "session id is required")
 }
+
+func TestHostedAgentsService_SteerTurn(t *testing.T) {
+	cases := []struct {
+		name    string
+		status  int
+		body    string
+		want    do.HostedAgentSteerTurnResult
+		wantErr string
+	}{
+		{"steered", http.StatusOK, `{"outcome":"steered","run_id":"run-1"}`, do.HostedAgentSteerTurnResult{Outcome: do.HostedAgentSteerTurnSteered, RunID: "run-1"}, ""},
+		{"no turn", http.StatusOK, `{"outcome":"no_turn","run_id":"run-1"}`, do.HostedAgentSteerTurnResult{Outcome: do.HostedAgentSteerTurnNoTurn, RunID: "run-1"}, ""},
+		{"unsupported, no run id echoed", http.StatusOK, `{"outcome":"unsupported"}`, do.HostedAgentSteerTurnResult{Outcome: do.HostedAgentSteerTurnUnsupported, RunID: "run-1"}, ""},
+		{"not enabled", http.StatusForbidden, `{"error":{"code":403,"message":"turn steering is not enabled for this team"}}`, do.HostedAgentSteerTurnResult{}, "403"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var gotMethod, gotPath string
+			var gotBody map[string]string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotMethod, gotPath = r.Method, r.URL.Path
+				_ = json.NewDecoder(r.Body).Decode(&gotBody)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			t.Cleanup(srv.Close)
+			client, err := godo.New(nil, godo.SetBaseURL(srv.URL+"/"))
+			require.NoError(t, err)
+
+			got, err := do.NewHostedAgentsService(client).SteerTurn("sess_x", "run-1", "use v2")
+
+			assert.Equal(t, http.MethodPost, gotMethod)
+			assert.Equal(t, "/v2/agents/sessions/sess_x/steer", gotPath)
+			assert.Equal(t, map[string]string{"run_id": "run-1", "text": "use v2"}, gotBody)
+			if tc.wantErr != "" {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func TestHostedAgentsService_SteerTurnRequiresSessionAndRunID(t *testing.T) {
+	client, err := godo.New(nil)
+	require.NoError(t, err)
+	svc := do.NewHostedAgentsService(client)
+
+	_, err = svc.SteerTurn("", "run-1", "hi")
+	assert.ErrorContains(t, err, "session id is required")
+	_, err = svc.SteerTurn("sess_x", "", "hi")
+	assert.ErrorContains(t, err, "run id is required")
+}
