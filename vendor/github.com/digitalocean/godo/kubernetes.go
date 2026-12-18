@@ -580,6 +580,8 @@ type KubernetesNodePool struct {
 	MaxNodes         int               `json:"max_nodes,omitempty"`
 	GPUPartitionMode string            `json:"gpu_partition_mode,omitempty"`
 
+	SpotReclaimedAt *time.Time `json:"spot_reclaimed_at,omitempty"`
+
 	Nodes []*KubernetesNode `json:"nodes,omitempty"`
 }
 

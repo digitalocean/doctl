@@ -238,6 +238,9 @@ type MicroVM struct {
 	// created the MicroVM.
 	ForkID     string `json:"fork_id,omitempty"`
 	ForkedFrom string `json:"forked_from,omitempty"`
+	// Privileged reports whether the workload runs under the privileged
+	// profile. Fixed at create.
+	Privileged bool `json:"privileged,omitempty"`
 }
 
 // MicroVMEgressAction is what happens to a destination no egress rule matches.
@@ -331,6 +334,14 @@ type MicroVMCreateRequest struct {
 	// Command replaces the image CMD, the arguments passed to the entrypoint.
 	// Same rules as Entrypoint.
 	Command []string `json:"command,omitempty"`
+	// Privileged chooses the privileged profile, which an image that runs
+	// its own container engine (Docker) needs. Nil takes the team's default:
+	// privileged when Docker workloads are enabled for the team. A pointer
+	// to false creates an unprivileged MicroVM on such a team, so false must
+	// be sent and not omitted. A pointer to true is rejected for a team
+	// without Docker workloads. Only valid with an OCIRef source and fixed
+	// at create.
+	Privileged *bool `json:"privileged,omitempty"`
 }
 
 // MicroVMUpdateRequest represents a request to update a MicroVM. Set at

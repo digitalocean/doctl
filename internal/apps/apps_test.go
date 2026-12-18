@@ -164,3 +164,24 @@ func testTempFile(t *testing.T, data []byte) string {
 	require.NoError(t, err, "writing temp file")
 	return file
 }
+
+func TestParseAppSpec_Insights(t *testing.T) {
+	specYAML := `
+name: test
+services:
+- name: web
+  github:
+    repo: digitalocean/sample-golang
+    branch: main
+  insights:
+    logs:
+      enabled: true
+`
+	spec, err := ParseAppSpec([]byte(specYAML))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if spec.Services[0].GetInsights().GetLogs().GetEnabled() != true {
+		t.Fatalf("expected insights.logs.enabled=true")
+	}
+}
