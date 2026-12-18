@@ -846,9 +846,9 @@ func TestMicroVMFork_waitReportsFailedCopies(t *testing.T) {
 			ForkID:       testMicroVMForkID,
 			CheckpointID: testMicroVMCheckpoint.ID,
 		}, nil)
-		running, failed := forkCopy("1", godo.MicroVMStateRunning), forkCopy("2", godo.MicroVMStateFailed)
-		tm.microVMs.EXPECT().Get("1").Return(&running, nil)
-		tm.microVMs.EXPECT().Get("2").Return(&failed, nil)
+		tm.microVMs.EXPECT().List(do.MicroVMListFilter{ForkID: testMicroVMForkID}).Return(do.MicroVMs{
+			forkCopy("1", godo.MicroVMStateRunning), forkCopy("2", godo.MicroVMStateFailed),
+		}, nil)
 
 		config.Args = append(config.Args, testMicroVMID)
 		config.Doit.Set(config.NS, "count", 2)
@@ -867,6 +867,8 @@ func TestMicroVMFork_badCount(t *testing.T) {
 	})
 }
 
+// Each round is one list call for the whole fork. Only a copy the list does
+// not return is read on its own, and a 404 there means it was deleted.
 func TestWaitForMicroVMCopies(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		copies := do.MicroVMs{
@@ -874,17 +876,57 @@ func TestWaitForMicroVMCopies(t *testing.T) {
 			forkCopy("2", godo.MicroVMStateCreating),
 			forkCopy("3", godo.MicroVMStateFailed),
 		}
-		creating, running := forkCopy("1", godo.MicroVMStateCreating), forkCopy("1", godo.MicroVMStateRunning)
+		byFork := do.MicroVMListFilter{ForkID: testMicroVMForkID}
 		gomock.InOrder(
-			tm.microVMs.EXPECT().Get("1").Return(&creating, nil),
-			tm.microVMs.EXPECT().Get("1").Return(&running, nil),
+			tm.microVMs.EXPECT().List(byFork).Return(do.MicroVMs{
+				forkCopy("1", godo.MicroVMStateCreating), forkCopy("3", godo.MicroVMStateFailed),
+			}, nil),
+			tm.microVMs.EXPECT().List(byFork).Return(do.MicroVMs{
+				forkCopy("1", godo.MicroVMStateRunning), forkCopy("3", godo.MicroVMStateFailed),
+			}, nil),
 		)
 		tm.microVMs.EXPECT().Get("2").Return(nil, godoStatusErr(http.StatusNotFound, "not found"))
 
-		require.NoError(t, waitForMicroVMCopies(newTestWaiter(), tm.microVMs, copies))
+		require.NoError(t, waitForMicroVMCopies(newTestWaiter(), tm.microVMs, testMicroVMForkID, copies))
 		assert.Equal(t, godo.MicroVMStateRunning, copies[0].State)
 		assert.Equal(t, godo.MicroVMStateTerminated, copies[1].State)
 		assert.Equal(t, godo.MicroVMStateFailed, copies[2].State)
+	})
+}
+
+// A copy the list leaves out but that still exists keeps its real state.
+func TestWaitForMicroVMCopies_readsACopyTheListLeftOut(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		copies := do.MicroVMs{forkCopy("1", godo.MicroVMStateCreating)}
+		running := forkCopy("1", godo.MicroVMStateRunning)
+		tm.microVMs.EXPECT().List(do.MicroVMListFilter{ForkID: testMicroVMForkID}).Return(do.MicroVMs{}, nil)
+		tm.microVMs.EXPECT().Get("1").Return(&running, nil)
+
+		require.NoError(t, waitForMicroVMCopies(newTestWaiter(), tm.microVMs, testMicroVMForkID, copies))
+		assert.Equal(t, godo.MicroVMStateRunning, copies[0].State)
+	})
+}
+
+// Without a fork ID the list filter would match every MicroVM on the
+// account, so each copy is read on its own.
+func TestWaitForMicroVMCopies_withoutForkID(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		copies := do.MicroVMs{forkCopy("1", godo.MicroVMStateCreating)}
+		running := forkCopy("1", godo.MicroVMStateRunning)
+		tm.microVMs.EXPECT().Get("1").Return(&running, nil)
+
+		require.NoError(t, waitForMicroVMCopies(newTestWaiter(), tm.microVMs, "", copies))
+		assert.Equal(t, godo.MicroVMStateRunning, copies[0].State)
+	})
+}
+
+func TestWaitForMicroVMCopies_listError(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		copies := do.MicroVMs{forkCopy("1", godo.MicroVMStateCreating)}
+		listErr := godoStatusErr(http.StatusBadGateway, "bad gateway")
+		tm.microVMs.EXPECT().List(do.MicroVMListFilter{ForkID: testMicroVMForkID}).Return(nil, listErr)
+
+		require.ErrorIs(t, waitForMicroVMCopies(newTestWaiter(), tm.microVMs, testMicroVMForkID, copies), listErr)
 	})
 }
 
