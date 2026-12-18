@@ -364,9 +364,13 @@ func RunAuthSwitch(c *CmdConfig) error {
 	return cfg.write()
 }
 
-// defaultConfigFileWriter returns a writer to a newly created config.yaml file in the default config home.
+// defaultConfigFileWriter returns a writer that replaces config.yaml in the default config home.
 // When using the default config file path the default config home directory will be created; Otherwise
 // the custom config home directory must exist and be writable to the user issuing the auth command.
+//
+// The writer fills a temporary file in the same directory and renames it over config.yaml on Close,
+// so another doctl process that reads the config at the same time sees the old file or the new one,
+// never an empty or partial one. Close reports any write error and leaves config.yaml unchanged then.
 func defaultConfigFileWriter() (io.WriteCloser, error) {
 	cfgFile := viper.GetString("config")
 
@@ -377,15 +381,48 @@ func defaultConfigFileWriter() (io.WriteCloser, error) {
 		configHome()
 	}
 
-	f, err := os.Create(cfgFile)
+	// Replace the file a symlinked config points at, not the symlink.
+	if target, err := filepath.EvalSymlinks(cfgFile); err == nil {
+		cfgFile = target
+	}
+
+	// CreateTemp makes the file with mode 0600.
+	f, err := os.CreateTemp(filepath.Dir(cfgFile), "."+filepath.Base(cfgFile)+".tmp-*")
 	if err != nil {
 		return nil, err
 	}
-	if err := os.Chmod(cfgFile, 0600); err != nil {
-		return nil, err
-	}
 
-	return f, nil
+	return &atomicConfigFile{File: f, path: cfgFile}, nil
+}
+
+// atomicConfigFile is the temporary file defaultConfigFileWriter returns.
+type atomicConfigFile struct {
+	*os.File
+	path string
+	err  error
+}
+
+func (f *atomicConfigFile) Write(b []byte) (int, error) {
+	n, err := f.File.Write(b)
+	if err != nil && f.err == nil {
+		f.err = err
+	}
+	return n, err
+}
+
+// Close renames the temporary file over the config file, or removes it when a write failed.
+func (f *atomicConfigFile) Close() error {
+	err := f.err
+	if cerr := f.File.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(f.File.Name(), f.path)
+	}
+	if err != nil {
+		os.Remove(f.File.Name())
+	}
+	return err
 }
 
 func getAuthContextList() []string {
