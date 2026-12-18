@@ -16,6 +16,9 @@ package commands
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
 	"testing"
 	"time"
 
@@ -209,7 +212,7 @@ func TestSandboxCreateReturnsAPIErrors(t *testing.T) {
 func TestSandboxList(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		list := do.Sandboxes{testSandbox(godo.SandboxStateRunning), testSandbox(godo.SandboxStatePaused)}
-		tm.sandboxes.EXPECT().List(godo.SandboxState("")).Return(list, nil)
+		tm.sandboxes.EXPECT().List(&godo.SandboxListOptions{}).Return(list, nil)
 
 		assert.NoError(t, RunSandboxList(config))
 	})
@@ -227,7 +230,7 @@ func TestSandboxListFiltersByState(t *testing.T) {
 		t.Run(flag, func(t *testing.T) {
 			withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 				config.Doit.Set(config.NS, doctl.ArgSandboxState, flag)
-				tm.sandboxes.EXPECT().List(want).Return(do.Sandboxes{}, nil)
+				tm.sandboxes.EXPECT().List(&godo.SandboxListOptions{State: want}).Return(do.Sandboxes{}, nil)
 
 				assert.NoError(t, RunSandboxList(config))
 			})
@@ -243,14 +246,135 @@ func TestSandboxListRejectsAnUnknownState(t *testing.T) {
 	})
 }
 
-func TestSandboxGet(t *testing.T) {
+func TestSandboxListFiltersByNameLabelsAndTemplate(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
-		running := testSandbox(godo.SandboxStateRunning)
-		tm.sandboxes.EXPECT().Get(testSandboxID).Return(&running, nil)
-		config.Args = []string{testSandboxID}
+		config.Doit.Set(config.NS, doctl.ArgSandboxState, "running")
+		config.Doit.Set(config.NS, doctl.ArgSandboxName, "launch-7f3a")
+		config.Doit.Set(config.NS, doctl.ArgSandboxLabel, []string{"rollout=r-2026-12-17", "launch=launch-7f3a"})
+		config.Doit.Set(config.NS, doctl.ArgSandboxTemplate, "coding-base")
+		tm.sandboxes.EXPECT().List(&godo.SandboxListOptions{
+			State:    godo.SandboxStateRunning,
+			Name:     "launch-7f3a",
+			Labels:   map[string]string{"rollout": "r-2026-12-17", "launch": "launch-7f3a"},
+			Template: "coding-base",
+		}).Return(do.Sandboxes{}, nil)
 
-		assert.NoError(t, RunSandboxGet(config))
+		assert.NoError(t, RunSandboxList(config))
 	})
+}
+
+func TestSandboxListRejectsABadLabel(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Doit.Set(config.NS, doctl.ArgSandboxLabel, []string{"rollout"})
+
+		assert.ErrorContains(t, RunSandboxList(config), "KEY=VALUE")
+	})
+}
+
+func TestSandboxGet(t *testing.T) {
+	for _, arg := range []string{testSandboxID, "launch-7f3a"} {
+		t.Run(arg, func(t *testing.T) {
+			withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+				running := testSandbox(godo.SandboxStateRunning)
+				tm.sandboxes.EXPECT().GetByNameOrID(arg).Return(&running, nil)
+				config.Args = []string{arg}
+
+				assert.NoError(t, RunSandboxGet(config))
+			})
+		})
+	}
+}
+
+func testNamedCreate(config *CmdConfig) {
+	config.Doit.Set(config.NS, doctl.ArgSandboxTemplate, "coding-base")
+	config.Doit.Set(config.NS, doctl.ArgSizeSlug, "mars-2vcpu-4gb")
+	config.Doit.Set(config.NS, doctl.ArgSandboxAllowInternetAccess, true)
+	config.Doit.Set(config.NS, doctl.ArgSandboxName, "launch-7f3a")
+	config.Doit.Set(config.NS, doctl.ArgSandboxLabel, []string{"launch=launch-7f3a", "note=a=b,c"})
+}
+
+var testNamedCreateRequest = &godo.SandboxCreateRequest{
+	Template: "coding-base",
+	SizeSlug: "mars-2vcpu-4gb",
+	Name:     "launch-7f3a",
+	Labels:   map[string]string{"launch": "launch-7f3a", "note": "a=b,c"},
+}
+
+func TestSandboxCreateWithNameAndLabels(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		testNamedCreate(config)
+		config.Doit.Set(config.NS, doctl.ArgSandboxIfExists, "error")
+
+		running := testSandbox(godo.SandboxStateRunning)
+		tm.sandboxes.EXPECT().Create(testNamedCreateRequest).Return(&running, nil)
+
+		assert.NoError(t, RunSandboxCreate(config))
+	})
+}
+
+func TestSandboxCreateNameTakenFailsByDefault(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		testNamedCreate(config)
+
+		conflict := &godo.ErrorResponse{
+			Response:  &http.Response{StatusCode: http.StatusConflict, Request: &http.Request{Method: http.MethodPost, URL: &url.URL{Path: "/v2/sandboxes"}}},
+			Message:   "name taken",
+			ID:        godo.SandboxErrorNameConflict,
+			SandboxID: testSandboxID,
+		}
+		tm.sandboxes.EXPECT().Create(testNamedCreateRequest).Return(nil, conflict)
+
+		err := RunSandboxCreate(config)
+		assert.ErrorContains(t, err, testSandboxID)
+		assert.ErrorContains(t, err, "--if-exists=get")
+		assert.ErrorIs(t, err, conflict)
+	})
+}
+
+func TestSandboxCreateIfExistsGet(t *testing.T) {
+	for _, created := range []bool{true, false} {
+		t.Run(fmt.Sprint("created=", created), func(t *testing.T) {
+			withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+				testNamedCreate(config)
+				config.Doit.Set(config.NS, doctl.ArgSandboxIfExists, "get")
+
+				running := testSandbox(godo.SandboxStateRunning)
+				tm.sandboxes.EXPECT().GetOrCreate(testNamedCreateRequest).Return(&running, created, nil)
+
+				assert.NoError(t, RunSandboxCreate(config))
+			})
+		})
+	}
+}
+
+func TestSandboxCreateIfExistsValidates(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Doit.Set(config.NS, doctl.ArgSandboxTemplate, "coding-base")
+		config.Doit.Set(config.NS, doctl.ArgSizeSlug, "mars-2vcpu-4gb")
+		config.Doit.Set(config.NS, doctl.ArgSandboxAllowInternetAccess, true)
+
+		config.Doit.Set(config.NS, doctl.ArgSandboxIfExists, "get")
+		assert.ErrorContains(t, RunSandboxCreate(config), "--if-exists=get needs --name")
+
+		config.Doit.Set(config.NS, doctl.ArgSandboxName, "n")
+		config.Doit.Set(config.NS, doctl.ArgSandboxIfExists, "replace")
+		assert.ErrorContains(t, RunSandboxCreate(config), "expected get or error")
+
+		config.Doit.Set(config.NS, doctl.ArgSandboxIfExists, "error")
+		config.Doit.Set(config.NS, doctl.ArgSandboxLabel, []string{"=v"})
+		assert.ErrorContains(t, RunSandboxCreate(config), "KEY=VALUE")
+	})
+}
+
+func TestParseSandboxLabels(t *testing.T) {
+	got, err := parseSandboxLabels([]string{"a=1", "b=", "c=x=y"})
+	assert.NoError(t, err)
+	assert.Equal(t, map[string]string{"a": "1", "b": "", "c": "x=y"}, got)
+
+	for _, bad := range [][]string{{"a"}, {"=1"}, {"a=1", "a=2"}} {
+		_, err := parseSandboxLabels(bad)
+		assert.Error(t, err, bad)
+	}
 }
 
 func TestSandboxPauseAndResume(t *testing.T) {
@@ -386,22 +510,30 @@ func TestSandboxDeleteNeedsAnID(t *testing.T) {
 func TestSandboxDisplay(t *testing.T) {
 	sb := displayers.Sandbox{Sandboxes: do.Sandboxes{testSandbox(godo.SandboxStatePaused)}}
 
+	sb.Sandboxes[0].Name = "launch-7f3a"
+	sb.Sandboxes[0].Labels = map[string]string{"rollout": "r-1", "launch": "l-1"}
+
 	kv := sb.KV()
 	assert.Equal(t, []map[string]any{{
 		"ID":       testSandboxID,
+		"Name":     "launch-7f3a",
 		"Template": "coding-base",
 		"State":    "paused",
 		"Size":     "mars-2vcpu-4gb",
+		"Labels":   "launch=l-1,rollout=r-1",
 		"Created":  "2026-11-20T12:00:00Z",
 	}}, kv)
-	assert.Equal(t, []string{"ID", "Template", "State", "Size", "Created"}, sb.Cols())
+	assert.Equal(t, []string{"ID", "Name", "Template", "State", "Size", "Labels", "Created"}, sb.Cols())
 	assert.Equal(t, "Created At", sb.ColMap()["Created"])
+	assert.Equal(t, "", displayers.FormatSandboxLabels(nil))
 
 	// JSON keeps the API values, so scripts do not depend on the table's wording.
 	var buf bytes.Buffer
 	assert.NoError(t, sb.JSON(&buf))
 	assert.Contains(t, buf.String(), `"state": "SANDBOX_STATE_PAUSED"`)
 	assert.Contains(t, buf.String(), `"sandbox_id": "`+testSandboxID+`"`)
+	assert.Contains(t, buf.String(), `"name": "launch-7f3a"`)
+	assert.Contains(t, buf.String(), `"launch": "l-1"`)
 }
 
 func TestSandboxStateFormatting(t *testing.T) {

@@ -23,6 +23,7 @@ import (
 	"github.com/digitalocean/doctl/commands/displayers"
 	"github.com/digitalocean/doctl/do"
 	"github.com/digitalocean/godo"
+	"github.com/digitalocean/godo/sandbox"
 	"github.com/spf13/cobra"
 )
 
@@ -31,6 +32,10 @@ const (
 	defaultSandboxTemplate = "coding-base"
 	// defaultSandboxSize is the size slug `sandbox create` uses without --size.
 	defaultSandboxSize = "mars-2vcpu-4gb"
+
+	// sandboxIfExistsError and sandboxIfExistsGet are the --if-exists values.
+	sandboxIfExistsError = "error"
+	sandboxIfExistsGet   = "get"
 )
 
 // Sandbox creates the sandbox command hierarchy.
@@ -79,7 +84,18 @@ func Sandbox() *Command {
 		"Route the sandbox's egress through this VPC, which must be in the sandbox's region")
 	AddStringFlag(cmdSandboxCreate, doctl.ArgSandboxSubnetUUID, "", "",
 		"The subnet of --vpc-uuid. The VPC's default subnet is used when empty")
+	AddStringFlag(cmdSandboxCreate, doctl.ArgSandboxName, "", "",
+		"A name for the sandbox, unique among your team's creating, running and paused sandboxes, ignoring case. "+
+			"1 to 64 letters, digits, -, . or _, starting and ending with a letter or digit, and not in UUID form. "+
+			"Use it with doctl sandbox get and doctl sandbox list --name")
+	AddStringArrayFlag(cmdSandboxCreate, doctl.ArgSandboxLabel, "", nil,
+		"A label for the sandbox, in `KEY=VALUE` form. Repeatable, up to 50. Find sandboxes by label with doctl sandbox list --label")
+	AddStringFlag(cmdSandboxCreate, doctl.ArgSandboxIfExists, "", sandboxIfExistsError,
+		"What to do when another sandbox already has --name: error fails, get returns that sandbox once it is running or paused, "+
+			"even if its template, size or labels differ")
 	cmdSandboxCreate.Example = "The following example creates a sandbox from the default template and size: doctl sandbox create\n\n" +
+		"The following example creates a sandbox named launch-7f3a, or returns the one that already has that name: " +
+		"doctl sandbox create --name launch-7f3a --label launch=launch-7f3a --if-exists=get\n\n" +
 		"The following example mounts a Spaces bucket read-only: doctl sandbox create " +
 		"--mount \"path=/workspace/data;bucket=my-bucket;endpoint=https://nyc3.digitaloceanspaces.com;access-key=$KEY;secret-key=$SECRET;read-only=true\"\n\n" +
 		"The following example publishes ports 3000 and 5173 as preview URLs: doctl sandbox create --ingress-port 3000 --ingress-port 5173\n\n" +
@@ -92,18 +108,26 @@ func Sandbox() *Command {
 
 	cmdSandboxList := CmdBuilder(cmd, RunSandboxList, "list",
 		"List the sandboxes on your account",
-		"Lists the sandboxes on your account. Use `--state` to show only running, paused or creating sandboxes.",
+		"Lists the sandboxes on your account, newest first. Use `--state`, `--name`, `--label` and `--template` to show only the sandboxes that match all of them.",
 		Writer, aliasOpt("ls"), displayerType(&displayers.Sandbox{}))
 	AddStringFlag(cmdSandboxList, doctl.ArgSandboxState, "", "",
 		"Show only sandboxes in this state: running, paused or creating")
-	cmdSandboxList.Example = "The following example lists the running sandboxes: doctl sandbox list --state running"
+	AddStringFlag(cmdSandboxList, doctl.ArgSandboxName, "", "",
+		"Show only the sandbox with this name, ignoring case")
+	AddStringArrayFlag(cmdSandboxList, doctl.ArgSandboxLabel, "", nil,
+		"Show only sandboxes with this label, in `KEY=VALUE` form, matched exactly. Repeatable: a sandbox must have every label")
+	AddStringFlag(cmdSandboxList, doctl.ArgSandboxTemplate, "", "",
+		"Show only sandboxes created from this template")
+	cmdSandboxList.Example = "The following example lists the running sandboxes: doctl sandbox list --state running\n\n" +
+		"The following example lists the running sandboxes of one rollout: doctl sandbox list --label rollout=r-2026-12-17 --state running"
 
-	cmdSandboxGet := CmdBuilder(cmd, RunSandboxGet, "get <sandbox-id>",
+	cmdSandboxGet := CmdBuilder(cmd, RunSandboxGet, "get <name-or-id>",
 		"Retrieve a sandbox",
-		"Retrieves the details of a sandbox: its ID, template, state, size and creation time.",
+		"Retrieves the details of a sandbox by its ID or its name: its ID, name, template, state, size, labels and creation time.",
 		Writer, aliasOpt("g"), displayerType(&displayers.Sandbox{}))
 	cmdSandboxGet.Example = "The following example retrieves a sandbox, showing only its ID and state: " +
-		"doctl sandbox get 01a0ef1a-d873-793d-ae6a-5dd6239be62a --format ID,State"
+		"doctl sandbox get 01a0ef1a-d873-793d-ae6a-5dd6239be62a --format ID,State\n\n" +
+		"The following example retrieves a sandbox by name: doctl sandbox get launch-7f3a"
 
 	cmdSandboxRollback := CmdBuilder(cmd, RunSandboxRollback, "rollback <sandbox-id>",
 		"Roll a sandbox back to a snapshot",
@@ -227,6 +251,31 @@ func RunSandboxCreate(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
+	name, err := c.Doit.GetString(c.NS, doctl.ArgSandboxName)
+	if err != nil {
+		return err
+	}
+	labelFlags, err := c.Doit.GetStringSlice(c.NS, doctl.ArgSandboxLabel)
+	if err != nil {
+		return err
+	}
+	labels, err := parseSandboxLabels(labelFlags)
+	if err != nil {
+		return err
+	}
+	ifExists, err := c.Doit.GetString(c.NS, doctl.ArgSandboxIfExists)
+	if err != nil {
+		return err
+	}
+	switch ifExists {
+	case "", sandboxIfExistsError:
+	case sandboxIfExistsGet:
+		if name == "" {
+			return errors.New("--if-exists=get needs --name")
+		}
+	default:
+		return fmt.Errorf("invalid --if-exists %q: expected get or error", ifExists)
+	}
 	if workspaceID != "" && restore != "" {
 		return errors.New("--workspace-id cannot be used with --restore-from-snapshot")
 	}
@@ -253,7 +302,7 @@ func RunSandboxCreate(c *CmdConfig) error {
 		network = &godo.SandboxNetwork{AllowHosts: hosts, AllowIPs: ips, VPCUUID: vpc, SubnetUUID: subnet}
 	}
 
-	req := &godo.SandboxCreateRequest{Template: template, SizeSlug: size, RestoreFromSnapshotID: restore, WorkspaceID: workspaceID, Mounts: mounts, Network: network, IngressPorts: ingressPorts}
+	req := &godo.SandboxCreateRequest{Template: template, SizeSlug: size, RestoreFromSnapshotID: restore, WorkspaceID: workspaceID, Mounts: mounts, Network: network, IngressPorts: ingressPorts, Name: name}
 	if !allowInternet {
 		// Unset means unrestricted, so only the restricted case is sent.
 		req.AllowInternetAccess = &allowInternet
@@ -261,12 +310,45 @@ func RunSandboxCreate(c *CmdConfig) error {
 	if len(env) > 0 {
 		req.EnvVars = env
 	}
+	if len(labels) > 0 {
+		req.Labels = labels
+	}
 
+	if ifExists == sandboxIfExistsGet {
+		sb, created, err := c.Sandboxes().GetOrCreate(req)
+		if err != nil {
+			return err
+		}
+		if !created {
+			notice("Sandbox %s already has the name %q, so it was returned and no sandbox was created", sb.ID, name)
+		}
+		return c.Display(&displayers.Sandbox{Sandboxes: do.Sandboxes{*sb}})
+	}
 	sb, err := c.Sandboxes().Create(req)
 	if err != nil {
+		if holder, ok := sandbox.IsNameConflict(err); ok {
+			return fmt.Errorf("sandbox %s already has the name %q; pass --if-exists=get to use it: %w", holder, name, err)
+		}
 		return err
 	}
 	return c.Display(&displayers.Sandbox{Sandboxes: do.Sandboxes{*sb}})
+}
+
+// parseSandboxLabels turns --label KEY=VALUE values into labels. The value
+// may be empty or contain '='. The API checks the rest.
+func parseSandboxLabels(values []string) (map[string]string, error) {
+	out := make(map[string]string, len(values))
+	for _, v := range values {
+		key, value, ok := strings.Cut(v, "=")
+		if !ok || key == "" {
+			return nil, fmt.Errorf("invalid --label value %q: expected KEY=VALUE", v)
+		}
+		if _, dup := out[key]; dup {
+			return nil, fmt.Errorf("--label %q is given more than once", key)
+		}
+		out[key] = value
+	}
+	return out, nil
 }
 
 // RunSandboxList lists sandboxes.
@@ -282,19 +364,39 @@ func RunSandboxList(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
-	list, err := c.Sandboxes().List(state)
+	name, err := c.Doit.GetString(c.NS, doctl.ArgSandboxName)
+	if err != nil {
+		return err
+	}
+	labelFlags, err := c.Doit.GetStringSlice(c.NS, doctl.ArgSandboxLabel)
+	if err != nil {
+		return err
+	}
+	labels, err := parseSandboxLabels(labelFlags)
+	if err != nil {
+		return err
+	}
+	template, err := c.Doit.GetString(c.NS, doctl.ArgSandboxTemplate)
+	if err != nil {
+		return err
+	}
+	opt := &godo.SandboxListOptions{State: state, Name: name, Template: template}
+	if len(labels) > 0 {
+		opt.Labels = labels
+	}
+	list, err := c.Sandboxes().List(opt)
 	if err != nil {
 		return err
 	}
 	return c.Display(&displayers.Sandbox{Sandboxes: list})
 }
 
-// RunSandboxGet retrieves a sandbox.
+// RunSandboxGet retrieves a sandbox by ID or name.
 func RunSandboxGet(c *CmdConfig) error {
 	if err := ensureOneArg(c); err != nil {
 		return err
 	}
-	sb, err := c.Sandboxes().Get(c.Args[0])
+	sb, err := c.Sandboxes().GetByNameOrID(c.Args[0])
 	if err != nil {
 		return err
 	}
@@ -444,6 +546,9 @@ func RunSandboxDelete(c *CmdConfig) error {
 // parseSandboxState turns the --state flag into an API state. It accepts the
 // short form (running) or the API value (SANDBOX_STATE_RUNNING), in any case.
 // An empty value means any state.
+//
+// TODO(MSANDBOX-934): the list filter may move to the short form on the wire
+// (state=running). Until that is settled this sends the API enum value.
 func parseSandboxState(value string) (godo.SandboxState, error) {
 	v := strings.ToUpper(strings.TrimSpace(value))
 	if v == "" {
