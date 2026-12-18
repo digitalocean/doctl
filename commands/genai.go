@@ -19,14 +19,19 @@ import (
 	"github.com/spf13/viper"
 )
 
-const (
-	harborNS = "genai.harbor"
+const harborNS = "genai.harbor"
 
-	// harborPreviewFlagKey is the viper key of the group-level --preview flag.
-	// One persistent flag serves every subcommand, so it does not use the
-	// per-command key AddBoolFlag would produce.
-	harborPreviewFlagKey = harborNS + "." + doctl.ArgHarborPreview
-)
+// harborPreviewFlagKey is the viper key of the group-level --preview flag.
+// One persistent flag serves every subcommand, so it does not use the
+// per-command key AddBoolFlag would produce.
+const harborPreviewFlagKey = harborNS + "." + doctl.ArgHarborPreview
+
+// harborInteractiveHelp is the Harbor-only explanation of the global
+// --interactive flag. The flag itself stays defined on the root command.
+const harborInteractiveHelp = "The global `--interactive` flag only affects `dataset delete`, `job cancel`, and `job delete`, which ask before they proceed. It is true when stdout and stderr are both terminals. Pass `--force` on those commands to skip the prompt. Other Harbor commands ignore the flag."
+
+// harborConfirmHelp is the prompt rule for a Harbor command that asks first.
+const harborConfirmHelp = "This command asks for confirmation when `--interactive` is true, which is the default when stdout and stderr are both terminals. Pass `--force` to skip the prompt. With `--interactive=false`, or when stdout is not a terminal, the command stops unless `--force` is set."
 
 // GenAI creates the genai command.
 func GenAI() *Command {
@@ -62,7 +67,9 @@ func Harbor() *Command {
 
 Author and check a task on your own machine with the harbor CLI: ` + "`harbor task init`" + `, ` + "`harbor task start-env`" + `, ` + "`harbor run -a oracle`" + `, and ` + "`harbor lint`" + `. Then use doctl to publish the dataset, run agents, and download the job. Open the downloaded folder with ` + "`harbor view`" + `.
 
-A task passed to ` + "`run`" + ` uses ` + "`-T`" + ` or ` + "`--task`" + `. ` + "`-t`" + ` is doctl's access token.`,
+A task passed to ` + "`run`" + ` uses ` + "`-T`" + ` or ` + "`--task`" + `. ` + "`-t`" + ` is doctl's access token, not a task. ` + "`-t`" + ` and ` + "`DIGITALOCEAN_ACCESS_TOKEN`" + ` apply only while the ` + "`default`" + ` context is active. A named context uses the token saved for that context. To pass a token explicitly, run with ` + "`--context default`" + `.
+
+` + harborInteractiveHelp,
 		},
 	}
 

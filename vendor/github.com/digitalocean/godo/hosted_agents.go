@@ -122,10 +122,10 @@ type HostedAgentsService interface {
 	ValidatePolicy(context.Context, []byte) (*HostedAgentPolicyValidationResult, *Response, error)
 	ListSessions(context.Context, *HostedAgentSessionListOptions) (*HostedAgentSessionsListResponse, *Response, error)
 	GetSession(context.Context, string) (*HostedAgentSession, *Response, error)
-	// UpdateSession patches session-scoped settings on an existing session and
-	// returns the updated snapshot. Never touches the agent manifest or config;
-	// use UpdateSessionConfig to change tools, env, secrets, permissions or
-	// skills.
+	// UpdateSession patches session-scoped settings on an existing session
+	// (resume_on_topoff, name, keep_warm) and returns the updated snapshot.
+	// Never touches the agent manifest or config; use UpdateSessionConfig to
+	// change tools, env, secrets, permissions or skills.
 	UpdateSession(context.Context, string, *HostedAgentSessionUpdateRequest) (*HostedAgentSession, *Response, error)
 	// UpdateSessionConfig patches the live configuration of a session (tools,
 	// env, secrets, permissions, skills) from a partial manifest YAML. The server
@@ -212,6 +212,10 @@ type HostedAgentsService interface {
 	DeleteCheckpoint(context.Context, string, string) (*HostedAgentCheckpointDeleteResponse, *Response, error)
 	ForkSession(context.Context, string, *HostedAgentForkSessionRequest) (*HostedAgentForkSessionResponse, *Response, error)
 	RollbackToCheckpoint(context.Context, string, string) (*HostedAgentSession, *Response, error)
+
+	// Session upgrade (swap the session's workload to another config's template).
+	UpgradeSession(context.Context, string, *HostedAgentSessionUpgradeRequest) (*HostedAgentSessionUpgrade, *Response, error)
+	GetSessionUpgrade(context.Context, string, string) (*HostedAgentSessionUpgrade, *Response, error)
 
 	// Persistent workspaces (separate sets of files that outlive sessions, attached to a
 	// session at create time). Routes live under /v2/harness-runtime/workspaces. These are
@@ -506,6 +510,10 @@ type HostedAgentSession struct {
 	// Always encoded, so a revoked consent reads as false rather than absent.
 	// The server omits it when false, which decodes to the same value.
 	ResumeOnTopoff bool `json:"resume_on_topoff"`
+	// KeepWarm reports that the session is exempt from idle auto-pause, from
+	// the manifest or the agent kind's default at create and from UpdateSession
+	// afterwards. A manual pause still applies. The server omits it when false.
+	KeepWarm bool `json:"keep_warm,omitempty"`
 	// Update is the latest config update (see UpdateSessionConfig), present
 	// once any update has been requested.
 	Update *HostedAgentSessionConfigUpdate `json:"update,omitempty"`
@@ -775,13 +783,27 @@ type HostedAgentSessionUpdateRequest struct {
 	// immediately for later sweeps; granting it does not by itself resume a
 	// session that is already paused.
 	ResumeOnTopoff *bool `json:"resume_on_topoff,omitempty"`
+	// Name renames the session. It is held to the same rules as at create (1-64
+	// characters of letters, digits, '-', '.' and '_', starting and ending with
+	// a letter or digit, never UUID-shaped) and must be unique among the team's
+	// live sessions, so a clash is a 409. It cannot be cleared: an empty string
+	// is a 400. The rename is immediate, so the old name stops resolving in
+	// ListSessions ?name= lookups, while the Agent Config the session came from
+	// keeps its own name.
+	Name *string `json:"name,omitempty"`
+	// KeepWarm turns the session's exemption from idle auto-pause on or off,
+	// replacing whatever the manifest or the agent kind set at create. Turning
+	// it off starts a full idle timeout from the time of the call; turning it
+	// on neither resumes a paused session nor stops a pause already under way.
+	// A session created with an idle timeout cannot be made warm (409).
+	KeepWarm *bool `json:"keep_warm,omitempty"`
 }
 
 // empty reports whether the request would serialize to {}, which the server
 // rejects with a 400. Checked client-side so a no-op call fails locally with a
 // useful message instead of spending a round-trip to earn a certain error.
 func (r *HostedAgentSessionUpdateRequest) empty() bool {
-	return r == nil || r.ResumeOnTopoff == nil
+	return r == nil || (r.ResumeOnTopoff == nil && r.Name == nil && r.KeepWarm == nil)
 }
 
 // HostedAgentManifestCreateOptions configures CreateSessionFromManifest.
@@ -1191,8 +1213,17 @@ type HostedAgentWorkspaceTransferCancelResponse struct {
 // resume_on_topoff. In secrets, {source: oauth, provider, actor} switches an
 // OAuth secret that was created with actor to another connection of the same
 // provider.
+//
+// ReasoningEffort changes the session's reasoning effort instead of its
+// manifest. It travels alone: a request holds ManifestYAML or ReasoningEffort,
+// not both. A nil pointer leaves the field out of the body; a pointer to an
+// empty string clears the effort, so the agent runs its own default.
 type HostedAgentSessionConfigUpdateRequest struct {
-	ManifestYAML string `json:"manifest_yaml"`
+	ManifestYAML string `json:"manifest_yaml,omitempty"`
+	// ReasoningEffort is one of none, minimal, low, medium, high, xhigh or
+	// max, in lower case. The server applies it to the running agent as a live
+	// update, so the response is a config update's. Only some agents take it.
+	ReasoningEffort *string `json:"reasoning_effort,omitempty"`
 }
 
 // HostedAgentSessionConfigUpdateOutcome is the outcome of a config update request.
@@ -1446,7 +1477,8 @@ func (s *HostedAgentsServiceOp) GetSession(ctx context.Context, sessionID string
 // UpdateSession patches session-scoped settings and returns the updated
 // session. Only the fields set on update are sent; the rest are left alone.
 // A session in a terminal state (destroyed, failed) cannot be patched and the
-// API answers 409.
+// API answers 409. Name and KeepWarm are enabled per team: a team that is not
+// enrolled gets 403, whether or not the session exists.
 func (s *HostedAgentsServiceOp) UpdateSession(ctx context.Context, sessionID string, update *HostedAgentSessionUpdateRequest) (*HostedAgentSession, *Response, error) {
 	if sessionID == "" {
 		return nil, nil, errors.New("hosted agents: session id is required")
@@ -1594,8 +1626,11 @@ func (s *HostedAgentsServiceOp) UpdateSessionConfig(ctx context.Context, session
 	if sessionID == "" {
 		return nil, nil, errors.New("hosted agents: session id is required")
 	}
-	if update == nil || update.ManifestYAML == "" {
-		return nil, nil, errors.New("hosted agents: manifest yaml is required")
+	if update == nil || (update.ManifestYAML == "" && update.ReasoningEffort == nil) {
+		return nil, nil, errors.New("hosted agents: manifest yaml or reasoning effort is required")
+	}
+	if update.ManifestYAML != "" && update.ReasoningEffort != nil {
+		return nil, nil, errors.New("hosted agents: manifest yaml and reasoning effort cannot be combined")
 	}
 	path := fmt.Sprintf(hostedAgentSessionByIDPath, url.PathEscape(sessionID))
 	req, err := s.client.NewRequest(ctx, http.MethodPatch, path, update)

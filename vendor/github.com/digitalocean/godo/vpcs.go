@@ -25,6 +25,7 @@ type VPCsService interface {
 	ListSubnets(context.Context, string, *ListOptions) ([]*VPCSubnet, *Response, error)
 	UpdateSubnet(context.Context, string, string, *VPCSubnetUpdateRequest) (*VPCSubnet, *Response, error)
 	DeleteSubnet(context.Context, string, string) (*Response, error)
+	ListSubnetMembers(context.Context, string, string, *VPCListMembersRequest, *ListOptions) ([]*VPCMember, *Response, error)
 	CreateVPCPeering(context.Context, *VPCPeeringCreateRequest) (*VPCPeering, *Response, error)
 	GetVPCPeering(context.Context, string) (*VPCPeering, *Response, error)
 	ListVPCPeerings(context.Context, *ListOptions) ([]*VPCPeering, *Response, error)

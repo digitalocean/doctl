@@ -108,7 +108,7 @@ func (f *fakeManagedHarbor) handle(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && r.URL.Path == base+"/jobs":
 		f.idemKey = r.Header.Get("Idempotency-Key")
 		require.NoError(f.t, json.NewDecoder(r.Body).Decode(&f.jobReq))
-		fmt.Fprintf(w, `{"uuid":%q,"name":"nightly","status":"queued","dry_run":false,"n_total":3,"dataset":"bug-fixes","tasks":[{"name":"fix-login-bug","digest":%q}],"agents":[{"name":"claude-code","version":"1.0.0","model_name":"anthropic-claude-sonnet-4"}]}`, harborJobUUID, f.announced["digest"])
+		fmt.Fprintf(w, `{"uuid":%q,"name":"nightly","status":"queued","n_total":3,"dataset":"bug-fixes","tasks":[{"name":"fix-login-bug","digest":%q}],"agents":[{"name":"claude-code","version":"1.0.0","model_name":"anthropic-claude-sonnet-4"}]}`, harborJobUUID, f.announced["digest"])
 
 	case r.Method == http.MethodGet && r.URL.Path == base+"/jobs/"+harborJobUUID:
 		f.jobPolls++
@@ -222,7 +222,6 @@ var _ = suite("genai/harbor", func(t *testing.T, when spec.G, it spec.S) {
 			"n_attempts":          float64(3),
 			"n_concurrent_trials": float64(4),
 			"retry":               map[string]any{"max_retries": float64(1)},
-			"dry_run":             false,
 		}, fake.jobReq)
 		expect.NotEmpty(fake.idemKey)
 
@@ -246,12 +245,6 @@ var _ = suite("genai/harbor", func(t *testing.T, when spec.G, it spec.S) {
 		expect.NoError(err, string(output))
 	})
 
-	it("fails clearly with an invalid token", func() {
-		output, err := exec.Command(builtBinaryPath, "-t", "wrong-token", "-u", fake.server.URL, "genai", "harbor", "job", "list").CombinedOutput()
-		expect.Error(err)
-		expect.Contains(string(output), "401")
-	})
-
 	it("sends requests to the preview lane with --preview", func() {
 		for _, args := range [][]string{
 			{"genai", "harbor", "--preview", "job", "list"},
@@ -261,6 +254,12 @@ var _ = suite("genai/harbor", func(t *testing.T, when spec.G, it spec.S) {
 			expect.NoError(err, string(output))
 			expect.Contains(string(output), "job-preview")
 		}
+	})
+
+	it("fails clearly with an invalid token", func() {
+		output, err := exec.Command(builtBinaryPath, "-t", "wrong-token", "-u", fake.server.URL, "genai", "harbor", "job", "list").CombinedOutput()
+		expect.Error(err)
+		expect.Contains(string(output), "401")
 	})
 
 	it("validates attempts before calling the API", func() {

@@ -227,6 +227,7 @@ func addCommands() {
 	DoitCmd.AddCommand(OneClicks())
 	DoitCmd.AddCommand(Monitoring())
 	DoitCmd.AddCommand(Insights())
+	DoitCmd.AddCommand(ADS())
 	DoitCmd.AddCommand(Serverless())
 	DoitCmd.AddCommand(Spaces())
 	DoitCmd.AddCommand(GradientAI())
@@ -237,6 +238,7 @@ func addCommands() {
 	DoitCmd.AddCommand(Nfs())
 	DoitCmd.AddCommand(Security())
 	DoitCmd.AddCommand(Agents())
+	DoitCmd.AddCommand(ActionGateway())
 	DoitCmd.AddCommand(Secrets())
 	DoitCmd.AddCommand(Signals())
 }

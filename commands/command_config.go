@@ -89,6 +89,7 @@ type CmdConfig struct {
 	Apps                func() do.AppsService
 	Monitoring          func() do.MonitoringService
 	Insights            func() do.InsightsService
+	ADS                 func() do.ADSService
 	Serverless          func() do.ServerlessService
 	OAuth               func() do.OAuthService
 	PartnerAttachments  func() do.PartnerAttachmentsService
@@ -106,6 +107,7 @@ type CmdConfig struct {
 	// keeps calling the same host. Empty when the default or --region host is in use.
 	hostedAgentsBase    string
 	HostedAgentTriggers func() do.HostedAgentTriggersService
+	ActionGateway       func() do.ActionGatewayService
 	Secrets             func() do.SecretsService
 	Signals             func() do.SignalsService
 }
@@ -183,6 +185,7 @@ func NewCmdConfig(ns string, dc doctl.Config, out io.Writer, args []string, init
 			c.Apps = func() do.AppsService { return do.NewAppsService(godoClient) }
 			c.Monitoring = func() do.MonitoringService { return do.NewMonitoringService(godoClient) }
 			c.Insights = func() do.InsightsService { return do.NewInsightsService(godoClient) }
+			c.ADS = func() do.ADSService { return do.NewADSService(godoClient) }
 			c.Serverless = func() do.ServerlessService {
 				return do.NewServerlessService(godoClient, getServerlessDirectory(), accessToken)
 			}
@@ -209,6 +212,7 @@ func NewCmdConfig(ns string, dc doctl.Config, out io.Writer, args []string, init
 			c.HostedAgentTriggers = func() do.HostedAgentTriggersService {
 				return do.NewHostedAgentTriggersService(godoClient)
 			}
+			c.ActionGateway = func() do.ActionGatewayService { return do.NewActionGatewayService(godoClient) }
 			c.Secrets = func() do.SecretsService { return do.NewSecretsService(godoClient) }
 			c.Signals = func() do.SignalsService { return do.NewSignalsService(godoClient) }
 			return nil

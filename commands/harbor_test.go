@@ -34,8 +34,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/digitalocean/doctl"
+	"github.com/digitalocean/doctl/commands/displayers"
 	"github.com/digitalocean/doctl/do"
+	"github.com/digitalocean/doctl/internal/ui"
+	"github.com/muesli/termenv"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -134,9 +138,9 @@ func TestHarborCommandTree(t *testing.T) {
 	root := GenAI()
 	for path, want := range map[string][]string{
 		"harbor":                {"dataset", "job", "run"},
-		"harbor dataset":        {"delete", "get", "list", "publish", "pull", "upload"},
+		"harbor dataset":        {"delete", "download", "get", "list", "publish", "pull", "upload"},
 		"harbor dataset upload": {"get"},
-		"harbor job":            {"cancel", "delete", "download", "list"},
+		"harbor job":            {"cancel", "delete", "download", "get", "list", "summary"},
 	} {
 		cmd, _, err := root.Find(strings.Fields(path))
 		require.NoError(t, err, path)
@@ -148,12 +152,57 @@ func TestHarborCommandTree(t *testing.T) {
 		assert.Equal(t, want, names, path)
 	}
 
+	harbor, _, err := root.Find([]string{"harbor"})
+	require.NoError(t, err)
+	preview := harbor.PersistentFlags().Lookup(doctl.ArgHarborPreview)
+	require.NotNil(t, preview)
+	assert.True(t, preview.Hidden, "--preview stays hidden from customer help")
+
+	pull, _, err := root.Find([]string{"harbor", "dataset", "pull"})
+	require.NoError(t, err)
+	assert.NotEmpty(t, pull.Deprecated, "pull is kept only for scripts written against v2.13.0")
+	assert.Equal(t, "use download instead", pull.Deprecated)
+	download, _, err := root.Find([]string{"harbor", "dataset", "download"})
+	require.NoError(t, err)
+	assert.Equal(t, "dl", download.Aliases[0])
+
 	run, _, err := root.Find([]string{"harbor", "run"})
 	require.NoError(t, err)
 	assert.Equal(t, "T", run.Flags().Lookup(doctl.ArgHarborTask).Shorthand, "-t is the global --access-token")
 	assert.Equal(t, "d", run.Flags().Lookup(doctl.ArgHarborDataset).Shorthand)
 	assert.Equal(t, "a", run.Flags().Lookup(doctl.ArgHarborAgent).Shorthand)
 	assert.Equal(t, "m", run.Flags().Lookup(doctl.ArgHarborModel).Shorthand)
+
+	for _, path := range [][]string{
+		{"harbor"},
+		{"harbor", "dataset"},
+		{"harbor", "job"},
+		{"harbor", "run"},
+	} {
+		cmd, _, err := root.Find(path)
+		require.NoError(t, err, path)
+		assert.Contains(t, cmd.Long, "Other Harbor commands ignore the flag", path)
+		if len(path) == 1 {
+			assert.Contains(t, cmd.Long, "DIGITALOCEAN_ACCESS_TOKEN")
+			assert.Contains(t, cmd.Long, "--context default")
+		}
+	}
+	for _, path := range [][]string{
+		{"harbor", "dataset", "delete"},
+		{"harbor", "job", "cancel"},
+		{"harbor", "job", "delete"},
+	} {
+		cmd, _, err := root.Find(path)
+		require.NoError(t, err, path)
+		assert.Contains(t, cmd.Long, "asks for confirmation when `--interactive` is true", path)
+		assert.Contains(t, cmd.Long, "--force", path)
+	}
+
+	list, _, err := root.Find([]string{"harbor", "dataset", "list"})
+	require.NoError(t, err)
+	assert.Contains(t, list.Long, "slower than the other list commands")
+	assert.Contains(t, list.Long, "--format Name,Status,TaskCount,UUID,Digest,Updated")
+	assert.Contains(t, list.Example, "--format Name,Status,TaskCount,UUID,Digest,Updated")
 
 	_, _, err = root.Find([]string{"knowledge-base"})
 	assert.NoError(t, err, "the deprecated genai knowledge-base forwarder still resolves")
@@ -321,8 +370,6 @@ func TestBuildHarborJobRequestFromFile(t *testing.T) {
 job_name: nightly
 n_attempts: 3
 n_concurrent_trials: 2
-dry_run: true
-jobs_dir: jobs
 retry:
   max_retries: 0
 datasets:
@@ -347,8 +394,28 @@ agents:
 				Agents:            []do.HarborJobAgent{{Name: "claude-code", ModelName: "anthropic-claude-sonnet-4", Kwargs: map[string]any{"temperature": 0}}},
 				NAttempts:         3,
 				NConcurrentTrials: 2,
-				DryRun:            true,
 			}, req)
+		})
+	})
+
+	t.Run("dry_run in the job file is rejected, not submitted", func(t *testing.T) {
+		path := writeJob(t, `
+dry_run: true
+datasets:
+  - name: bug-fixes
+agents:
+  - name: claude-code
+    model_name: anthropic-claude-sonnet-4
+`)
+		_, err := loadHarborJobFile(path)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "dry_run is no longer supported")
+
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			config.Doit.Set(config.NS, doctl.ArgHarborJobConfig, path)
+			_, _, err := buildHarborJobRequest(config)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "dry_run is no longer supported")
 		})
 	})
 
@@ -445,6 +512,87 @@ func TestRunHarborRun(t *testing.T) {
 		})
 	})
 
+	t.Run("fills created at when the submit response omits it", func(t *testing.T) {
+		withHarborOutput(t, "json")
+		var buf bytes.Buffer
+		before := time.Now().Add(-time.Second)
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			tm.harbor.EXPECT().CreateJob(gomock.Any(), gomock.Any()).Return(&do.HarborJob{
+				JobUUID: "job-1", Name: "test1", Status: do.HarborJobQueued, NTrials: 1,
+			}, nil)
+			setRun(config)
+			config.Out = &buf
+			require.NoError(t, RunHarborRun(config))
+		})
+		var got do.HarborJob
+		require.NoError(t, json.Unmarshal(buf.Bytes(), &got))
+		require.NotNil(t, got.CreatedAt)
+		assert.False(t, got.CreatedAt.Before(before))
+	})
+
+	t.Run("keeps created at from the submit response", func(t *testing.T) {
+		withHarborOutput(t, "json")
+		var buf bytes.Buffer
+		created := time.Date(2026, 12, 4, 15, 11, 20, 0, time.UTC)
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			tm.harbor.EXPECT().CreateJob(gomock.Any(), gomock.Any()).Return(&do.HarborJob{
+				JobUUID: "job-1", Status: do.HarborJobQueued, CreatedAt: &created,
+			}, nil)
+			setRun(config)
+			config.Out = &buf
+			require.NoError(t, RunHarborRun(config))
+		})
+		var got do.HarborJob
+		require.NoError(t, json.Unmarshal(buf.Bytes(), &got))
+		require.NotNil(t, got.CreatedAt)
+		assert.True(t, got.CreatedAt.Equal(created))
+	})
+
+}
+
+func TestRunHarborJobGet(t *testing.T) {
+	const uuid = "3f2a5c1e-9b7d-4c6a-8e1f-2d4b6a8c0e12"
+	withHarborOutput(t, "text")
+	var buf bytes.Buffer
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		tm.harbor.EXPECT().GetJob(uuid).Return(&do.HarborJob{
+			JobUUID: uuid, Status: "running", NTrials: 10, NCompleted: 4, NErrored: 1,
+		}, nil)
+		config.Out = &buf
+		config.Args = []string{uuid}
+		require.NoError(t, RunHarborJobGet(config))
+	})
+	text := buf.String()
+	assert.Contains(t, text, uuid)
+	assert.Contains(t, text, "running")
+	assert.Regexp(t, `4\s+of\s+10|4/10`, text)
+	assert.Contains(t, text, "Trial Progress")
+	assert.NotRegexp(t, `\bError\b`, text, "a job without an error shows no Error field")
+}
+
+func TestRunHarborJobGetShowsErrorOnlyWhenPresent(t *testing.T) {
+	const uuid = "85fb28d8-79b6-484a-88fd-2e7e77bb0fab"
+	withHarborOutput(t, "text")
+	var buf bytes.Buffer
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		tm.harbor.EXPECT().GetJob(uuid).Return(&do.HarborJob{
+			JobUUID: uuid, Status: "failed", NTrials: 1, NErrored: 1,
+			ErrorDescription: "agent exceeded the 30 minute deadline",
+		}, nil)
+		config.Out = &buf
+		config.Args = []string{uuid}
+		require.NoError(t, RunHarborJobGet(config))
+	})
+	text := buf.String()
+	assert.Regexp(t, `\bError\b`, text)
+	assert.Contains(t, text, "agent exceeded the 30 minute deadline")
+}
+
+func TestRunHarborJobGetRequiresOneArg(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Args = []string{}
+		assert.Error(t, RunHarborJobGet(config))
+	})
 }
 
 func TestRunHarborJobDownload(t *testing.T) {
@@ -551,7 +699,149 @@ func TestHarborDatasetWaitText(t *testing.T) {
 	text := harborDatasetWaitText("checkout-ops", &do.HarborDatasetUpload{
 		UUID: "e163bfe3-eef1-435a-b1bd-59e18927a97c", Status: do.HarborDatasetValidating,
 	}, 4*time.Minute+12*time.Second)
-	assert.Equal(t, "Validating checkout-ops    4m12s elapsed    upload e163bfe3-eef1-435a-b1bd-59e18927a97c", text)
+	assert.Equal(t, "Validating checkout-ops  [------------=====---]  4m12s", text)
+}
+
+func TestHarborDatasetUploadTable(t *testing.T) {
+	started := time.Date(2026, 12, 4, 5, 20, 11, 0, time.UTC)
+	text := harborDatasetUploadTable("demo-game-launch-shahid", "d3f14470-654d-42ce-81a4-860dbf29dda8", started, ui.Env{})
+	assert.Equal(t, strings.Join([]string{
+		"Name                     UUID                                  Time",
+		"demo-game-launch-shahid  d3f14470-654d-42ce-81a4-860dbf29dda8  2026-12-04T05:20:11Z",
+		"",
+	}, "\n"), text)
+
+	boxed := harborDatasetUploadTable("game-launch-cli-check", "c1d78031-1f55-4b41-a12a-b8c96e427fc9", started, ui.Env{DataTTY: true})
+	assert.Contains(t, boxed, "╭")
+	assert.Contains(t, boxed, "│ Name")
+	assert.Contains(t, boxed, "│ game-launch-cli-check │ c1d78031-1f55-4b41-a12a-b8c96e427fc9 │")
+	assert.Contains(t, boxed, "╰")
+}
+
+func TestHarborDownloadText(t *testing.T) {
+	assert.Equal(t, "Downloading game-launch  [=====---------------]  0s",
+		harborDownloadText("game-launch", 0))
+	assert.Equal(t, "Downloading game-launch  [----------=====-----]  10s",
+		harborDownloadText("game-launch", 10*time.Second))
+}
+
+func TestHarborProgressBar(t *testing.T) {
+	assert.Equal(t, "[=====---------------]", harborProgressBar(0))
+	assert.Equal(t, "[=====---------------]", harborProgressBar(20*time.Second))
+	assert.Equal(t, "[----------=====-----]", harborProgressBar(10*time.Second))
+}
+
+func TestRunHarborDatasetGet(t *testing.T) {
+	created := time.Date(2026, 12, 1, 19, 18, 59, 0, time.UTC)
+	updated := created.Add(time.Hour)
+
+	t.Run("text shows the task count, not the task names", func(t *testing.T) {
+		withHarborOutput(t, "text")
+		var buf bytes.Buffer
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			tm.harbor.EXPECT().GetDataset("uat-basic").Return(&do.HarborDataset{
+				UUID: "ds-1", Name: "uat-basic", Status: do.HarborDatasetReady, Digest: "sha256:abc",
+				CreatedAt: &created, UpdatedAt: &updated,
+				Tasks: []do.HarborDatasetTask{
+					{Name: "fix-login-bug", Digest: "sha256:one", SizeBytes: 1200},
+					{Name: "add-pagination", Digest: "sha256:two", SizeBytes: 800},
+				},
+			}, nil)
+			config.Out = &buf
+			config.Args = []string{"uat-basic"}
+			require.NoError(t, RunHarborDatasetGet(config))
+		})
+		text := buf.String()
+		assert.Contains(t, text, "uat-basic")
+		assert.Contains(t, text, "2026-12-01T19:18:59Z")
+		assert.Contains(t, text, "ds-1")
+		assert.Contains(t, text, "Task Count")
+		assert.Regexp(t, `(?m)uat-basic\s+ready\s+2\s`, text)
+		assert.NotContains(t, text, "fix-login-bug")
+		assert.NotContains(t, text, "add-pagination")
+		assert.NotContains(t, text, "sha256:one")
+	})
+
+	t.Run("a large dataset shows one count, not one line per task", func(t *testing.T) {
+		withHarborOutput(t, "text")
+		var buf bytes.Buffer
+		tasks := make([]do.HarborDatasetTask, 100)
+		for i := range tasks {
+			tasks[i] = do.HarborDatasetTask{Name: fmt.Sprintf("bench-task-%03d", i)}
+		}
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			tm.harbor.EXPECT().GetDataset("benchmark").Return(&do.HarborDataset{
+				Name: "benchmark", Status: do.HarborDatasetReady, Tasks: tasks,
+			}, nil)
+			config.Out = &buf
+			config.Args = []string{"benchmark"}
+			require.NoError(t, RunHarborDatasetGet(config))
+		})
+		text := buf.String()
+		assert.Contains(t, text, "Task Count")
+		assert.Regexp(t, `(?m)benchmark\s+ready\s+100\s`, text)
+		assert.NotContains(t, text, "bench-task-000")
+		assert.NotContains(t, text, "bench-task-099")
+		assert.Less(t, strings.Count(text, "\n"), 15, "the summary card stays short")
+	})
+
+	t.Run("text with no tasks shows a count of zero", func(t *testing.T) {
+		withHarborOutput(t, "text")
+		var buf bytes.Buffer
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			tm.harbor.EXPECT().GetDataset("empty").Return(&do.HarborDataset{
+				Name: "empty", Status: do.HarborDatasetReady,
+			}, nil)
+			config.Out = &buf
+			config.Args = []string{"empty"}
+			require.NoError(t, RunHarborDatasetGet(config))
+		})
+		text := buf.String()
+		assert.Contains(t, text, "empty")
+		assert.Contains(t, text, "Task Count")
+		assert.Regexp(t, `(?m)empty\s+ready\s+0\s`, text)
+		assert.NotContains(t, text, "sha256:")
+	})
+
+	t.Run("json stays the dataset object", func(t *testing.T) {
+		withHarborOutput(t, "json")
+		var buf bytes.Buffer
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			tm.harbor.EXPECT().GetDataset("uat-basic").Return(&do.HarborDataset{
+				Name: "uat-basic",
+				Tasks: []do.HarborDatasetTask{
+					{Name: "fix-login-bug"},
+					{Name: "add-pagination"},
+				},
+			}, nil)
+			config.Out = &buf
+			config.Args = []string{"uat-basic"}
+			require.NoError(t, RunHarborDatasetGet(config))
+		})
+		var got do.HarborDataset
+		require.NoError(t, json.Unmarshal(buf.Bytes(), &got))
+		assert.Equal(t, "uat-basic", got.Name)
+		require.Len(t, got.Tasks, 2)
+		assert.Equal(t, "fix-login-bug", got.Tasks[0].Name)
+		assert.Equal(t, "add-pagination", got.Tasks[1].Name)
+	})
+
+	t.Run("format selects summary columns", func(t *testing.T) {
+		withHarborOutput(t, "text")
+		var buf bytes.Buffer
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			tm.harbor.EXPECT().GetDataset("uat-basic").Return(&do.HarborDataset{
+				Name:  "uat-basic",
+				Tasks: []do.HarborDatasetTask{{Name: "fix-login-bug"}},
+			}, nil)
+			config.Out = &buf
+			config.Args = []string{"uat-basic"}
+			config.Doit.Set(config.NS, doctl.ArgFormat, "Name")
+			config.Doit.Set(config.NS, doctl.ArgNoHeader, true)
+			require.NoError(t, RunHarborDatasetGet(config))
+		})
+		assert.Equal(t, "uat-basic\n", buf.String())
+	})
 }
 
 func TestRunHarborDatasetList(t *testing.T) {
@@ -560,6 +850,121 @@ func TestRunHarborDatasetList(t *testing.T) {
 		config.Doit.Set(config.NS, doctl.ArgHarborQuery, " bugs ")
 		require.NoError(t, RunHarborDatasetList(config))
 	})
+
+	t.Run("ready datasets show the task count and leave names and digest out", func(t *testing.T) {
+		withHarborOutput(t, "text")
+		var buf bytes.Buffer
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			tm.harbor.EXPECT().ListDatasets("").Return([]do.HarborDataset{{
+				UUID: "ds-1", Name: "game-launch", Status: do.HarborDatasetReady,
+				Digest: "sha256:" + strings.Repeat("ab", 32),
+			}}, nil)
+			tm.harbor.EXPECT().GetDataset("game-launch").Return(&do.HarborDataset{
+				Name: "game-launch",
+				Tasks: []do.HarborDatasetTask{
+					{Name: "demo/gta6-players"},
+					{Name: "demo/launch-day"},
+				},
+			}, nil)
+			config.Out = &buf
+			require.NoError(t, RunHarborDatasetList(config))
+		})
+		text := buf.String()
+		assert.Contains(t, text, "Task Count")
+		assert.Regexp(t, `game-launch\s+ready\s+2\s`, text)
+		assert.NotContains(t, text, "demo/gta6-players")
+		assert.NotContains(t, text, "sha256:")
+	})
+
+	t.Run("a terminal shows names one per line only when --format asks for Tasks", func(t *testing.T) {
+		withHarborOutput(t, "text")
+		var buf bytes.Buffer
+		withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+			tm.harbor.EXPECT().ListDatasets("").Return([]do.HarborDataset{
+				{Name: "game-launch", Status: do.HarborDatasetReady},
+				{Name: "other", Status: do.HarborDatasetReady},
+			}, nil)
+			tm.harbor.EXPECT().GetDataset("game-launch").Return(&do.HarborDataset{
+				Name: "game-launch",
+				Tasks: []do.HarborDatasetTask{
+					{Name: "demo/gta6-players"},
+					{Name: "demo/launch-day"},
+				},
+			}, nil)
+			tm.harbor.EXPECT().GetDataset("other").Return(&do.HarborDataset{
+				Name:  "other",
+				Tasks: []do.HarborDatasetTask{{Name: "solo"}},
+			}, nil)
+			config.Out = &buf
+			config.UI.DataTTY = true
+			config.Doit.Set(config.NS, doctl.ArgFormat, "Name,Status,Tasks")
+			require.NoError(t, RunHarborDatasetList(config))
+		})
+		text := buf.String()
+		assert.Contains(t, text, "│ demo/gta6-players")
+		assert.Contains(t, text, "│ demo/launch-day")
+		assert.Contains(t, text, "├")
+		assert.NotContains(t, text, "demo/gta6-players, demo/launch-day")
+	})
+}
+
+func TestWriteHarborDatasetTable(t *testing.T) {
+	var buf bytes.Buffer
+	err := displayers.WriteHarborDatasetTable(&buf, []do.HarborDataset{
+		{Name: "game-launch", Tasks: []do.HarborDatasetTask{{Name: "demo/gta6-players"}, {Name: "demo/launch-day"}}},
+		{Name: "other", Tasks: []do.HarborDatasetTask{{Name: "solo"}}},
+	}, false, "Name,Tasks", ui.Env{DataTTY: true})
+	require.NoError(t, err)
+	assert.Equal(t, strings.Join([]string{
+		"╭─────────────┬───────────────────╮",
+		"│ Name        │ Tasks             │",
+		"├─────────────┼───────────────────┤",
+		"│ game-launch │ demo/gta6-players │",
+		"│             │ demo/launch-day   │",
+		"├─────────────┼───────────────────┤",
+		"│ other       │ solo              │",
+		"╰─────────────┴───────────────────╯",
+		"",
+	}, "\n"), buf.String())
+}
+
+func TestWriteHarborDatasetTableWrapsError(t *testing.T) {
+	long := "tasks/task-scaleai-check/task.toml: verifier.env.EVAL_API_KEY looks like a credential; tasks must not carry secrets, the platform supplies credentials at run time (and 1 more error)"
+	var buf bytes.Buffer
+	err := displayers.WriteHarborDatasetTable(&buf, []do.HarborDataset{
+		{Name: "fso785-scaleai-badkey", Status: "failed", Error: long},
+		{Name: "fso785-scaleai", Status: "ready", Tasks: []do.HarborDatasetTask{{Name: "task-scaleai-check"}}},
+	}, false, "Name,Status,Error", ui.Env{DataTTY: true, DataWidth: 120})
+	require.NoError(t, err)
+	text := buf.String()
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	require.GreaterOrEqual(t, len(lines), 6)
+	width := ansi.StringWidth(lines[0])
+	for _, line := range lines {
+		assert.Equal(t, width, ansi.StringWidth(line), line)
+		assert.LessOrEqual(t, ansi.StringWidth(line), 120)
+	}
+	assert.NotContains(t, text, long, "the error continues on the next line instead of widening the row")
+	assert.Contains(t, text, "EVAL_API_KEY")
+	assert.Contains(t, text, "and 1 more error")
+	assert.Contains(t, text, "fso785-scaleai-badkey")
+	assert.Contains(t, text, "│ ready")
+}
+
+func TestHarborDatasetStatusColor(t *testing.T) {
+	var buf bytes.Buffer
+	env := ui.Detect(io.Discard, io.Discard, ui.WithProfile(termenv.TrueColor))
+	env.DataTTY = true
+	err := displayers.WriteHarborDatasetTable(&buf, []do.HarborDataset{
+		{Name: "ok", Status: "ready"},
+		{Name: "bad", Status: "failed"},
+		{Name: "mid", Status: "partially_successful"},
+	}, false, "Name,Status", env)
+	require.NoError(t, err)
+	text := buf.String()
+	assert.Contains(t, text, env.SprintTone(ui.ToneSuccess, "ready"))
+	assert.Contains(t, text, env.SprintTone(ui.ToneError, "failed"))
+	assert.Contains(t, text, env.SprintTone(ui.TonePending, "partially_successful"))
 }
 
 func TestRunHarborDatasetListAndGetShowFailedError(t *testing.T) {
@@ -755,7 +1160,7 @@ func TestRunHarborDatasetListContinuesWhenTaskLookupFails(t *testing.T) {
 	})
 }
 
-func TestRunHarborDatasetPull(t *testing.T) {
+func TestRunHarborDatasetDownload(t *testing.T) {
 	plan, err := planHarborDataset(basicHarborDataset(t), "")
 	require.NoError(t, err)
 	arch, err := packHarborDataset(plan)
@@ -774,7 +1179,7 @@ func TestRunHarborDatasetPull(t *testing.T) {
 			tm.harbor.EXPECT().GetDatasetArchive("backend-bugs").Return(&do.HarborPresignedURL{URL: storage.url("/archive")}, nil)
 			config.Args = []string{"backend-bugs"}
 			config.Doit.Set(config.NS, doctl.ArgHarborOut, out)
-			require.NoError(t, RunHarborDatasetPull(config))
+			require.NoError(t, RunHarborDatasetDownload(config))
 		})
 		b, err := os.ReadFile(filepath.Join(out, "backend-bugs", "dataset.toml"))
 		require.NoError(t, err)
@@ -790,7 +1195,7 @@ func TestRunHarborDatasetPull(t *testing.T) {
 			tm.harbor.EXPECT().GetDatasetArchive("backend-bugs").Return(&do.HarborPresignedURL{URL: storage.url("/archive")}, nil)
 			config.Args = []string{"backend-bugs"}
 			config.Doit.Set(config.NS, doctl.ArgHarborOut, out)
-			err := RunHarborDatasetPull(config)
+			err := RunHarborDatasetDownload(config)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "checksum mismatch")
 		})
@@ -820,6 +1225,59 @@ func TestRunHarborJobDelete(t *testing.T) {
 		config.Args = []string{"job-1"}
 		config.Doit.Set(config.NS, doctl.ArgForce, true)
 		require.NoError(t, RunHarborJobDelete(config))
+	})
+}
+
+func TestRunHarborJobSummary(t *testing.T) {
+	const uuid = "3f2a5c1e-9b7d-4c6a-8e1f-2d4b6a8c0e12"
+	withHarborOutput(t, "text")
+	var buf bytes.Buffer
+	passRate, meanReward := 0.6, 0.6
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		tm.harbor.EXPECT().GetJobSummary(uuid, "", 1.0).Return(&do.HarborJobSummary{
+			JobUUID: uuid, Status: "running",
+			Candidates: []do.HarborCandidateSummary{{
+				AgentName: "codex", AgentVersion: "1.0.0", ModelName: "model-a",
+				NTrials: 3, NScored: 3, PassRate: &passRate,
+				PassAtK:    map[string]float64{"1": 0.6, "3": 0.7},
+				MeanReward: &meanReward,
+			}},
+		}, nil)
+		config.Doit.Set(config.NS, doctl.ArgHarborPassThreshold, 1.0)
+		config.Out = &buf
+		config.Args = []string{uuid}
+		require.NoError(t, RunHarborJobSummary(config))
+	})
+	text := buf.String()
+	assert.Contains(t, text, "codex/1.0.0/model-a")
+	assert.Contains(t, text, "0.600")
+	assert.Contains(t, text, "1:0.60 3:0.70")
+	assert.Contains(t, text, "Mean Reward")
+}
+
+func TestRunHarborJobSummaryPassesFlags(t *testing.T) {
+	const uuid = "3f2a5c1e-9b7d-4c6a-8e1f-2d4b6a8c0e12"
+	withHarborOutput(t, "json")
+	var buf bytes.Buffer
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		tm.harbor.EXPECT().GetJobSummary(uuid, "accuracy", 0.5).Return(&do.HarborJobSummary{
+			JobUUID: uuid, Status: "successful", PrimaryRewardKey: "accuracy",
+		}, nil)
+		config.Doit.Set(config.NS, doctl.ArgHarborRewardKey, "accuracy")
+		config.Doit.Set(config.NS, doctl.ArgHarborPassThreshold, 0.5)
+		config.Out = &buf
+		config.Args = []string{uuid}
+		require.NoError(t, RunHarborJobSummary(config))
+	})
+	var got do.HarborJobSummary
+	require.NoError(t, json.Unmarshal(buf.Bytes(), &got))
+	assert.Equal(t, "accuracy", got.PrimaryRewardKey)
+}
+
+func TestRunHarborJobSummaryRequiresOneArg(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Args = []string{}
+		assert.Error(t, RunHarborJobSummary(config))
 	})
 }
 

@@ -104,6 +104,7 @@ type MicroVMsService interface {
 
 	ListCheckpoints(ctx context.Context, opt *ListMicroVMCheckpointsOptions) ([]MicroVMCheckpoint, *Response, error)
 	CreateCheckpoint(ctx context.Context, microVMID string, createRequest *MicroVMCheckpointCreateRequest) (*MicroVMCheckpoint, *Response, error)
+	CreateCheckpointFromImage(ctx context.Context, createRequest *MicroVMCheckpointFromImageCreateRequest) (*MicroVMCheckpoint, *Response, error)
 	GetCheckpoint(ctx context.Context, id string) (*MicroVMCheckpoint, *Response, error)
 	DeleteCheckpoint(ctx context.Context, id string) (*Response, error)
 
@@ -144,6 +145,18 @@ type MicroVMSizeRequest struct {
 type MicroVMSource struct {
 	OCIRef       string `json:"oci_ref,omitempty"`
 	CheckpointID string `json:"checkpoint_id,omitempty"`
+	// RegistryCredential is the login for a private OCIRef image in a
+	// registry other than DigitalOcean Container Registry, such as Amazon
+	// ECR. Only valid with OCIRef. The API uses it for the one image pull
+	// during create and never returns it.
+	RegistryCredential *MicroVMRegistryCredential `json:"registry_credential,omitempty"`
+}
+
+// MicroVMRegistryCredential is a registry login. For Amazon ECR, Username is
+// "AWS" and Password is the output of `aws ecr get-login-password`.
+type MicroVMRegistryCredential struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
 }
 
 // MicroVMURL is one ingress URL attached to a MicroVM.
@@ -225,6 +238,9 @@ type MicroVM struct {
 	// created the MicroVM.
 	ForkID     string `json:"fork_id,omitempty"`
 	ForkedFrom string `json:"forked_from,omitempty"`
+	// Privileged reports whether the workload runs under the privileged
+	// profile. Fixed at create.
+	Privileged bool `json:"privileged,omitempty"`
 }
 
 // MicroVMEgressAction is what happens to a destination no egress rule matches.
@@ -263,8 +279,13 @@ type AutoPauseConfig struct {
 // MicroVMCheckpoint represents a checkpoint of a MicroVM
 // (persisted memory + disk state).
 type MicroVMCheckpoint struct {
-	ID          string `json:"id,omitempty"`
-	MicroVMID   string `json:"microvm_id,omitempty"`
+	ID string `json:"id,omitempty"`
+	// MicroVMID is the MicroVM the checkpoint was captured from. Omitted for
+	// a checkpoint prepared from an image.
+	MicroVMID string `json:"microvm_id,omitempty"`
+	// OCIRef is the image a checkpoint prepared with CreateCheckpointFromImage
+	// holds. Omitted for a checkpoint captured from a MicroVM.
+	OCIRef      string `json:"oci_ref,omitempty"`
 	MicroVMName string `json:"microvm_name,omitempty"`
 	Name        string `json:"name,omitempty"`
 	Region      string `json:"region,omitempty"`
@@ -275,6 +296,9 @@ type MicroVMCheckpoint struct {
 	MemoryBytes uint64                  `json:"memory_bytes,omitempty"`
 	DiskBytes   uint64                  `json:"disk_bytes,omitempty"`
 	Created     string                  `json:"created_at,omitempty"`
+	// FailureReason explains a CHECKPOINT_FAILED status. Omitted for every
+	// other status.
+	FailureReason string `json:"failure_reason,omitempty"`
 }
 
 // MicroVMCreateRequest represents a request to create a MicroVM.
@@ -310,6 +334,14 @@ type MicroVMCreateRequest struct {
 	// Command replaces the image CMD, the arguments passed to the entrypoint.
 	// Same rules as Entrypoint.
 	Command []string `json:"command,omitempty"`
+	// Privileged chooses the privileged profile, which an image that runs
+	// its own container engine (Docker) needs. Nil takes the team's default:
+	// privileged when Docker workloads are enabled for the team. A pointer
+	// to false creates an unprivileged MicroVM on such a team, so false must
+	// be sent and not omitted. A pointer to true is rejected for a team
+	// without Docker workloads. Only valid with an OCIRef source and fixed
+	// at create.
+	Privileged *bool `json:"privileged,omitempty"`
 }
 
 // MicroVMUpdateRequest represents a request to update a MicroVM. Set at
@@ -351,6 +383,27 @@ type MicroVMFork struct {
 // MicroVMCheckpointCreateRequest represents a request to create a checkpoint.
 type MicroVMCheckpointCreateRequest struct {
 	Name string `json:"name,omitempty"`
+}
+
+// MicroVMCheckpointImageSource is the image a checkpoint is prepared from,
+// with the same rules as MicroVMSource.OCIRef on a MicroVM create.
+type MicroVMCheckpointImageSource struct {
+	OCIRef string `json:"oci_ref"`
+	// RegistryCredential is the login for a private OCIRef image in a
+	// registry other than DigitalOcean Container Registry. The API uses it
+	// for the one image pull and never returns it.
+	RegistryCredential *MicroVMRegistryCredential `json:"registry_credential,omitempty"`
+}
+
+// MicroVMCheckpointFromImageCreateRequest represents a request to prepare a
+// checkpoint from an OCI image. The image, region and size are fixed by the
+// checkpoint; each MicroVM created from it sets its own environment,
+// entrypoint, command and ports.
+type MicroVMCheckpointFromImageCreateRequest struct {
+	Name   string                        `json:"name,omitempty"`
+	Source *MicroVMCheckpointImageSource `json:"source"`
+	Region string                        `json:"region"`
+	Size   *MicroVMSizeRequest           `json:"size"`
 }
 
 // ListMicroVMCheckpointsOptions are the optional parameters for listing
@@ -538,8 +591,26 @@ func (c MicroVMCheckpoint) String() string {
 	return Stringify(c)
 }
 
-// String returns a human-readable description of a MicroVMCreateRequest.
+// String returns a human-readable description of a MicroVMCreateRequest. It
+// does not include the registry password.
 func (r MicroVMCreateRequest) String() string {
+	if r.Source != nil && r.Source.RegistryCredential != nil {
+		src := *r.Source
+		src.RegistryCredential = &MicroVMRegistryCredential{Username: src.RegistryCredential.Username, Password: "REDACTED"}
+		r.Source = &src
+	}
+	return Stringify(r)
+}
+
+// String returns a human-readable description of a
+// MicroVMCheckpointFromImageCreateRequest. It does not include the registry
+// password.
+func (r MicroVMCheckpointFromImageCreateRequest) String() string {
+	if r.Source != nil && r.Source.RegistryCredential != nil {
+		src := *r.Source
+		src.RegistryCredential = &MicroVMRegistryCredential{Username: src.RegistryCredential.Username, Password: "REDACTED"}
+		r.Source = &src
+	}
 	return Stringify(r)
 }
 
@@ -998,6 +1069,29 @@ func (s *MicroVMsServiceOp) CreateCheckpoint(ctx context.Context, microVMID stri
 	path := fmt.Sprintf("%s/%s/checkpoints", microVMBasePath, url.PathEscape(microVMID))
 
 	req, err := s.client.NewRequest(ctx, http.MethodPost, path, createRequest)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	root := new(microVMCheckpointRoot)
+	resp, err := s.client.Do(ctx, req, root)
+	if err != nil {
+		return nil, resp, err
+	}
+
+	return root.Checkpoint, resp, nil
+}
+
+// CreateCheckpointFromImage starts preparing a checkpoint that holds an OCI
+// image, pulled and unpacked but not started. It returns the checkpoint in
+// CHECKPOINT_CREATING; poll GetCheckpoint until CHECKPOINT_AVAILABLE or
+// CHECKPOINT_FAILED. Create MicroVMs from it with MicroVMSource.CheckpointID.
+func (s *MicroVMsServiceOp) CreateCheckpointFromImage(ctx context.Context, createRequest *MicroVMCheckpointFromImageCreateRequest) (*MicroVMCheckpoint, *Response, error) {
+	if createRequest == nil {
+		return nil, nil, NewArgError("createRequest", "cannot be nil")
+	}
+
+	req, err := s.client.NewRequest(ctx, http.MethodPost, microVMCheckpointsBasePath, createRequest)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -1,5 +1,48 @@
 # Change Log
 
+## [1.259.0] - 2026-12-18
+
+- #1297 - @zluther89 - SECSWE-5956: support for new resource limits endpoint
+- #1298 - @asadhu-do - Add ManagerURN to LoadBalancerRequest
+- #1288 - @kamalkishore21 - apps: add Insights logs opt-in on service, worker, and job specs
+
+## [1.258.0] - 2026-12-17
+
+- #1295 - @rak16 - microvms: add privileged to create and to the MicroVM (MDROP-1022)
+
+## [1.257.0] - 2026-12-17
+
+- #1293 - @amandhaw - hosted agents: add ReasoningEffort to UpdateSessionConfig (MARSOHS-3762)
+- #1292 - @llDrLove - CON-14637 Add spot_reclaimed_at property to node pool response
+
+## [1.256.0] - 2026-12-14
+
+- #1283 - @apinonformoso - microvms: add CreateCheckpointFromImage (MDROP-961)
+- #1281 - @mollashammirbaig - feat(sandbox): add keep_alive exec list, attach, and kill
+
+## [1.255.0] - 2026-12-14
+
+- #1287 - @rmahato-code - hosted agents: add Session Upgrade types and methods
+- #1286 - @ddatta-do - fix VPC Subnets godo client
+- #1284 - @mdadhich-do - sandbox: add max_timeout_seconds, expires_at, and Update (PATCH)
+
+## [1.254.0] - 2026-12-10
+
+- #1280 - @abhinavkumar-lang - droplets: add ListPendingReclaim
+- #1278 - @bbatha - action gateway(godo): add endpoint administration fields (AR-4526)
+
+## [1.253.0] - 2026-12-08
+
+- #1205 - @pyadagiri-do - CON-14753: add MaxPodsPerNode to Kubernetes cluster create and get
+
+## [1.252.0] - 2026-12-07
+
+- #1271 - @mishraishika24-pixel - hosted agents: rename a session and toggle keep_warm in UpdateSession
+
+## [1.251.0] - 2026-12-07
+
+- #1267 - @kishlay-singh-DO - microvms: add registry credential to the create source
+
 ## [1.250.0] - 2026-12-03
 
 - #1263 - @schakraborty-do - microvms: add entrypoint and command create overrides

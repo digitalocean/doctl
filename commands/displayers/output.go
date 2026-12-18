@@ -129,6 +129,49 @@ func WithNextStep(v string) TextOption {
 	return func(c *textConfig) { c.nextStep = v }
 }
 
+// WriteTable writes headers and rows. A terminal gets the boxed table used by
+// the other commands. A pipe gets aligned columns, with the last column left
+// unpadded.
+func WriteTable(out io.Writer, headers []string, rows [][]string, env ui.Env) error {
+	if env.DataTTY {
+		var buf bytes.Buffer
+		r := newRenderer(&buf, env)
+		widths := columnWidths(headers, rows)
+		r.box(headers, rows, widths, headerPainter(env), func(int) painter { return nil })
+		_, err := buf.WriteTo(out)
+		return err
+	}
+
+	widths := columnWidths(headers, rows)
+	var b strings.Builder
+	write := func(cols []string) {
+		for i, col := range cols {
+			if i > 0 {
+				b.WriteString("  ")
+			}
+			if i == len(cols)-1 || i >= len(widths) {
+				b.WriteString(col)
+				continue
+			}
+			padding := widths[i] - len(col)
+			if padding < 0 {
+				padding = 0
+			}
+			b.WriteString(col)
+			b.WriteString(strings.Repeat(" ", padding))
+		}
+		b.WriteByte('\n')
+	}
+	if len(headers) > 0 {
+		write(headers)
+	}
+	for _, row := range rows {
+		write(row)
+	}
+	_, err := io.WriteString(out, b.String())
+	return err
+}
+
 // DisplayText writes column-aligned content to out. Layout follows the stream,
 // rules and cards being chrome, and no layout cuts a value:
 //

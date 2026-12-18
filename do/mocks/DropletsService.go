@@ -219,6 +219,21 @@ func (mr *MockDropletsServiceMockRecorder) ListByTag(arg0 any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListByTag", reflect.TypeOf((*MockDropletsService)(nil).ListByTag), arg0)
 }
 
+// ListPendingReclaim mocks base method.
+func (m *MockDropletsService) ListPendingReclaim() (do.DropletPendingReclaims, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListPendingReclaim")
+	ret0, _ := ret[0].(do.DropletPendingReclaims)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListPendingReclaim indicates an expected call of ListPendingReclaim.
+func (mr *MockDropletsServiceMockRecorder) ListPendingReclaim() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListPendingReclaim", reflect.TypeOf((*MockDropletsService)(nil).ListPendingReclaim))
+}
+
 // ListSupportedBackupPolicies mocks base method.
 func (m *MockDropletsService) ListSupportedBackupPolicies() (do.DropletSupportedBackupPolicies, error) {
 	m.ctrl.T.Helper()

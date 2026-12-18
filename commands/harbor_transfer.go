@@ -43,7 +43,7 @@ var harborRetryBackoff = time.Second
 // harborSleep is a variable so tests can wait without sleeping.
 var harborSleep = time.Sleep
 
-// harborMaxExtractBytes bounds what task pull will unpack, so a hostile
+// harborMaxExtractBytes bounds what dataset download will unpack, so a hostile
 // archive cannot fill the disk.
 const harborMaxExtractBytes = 1 << 30
 
