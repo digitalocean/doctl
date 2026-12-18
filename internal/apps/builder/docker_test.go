@@ -414,3 +414,30 @@ func assertArchiveContents(t *testing.T, archive io.Reader, tcs map[string]func(
 		}
 	}
 }
+
+func TestDockerComponentBuild_sourceDirTraversalRejected(t *testing.T) {
+	ctx := context.Background()
+	base := t.TempDir()
+	project := filepath.Join(base, "project")
+	require.NoError(t, os.MkdirAll(project, 0o755))
+
+	service := &godo.AppServiceSpec{
+		Name:           "web",
+		DockerfilePath: "./Dockerfile",
+		SourceDir:      "../../../etc",
+	}
+	builder := &DockerComponentBuilder{
+		baseComponentBuilder: baseComponentBuilder{
+			spec: &godo.AppSpec{
+				Services: []*godo.AppServiceSpec{service},
+			},
+			component:  service,
+			contextDir: project,
+		},
+		dockerComponent: service,
+	}
+
+	_, _, err := builder.getImageBuildContext(ctx)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "source_dir")
+}

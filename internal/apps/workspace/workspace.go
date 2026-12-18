@@ -84,7 +84,7 @@ func NewAppDev(opts NewAppDevOpts) (*AppDev, error) {
 		return nil, fmt.Errorf("initializing config: %w", err)
 	}
 
-	config, err := NewAppDevConfig(appDevConfig, opts.DoctlConfig, opts.AppsService)
+	config, err := NewAppDevConfig(appDevConfig, opts.DoctlConfig, opts.AppsService, contextDir)
 	if err != nil {
 		return nil, fmt.Errorf("initializing config: %w", err)
 	}
@@ -100,13 +100,20 @@ type AppDev struct {
 	contextDir string
 }
 
-func (c *AppDev) CacheDir(component string) string {
-	return c.Context(".do", "cache", component)
+func (c *AppDev) CacheDir(component string) (string, error) {
+	if err := apps.ValidateComponentName(component); err != nil {
+		return "", err
+	}
+	cacheRoot := c.Context(".do", "cache")
+	return apps.ResolveWithinRoot(cacheRoot, component)
 }
 
 func (c *AppDev) EnsureCacheDir(ctx context.Context, component string) error {
-	err := os.MkdirAll(c.CacheDir(component), os.ModePerm)
+	cacheDir, err := c.CacheDir(component)
 	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(cacheDir, os.ModePerm); err != nil {
 		return err
 	}
 
@@ -114,7 +121,11 @@ func (c *AppDev) EnsureCacheDir(ctx context.Context, component string) error {
 }
 
 func (c *AppDev) ClearCacheDir(ctx context.Context, component string) error {
-	return os.RemoveAll(c.CacheDir(component))
+	cacheDir, err := c.CacheDir(component)
+	if err != nil {
+		return err
+	}
+	return os.RemoveAll(cacheDir)
 }
 
 // Context returns a path relative to the workspace context.
@@ -147,6 +158,8 @@ type AppDevConfig struct {
 	// Components contains component-specific configuration keyed by component name.
 	Components map[string]*AppDevConfigComponent
 
+	contextDir string
+
 	appDevConfig *config.AppDev
 	doctlConfig  config.ConfigSource
 	appsService  do.AppsService
@@ -160,11 +173,12 @@ type AppDevConfigComponent struct {
 }
 
 // NewAppDevConfig populates an AppDevConfig instance with values sourced from *config.AppDev and doctl.Config.
-func NewAppDevConfig(appDevConfig *config.AppDev, doctlConfig config.ConfigSource, appsService do.AppsService) (*AppDevConfig, error) {
+func NewAppDevConfig(appDevConfig *config.AppDev, doctlConfig config.ConfigSource, appsService do.AppsService, contextDir string) (*AppDevConfig, error) {
 	c := &AppDevConfig{
 		appDevConfig: appDevConfig,
 		doctlConfig:  doctlConfig,
 		appsService:  appsService,
+		contextDir:   contextDir,
 	}
 
 	err := c.Load()
@@ -208,8 +222,11 @@ func (c *AppDevConfig) Load() error {
 	}
 
 	c.Components = make(map[string]*AppDevConfigComponent)
-	_ = godo.ForEachAppSpecComponent(c.AppSpec, func(spec godo.AppBuildableComponentSpec) error {
+	err = godo.ForEachAppSpecComponent(c.AppSpec, func(spec godo.AppBuildableComponentSpec) error {
 		name := spec.GetName()
+		if err := apps.ValidateComponentName(name); err != nil {
+			return err
+		}
 		// component - component config w/ CLI overrides
 		// componentWS - component config w/ workspace and CLI overrides
 		component, componentWS := c.component(name, true)
@@ -217,27 +234,37 @@ func (c *AppDevConfig) Load() error {
 			Spec:         spec,
 			BuildCommand: component.GetString(doctl.ArgBuildCommand),
 		}
-		cc.LoadEnvFile(componentWS.GetString(doctl.ArgEnvFile))
+		if err := cc.LoadEnvFile(c.contextDir, componentWS.GetString(doctl.ArgEnvFile)); err != nil {
+			return err
+		}
 
 		c.Components[name] = cc
 		return nil
 	})
+	if err != nil {
+		return err
+	}
 
 	return nil
 }
 
 // LoadEnvFile loads the given file into the component config.
-func (c *AppDevConfigComponent) LoadEnvFile(path string) error {
+func (c *AppDevConfigComponent) LoadEnvFile(root, path string) error {
 	if path == "" {
 		return nil
 	}
 
-	envs, err := godotenv.Read(path)
+	resolved, err := apps.ResolveWithinRoot(root, path)
+	if err != nil {
+		return fmt.Errorf("env_file: %w", err)
+	}
+
+	envs, err := godotenv.Read(resolved)
 	if err != nil {
 		return fmt.Errorf("reading env file: %w", err)
 	}
 
-	c.EnvFile = path
+	c.EnvFile = resolved
 	c.Envs = envs
 	return nil
 }
