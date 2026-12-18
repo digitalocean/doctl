@@ -23,6 +23,16 @@
 //	_ = preview.WaitUntilReady(ctx, nil)
 //	fmt.Println(preview.URL())
 //
+// A name finds a sandbox from another process, and GetOrCreate makes retries
+// safe: every caller with the same name gets the same sandbox.
+//
+//	sb, created, err := c.GetOrCreate(ctx, &sandbox.CreateParams{
+//		Name:   "launch-7f3a",
+//		Labels: map[string]string{"rollout": "r-2026-12-17"},
+//	}, nil)
+//	sb, err = c.GetByNameOrID(ctx, "launch-7f3a")
+//	for s, err := range c.List(&sandbox.ListParams{Labels: map[string]string{"rollout": "r-2026-12-17"}}).All(ctx) { ... }
+//
 // A non-zero exit is not an error unless ExecOptions.Check is set: then Run and
 // RunShell return the result and a *CommandError. ExecOptions.Timeout sets the
 // timeout as a time.Duration. Go keeps sb.Exec.Run because Go cannot call a

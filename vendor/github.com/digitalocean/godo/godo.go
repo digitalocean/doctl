@@ -230,6 +230,14 @@ type ErrorResponse struct {
 	// RequestID returned from the API, useful to contact support.
 	RequestID string `json:"request_id"`
 
+	// ID is the error code returned from the API, such as "not_found", when
+	// the response has one.
+	ID string `json:"id,omitempty"`
+
+	// SandboxID is set on a 409 from Sandboxes.Create whose ID is
+	// SandboxErrorNameConflict: it is the sandbox that already holds the name.
+	SandboxID string `json:"sandbox_id,omitempty"`
+
 	// Attempts is the number of times the request was attempted when retries are enabled.
 	Attempts int
 

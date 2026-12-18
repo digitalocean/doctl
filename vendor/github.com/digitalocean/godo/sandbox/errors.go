@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -16,8 +17,33 @@ var ErrNoToken = errors.New("sandbox: no API token: set Config.Token or DIGITALO
 // request ID and the HTTP response. These helpers test its status.
 
 // IsNotFound reports whether err is a 404: the sandbox or template does not
-// exist, or belongs to another team.
-func IsNotFound(err error) bool { return hasStatus(err, http.StatusNotFound) }
+// exist, or belongs to another team. It also matches a *NameNotFoundError.
+func IsNotFound(err error) bool {
+	var nf *NameNotFoundError
+	return errors.As(err, &nf) || hasStatus(err, http.StatusNotFound)
+}
+
+// NameNotFoundError is returned by GetByNameOrID when no sandbox of the team
+// has the name.
+type NameNotFoundError struct {
+	Name string
+}
+
+func (e *NameNotFoundError) Error() string {
+	return fmt.Sprintf("sandbox: no sandbox named %q", e.Name)
+}
+
+// IsNameConflict reports whether err is the 409 Create returns when a sandbox
+// that is creating, running or paused already has the name, and returns that
+// sandbox's ID.
+func IsNameConflict(err error) (sandboxID string, ok bool) {
+	var apiErr *godo.ErrorResponse
+	if !errors.As(err, &apiErr) || apiErr.Response == nil ||
+		apiErr.Response.StatusCode != http.StatusConflict || apiErr.ID != godo.SandboxErrorNameConflict {
+		return "", false
+	}
+	return apiErr.SandboxID, true
+}
 
 // IsUnauthorized reports whether err is a 401.
 func IsUnauthorized(err error) bool { return hasStatus(err, http.StatusUnauthorized) }

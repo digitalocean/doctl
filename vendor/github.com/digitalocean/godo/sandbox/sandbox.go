@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/digitalocean/godo"
@@ -45,6 +46,12 @@ func (s *Sandbox) State() godo.SandboxState { return s.Info.State }
 
 // Template is the name of the template the sandbox was created from.
 func (s *Sandbox) Template() string { return s.Info.Template }
+
+// Name is the name given at create, or empty.
+func (s *Sandbox) Name() string { return s.Info.Name }
+
+// Labels are the labels given at create, or nil.
+func (s *Sandbox) Labels() map[string]string { return s.Info.Labels }
 
 // WorkspaceID is the ID of the persistent workspace attached to the sandbox,
 // or empty.
@@ -169,6 +176,24 @@ type WaitOptions struct {
 // WaitUntilRunning polls until the sandbox is running. It fails if the sandbox
 // is paused or the wait runs out.
 func (s *Sandbox) WaitUntilRunning(ctx context.Context, opts *WaitOptions) error {
+	return s.waitUntil(ctx, opts, "running", godo.SandboxStateRunning)
+}
+
+// stateError is returned by a wait when the sandbox left CREATING for a state
+// the wait does not accept.
+type stateError struct {
+	id    string
+	want  string
+	state godo.SandboxState
+}
+
+func (e *stateError) Error() string {
+	return fmt.Sprintf("sandbox: %s will not become %s: %s", e.id, e.want, e.state)
+}
+
+// waitUntil polls while the sandbox is creating, until it is in one of done.
+// want names the done states in errors.
+func (s *Sandbox) waitUntil(ctx context.Context, opts *WaitOptions, want string, done ...godo.SandboxState) error {
 	timeout, interval := 2*time.Minute, time.Second
 	if opts != nil {
 		if opts.Timeout > 0 {
@@ -181,21 +206,20 @@ func (s *Sandbox) WaitUntilRunning(ctx context.Context, opts *WaitOptions) error
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	for {
-		switch s.Info.State {
-		case godo.SandboxStateRunning:
+		if slices.Contains(done, s.Info.State) {
 			return nil
-		case godo.SandboxStateCreating:
-		default:
-			return fmt.Errorf("sandbox: %s will not become running: %s", s.Info.ID, s.Info.State)
+		}
+		if s.Info.State != godo.SandboxStateCreating {
+			return &stateError{id: s.Info.ID, want: want, state: s.Info.State}
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("sandbox: %s was not running in time (last state %s): %w", s.Info.ID, s.Info.State, ctx.Err())
+			return fmt.Errorf("sandbox: %s was not %s in time (last state %s): %w", s.Info.ID, want, s.Info.State, ctx.Err())
 		case <-time.After(interval):
 		}
 		if err := s.Refresh(ctx); err != nil {
 			if ctx.Err() != nil {
-				return fmt.Errorf("sandbox: %s was not running in time (last state %s): %w", s.Info.ID, s.Info.State, ctx.Err())
+				return fmt.Errorf("sandbox: %s was not %s in time (last state %s): %w", s.Info.ID, want, s.Info.State, ctx.Err())
 			}
 			return err
 		}
