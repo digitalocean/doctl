@@ -622,7 +622,11 @@ func Agents() *Command {
 	cmdUpdate.MarkFlagsMutuallyExclusive(doctl.ArgAgentSpec, doctl.ArgAgentResumeOnTopoff)
 	cmdUpdate.MarkFlagsMutuallyExclusive(doctl.ArgAgentSpec, doctl.ArgAgentName)
 	cmdUpdate.MarkFlagsMutuallyExclusive(doctl.ArgAgentSpec, doctl.ArgAgentKeepWarm)
-	cmdUpdate.Example = agentCLI + ` update my-session --resume-on-topoff; ` + agentCLI + ` update sess_abc123 --resume-on-topoff=false; ` + agentCLI + ` update my-session --name my-refactor-session; ` + agentCLI + ` update my-session --keep-warm=false; ` + agentCLI + ` update my-session --spec tools.yaml; ` + agentCLI + ` update my-session --file - < tools.yaml`
+	AddStringFlag(cmdUpdate, doctl.ArgAgentEffort, "", "", agentEffortFlagDesc)
+	for _, other := range []string{doctl.ArgAgentSpec, doctl.ArgAgentResumeOnTopoff, doctl.ArgAgentName, doctl.ArgAgentKeepWarm} {
+		cmdUpdate.MarkFlagsMutuallyExclusive(doctl.ArgAgentEffort, other)
+	}
+	cmdUpdate.Example = agentCLI + ` update my-session --resume-on-topoff; ` + agentCLI + ` update sess_abc123 --resume-on-topoff=false; ` + agentCLI + ` update my-session --name my-refactor-session; ` + agentCLI + ` update my-session --keep-warm=false; ` + agentCLI + ` update my-session --effort high; ` + agentCLI + ` update my-session --effort default; ` + agentCLI + ` update my-session --spec tools.yaml; ` + agentCLI + ` update my-session --file - < tools.yaml`
 
 	cmdUpload := CmdBuilder(cmd, RunAgentsUpload, "upload <session>",
 		"Upload a file into a session workspace",
@@ -2525,6 +2529,24 @@ func RunAgentsUpdate(c *CmdConfig) error {
 		return err
 	}
 
+	if agentFlagChanged(c, doctl.ArgAgentEffort) {
+		for _, other := range []string{doctl.ArgAgentSpec, doctl.ArgAgentResumeOnTopoff, doctl.ArgAgentName, doctl.ArgAgentKeepWarm} {
+			if agentFlagChanged(c, other) {
+				return fmt.Errorf("--%s and --%s cannot be combined; run them as two updates",
+					doctl.ArgAgentEffort, other)
+			}
+		}
+		level, err := c.Doit.GetString(c.NS, doctl.ArgAgentEffort)
+		if err != nil {
+			return err
+		}
+		effort, err := agentEffortValue(level)
+		if err != nil {
+			return err
+		}
+		return applyAgentsConfigUpdate(c, sessionID, &godo.HostedAgentSessionConfigUpdateRequest{ReasoningEffort: &effort})
+	}
+
 	if agentFlagChanged(c, doctl.ArgAgentSpec) {
 		for _, setting := range []string{doctl.ArgAgentResumeOnTopoff, doctl.ArgAgentName, doctl.ArgAgentKeepWarm} {
 			if agentFlagChanged(c, setting) {
@@ -2590,8 +2612,36 @@ func runAgentsUpdateConfig(c *CmdConfig, sessionID string) error {
 	if err != nil {
 		return err
 	}
+	return applyAgentsConfigUpdate(c, sessionID, &godo.HostedAgentSessionConfigUpdateRequest{ManifestYAML: string(manifest)})
+}
 
-	res, err := c.HostedAgents().UpdateSessionConfig(sessionID, &godo.HostedAgentSessionConfigUpdateRequest{ManifestYAML: string(manifest)})
+// agentEffortLevels are the reasoning effort levels `update --effort` takes.
+var agentEffortLevels = []string{"low", "medium", "high", "xhigh", "max"}
+
+// agentEffortFlagDesc is the help text of `update --effort`.
+var agentEffortFlagDesc = "Reasoning effort of the session: one of " + strings.Join(agentEffortLevels, ", ") +
+	`, or "default" to clear it so the agent runs its own default. Applied to the running agent as a live update, ` +
+	"so it waits for an idle session and needs no restart. Only claude-code sessions take it for now, and it does not take none or minimal. Mutually exclusive with --spec, --resume-on-topoff, --name and --keep-warm."
+
+// agentEffortValue maps the --effort flag to the value the API takes: a level
+// as it is, "default" as the empty string that clears the effort.
+func agentEffortValue(level string) (string, error) {
+	level = strings.ToLower(strings.TrimSpace(level))
+	if level == "default" {
+		return "", nil
+	}
+	for _, l := range agentEffortLevels {
+		if l == level {
+			return level, nil
+		}
+	}
+	return "", fmt.Errorf("--%s must be one of %s, or \"default\" to clear it", doctl.ArgAgentEffort, strings.Join(agentEffortLevels, ", "))
+}
+
+// applyAgentsConfigUpdate sends one config update to the session and, unless
+// told not to, waits for the server to finish applying it.
+func applyAgentsConfigUpdate(c *CmdConfig, sessionID string, req *godo.HostedAgentSessionConfigUpdateRequest) error {
+	res, err := c.HostedAgents().UpdateSessionConfig(sessionID, req)
 	if err != nil {
 		return err
 	}

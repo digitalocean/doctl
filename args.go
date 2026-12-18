@@ -1208,6 +1208,10 @@ const (
 	// create, or changed later on an existing session with `agents update`.
 	ArgAgentResumeOnTopoff = "resume-on-topoff"
 
+	// ArgAgentEffort sets the reasoning effort of a running session (`update
+	// --effort`).
+	ArgAgentEffort = "effort"
+
 	// ArgAgentWorkspace names the persistent workspace a new session attaches.
 	// Per-session: never part of an agents.yaml manifest.
 	ArgAgentWorkspace = "workspace"
