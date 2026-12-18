@@ -324,6 +324,14 @@ stable.
 
 `doctl` can authenticate in two ways: sign in through your browser with `doctl auth login`, or paste an API token with `doctl auth init`. Either way, the credentials are saved to an authentication context in the `doctl` configuration file.
 
+If you don't have a DigitalOcean account yet, create one and authorize `doctl` in the same browser flow:
+
+```
+doctl signup
+```
+
+`doctl` opens the signup page and waits while you create the account and approve access. If you are already logged in to the DigitalOcean Control Panel in your browser, log out there before running this command so that you don't authorize an existing account by mistake. On a machine without a browser, use `doctl signup --no-browser` instead and visit the printed URL.
+
 Docker users will have to use the `DIGITALOCEAN_ACCESS_TOKEN` environmental variable to authenticate, as explained in the Installation section of this document.
 
 ### Signing in with your browser
