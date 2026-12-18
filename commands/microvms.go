@@ -124,6 +124,10 @@ func MicroVM() *Command {
 	AddStringArrayFlag(cmdMicroVMCreate, "command", "", []string{},
 		"Replace the image CMD, the arguments passed to the entrypoint, one argv element per flag. Commas are kept. "+
 			"Only valid with `--oci-ref`; fixed at create. Not for secrets: use `--env`.")
+	AddBoolFlag(cmdMicroVMCreate, "privileged", "", false,
+		"Whether the workload runs under the privileged profile, which an image that runs its own container engine (Docker) needs. "+
+			"Omit to use your team's default (privileged when Docker workloads are enabled for the team). "+
+			"Pass `--privileged=false` to create an unprivileged MicroVM on such a team. Only valid with `--oci-ref`; fixed at create.")
 
 	cmdMicroVMUpdate := CmdBuilder(cmd, RunMicroVMUpdate, "update <microvm-id>",
 		"Update a MicroVM's name, tags, or auto-pause idle timeout",
@@ -535,6 +539,13 @@ func RunMicroVMCreate(c *CmdConfig) error {
 	if ociRef == "" && (len(entrypoint) > 0 || len(command) > 0) {
 		return fmt.Errorf("--entrypoint and --command are only valid with --oci-ref; a checkpoint restore keeps the origin's")
 	}
+	privileged, err := c.Doit.GetBoolPtr(c.NS, "privileged")
+	if err != nil {
+		return err
+	}
+	if ociRef == "" && privileged != nil {
+		return fmt.Errorf("--privileged is only valid with --oci-ref; a checkpoint decides the profile itself")
+	}
 
 	req := &godo.MicroVMCreateRequest{Name: name}
 	if len(entrypoint) > 0 {
@@ -629,6 +640,11 @@ func RunMicroVMCreate(c *CmdConfig) error {
 	// default URL is created). --ingress=false opts out.
 	if ingress != nil {
 		req.Ingress = ingress
+	}
+	// Omit privileged unless the caller set it: nil takes the team's default,
+	// and an explicit false is how a team with Docker workloads opts out.
+	if privileged != nil {
+		req.Privileged = privileged
 	}
 
 	md, err := c.MicroVMs().Create(req)
