@@ -17,6 +17,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -36,6 +38,40 @@ func recordingWaiter(buf *bytes.Buffer, timeout time.Duration) waiter {
 		timeout:  timeout,
 		interval: time.Millisecond,
 	}
+}
+
+// paintWatcher records what an animated spinner writes and closes seen once
+// the output contains want. The spinner paints from its own goroutine, so
+// every access goes through mu.
+type paintWatcher struct {
+	mu   sync.Mutex
+	buf  bytes.Buffer
+	want string
+	once sync.Once
+	seen chan struct{}
+}
+
+func newPaintWatcher(want string) *paintWatcher {
+	return &paintWatcher{want: want, seen: make(chan struct{})}
+}
+
+func (p *paintWatcher) Write(b []byte) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	n, err := p.buf.Write(b)
+	if strings.Contains(p.buf.String(), p.want) {
+		p.once.Do(func() { close(p.seen) })
+	}
+
+	return n, err
+}
+
+func (p *paintWatcher) String() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	return p.buf.String()
 }
 
 func TestWaitPollsUntilDone(t *testing.T) {
@@ -150,21 +186,29 @@ func TestWaitTimesOut(t *testing.T) {
 
 func TestWaitShowsPollDetail(t *testing.T) {
 	t.Run("a terminal carries the detail on its updating line", func(t *testing.T) {
-		var buf bytes.Buffer
+		// The animated line is only repainted on the spinner's tick, so a wait
+		// that ended after a fixed number of polls could finish before any
+		// frame carried the detail. The poll reports done only once a frame
+		// has, which keeps the test independent of the tick rate; a line that
+		// never carries it runs into the timeout instead.
+		buf := newPaintWatcher("2 of 7 steps complete")
 		w := waiter{
-			env:      ui.Detect(nil, &buf, ui.WithAnimation(true)),
-			timeout:  time.Minute,
+			env:      ui.Detect(nil, buf, ui.WithAnimation(true)),
+			timeout:  10 * time.Second,
 			interval: time.Millisecond,
 		}
 
-		calls := 0
 		err := w.wait(waitOp{
 			Activity: "Deploying app (abc)",
 			Subject:  "app (abc) deployment to complete",
 			Success:  "App (abc) deployment is complete",
 		}, func() (bool, string, error) {
-			calls++
-			return calls == 3, "2 of 7 steps complete", nil
+			select {
+			case <-buf.seen:
+				return true, "", nil
+			default:
+				return false, "2 of 7 steps complete", nil
+			}
 		})
 
 		require.NoError(t, err)
