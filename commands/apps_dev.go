@@ -24,6 +24,7 @@ import (
 	"github.com/digitalocean/doctl/commands/charm/text"
 	"github.com/digitalocean/doctl/commands/charm/textbox"
 	"github.com/digitalocean/doctl/do"
+	"github.com/digitalocean/doctl/internal/apps"
 	"github.com/digitalocean/doctl/internal/apps/builder"
 	"github.com/digitalocean/doctl/internal/apps/config"
 	"github.com/digitalocean/doctl/internal/apps/workspace"
@@ -229,7 +230,11 @@ func RunAppsDevBuild(c *CmdConfig) error {
 
 	if componentSpec.GetSourceDir() != "" {
 		sd := componentSpec.GetSourceDir()
-		stat, err := os.Stat(ws.Context(sd))
+		sourceDir, err := apps.ResolveWithinRoot(ws.Context(), sd)
+		if err != nil {
+			return fmt.Errorf("invalid source dir %s: %w", sd, err)
+		}
+		stat, err := os.Stat(sourceDir)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				return fmt.Errorf("source dir %s does not exist. please make sure you are running doctl in your app directory", sd)
@@ -272,7 +277,7 @@ func RunAppsDevBuild(c *CmdConfig) error {
 			return err
 		}
 		if choice == confirm.Yes {
-			err := component.LoadEnvFile(ws.Context(AppsDevDefaultEnvFile))
+			err := component.LoadEnvFile(ws.Context(), AppsDevDefaultEnvFile)
 			if err != nil {
 				return fmt.Errorf("reading env file: %w", err)
 			}
@@ -381,9 +386,14 @@ func RunAppsDevBuild(c *CmdConfig) error {
 	err = func() error {
 		defer cancel()
 
+		localCacheDir, err := ws.CacheDir(componentName)
+		if err != nil {
+			return err
+		}
+
 		builder, err := c.componentBuilderFactory.NewComponentBuilder(cli, ws.Context(), ws.Config.AppSpec, builder.NewBuilderOpts{
 			Component:               componentName,
-			LocalCacheDir:           ws.CacheDir(componentName),
+			LocalCacheDir:           localCacheDir,
 			NoCache:                 ws.Config.NoCache,
 			Registry:                ws.Config.Registry,
 			EnvOverride:             component.Envs,
