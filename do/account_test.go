@@ -63,6 +63,22 @@ func (mr *MockAccountServiceMockRecorder) Get(arg0 any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Get", reflect.TypeOf((*MockAccountService)(nil).Get), arg0)
 }
 
+// ResourceLimits mocks base method
+func (m *MockAccountService) ResourceLimits(arg0 context.Context, arg1 *godo.ResourceLimitsListOptions) ([]godo.ResourceLimit, *godo.Response, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ResourceLimits", arg0, arg1)
+	ret0, _ := ret[0].([]godo.ResourceLimit)
+	ret1, _ := ret[1].(*godo.Response)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// ResourceLimits indicates an expected call of ResourceLimits
+func (mr *MockAccountServiceMockRecorder) ResourceLimits(arg0, arg1 any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ResourceLimits", reflect.TypeOf((*MockAccountService)(nil).ResourceLimits), arg0, arg1)
+}
+
 func TestAccountServiceGet(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
