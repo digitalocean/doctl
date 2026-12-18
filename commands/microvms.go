@@ -25,6 +25,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/digitalocean/doctl"
 	"github.com/digitalocean/doctl/commands/displayers"
@@ -764,7 +765,7 @@ func RunMicroVMFork(c *CmdConfig) error {
 	if err != nil {
 		return err
 	}
-	if err := waitForMicroVMCopies(w, c.MicroVMs(), copies); err != nil {
+	if err := waitForMicroVMCopies(w, c.MicroVMs(), fork.ForkID, copies); err != nil {
 		return err
 	}
 	if err := c.Display(&displayers.MicroVM{MicroVMs: copies}); err != nil {
@@ -821,18 +822,39 @@ func (e forkOutcomeUnknownError) NextStep() string {
 	return fmt.Sprintf("the fork may still have been accepted; run doctl compute microvm list --forked-from %s before forking again", e.id)
 }
 
-// waitForMicroVMCopies polls every copy still creating until none is. It
-// updates copies in place. A copy that no longer exists was deleted and is
-// reported terminated.
-func waitForMicroVMCopies(w waiter, svc do.MicroVMsService, copies do.MicroVMs) error {
+// forkWaitInterval is how often `fork --wait` re-reads the copies. With the
+// shared 5 s default the wait returned up to 5 s after the last copy settled.
+const forkWaitInterval = time.Second
+
+// waitForMicroVMCopies polls the fork's copies until none is still creating.
+// It updates copies in place. Each round is one list call filtered by
+// forkID, so the wait costs the same for 1 copy or 10. A copy the list does
+// not return is read on its own: one that no longer exists was deleted and
+// is reported terminated. With no forkID every copy is read on its own.
+func waitForMicroVMCopies(w waiter, svc do.MicroVMsService, forkID string, copies do.MicroVMs) error {
 	op := waitOp{
 		Activity: fmt.Sprintf("Forking into %d copies", len(copies)),
 		Subject:  "the fork's copies to start",
 		Success:  "Every copy has settled",
+		Interval: forkWaitInterval,
 	}
 	return w.wait(op, func() (bool, string, error) {
+		latest := map[string]do.MicroVM{}
+		if forkID != "" {
+			listed, err := svc.List(do.MicroVMListFilter{ForkID: forkID})
+			if err != nil {
+				return false, "", err
+			}
+			for _, md := range listed {
+				latest[md.ID] = md
+			}
+		}
 		for i := range copies {
 			if copies[i].State != godo.MicroVMStateCreating {
+				continue
+			}
+			if md, ok := latest[copies[i].ID]; ok {
+				copies[i] = md
 				continue
 			}
 			md, err := svc.Get(copies[i].ID)
