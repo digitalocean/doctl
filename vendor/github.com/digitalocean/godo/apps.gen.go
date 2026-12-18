@@ -402,6 +402,17 @@ type AppSecureHeaderSpec struct {
 	RemoveHeader bool `json:"remove_header,omitempty"`
 }
 
+// AppInsightsSpec AppInsightsSpec selects which Insights logs a component emits. Omitted means logs are off. Existing apps are unchanged.
+type AppInsightsSpec struct {
+	Logs *AppInsightsSpecSignal `json:"logs,omitempty"`
+}
+
+// AppInsightsSpecSignal struct for AppInsightsSpecSignal
+type AppInsightsSpecSignal struct {
+	// Whether these logs are collected for the component.
+	Enabled bool `json:"enabled,omitempty"`
+}
+
 // AppInstance struct for AppInstance
 type AppInstance struct {
 	// The name of the component this instance belongs to.
@@ -457,7 +468,8 @@ type AppJobSpec struct {
 	LogDestinations []*AppLogDestinationSpec `json:"log_destinations,omitempty"`
 	Termination     *AppJobSpecTermination   `json:"termination,omitempty"`
 	// The maximum amount of time a job is allowed to run before it is automatically terminated. If not specified, defaults to 30 minutes. Example: `1h30m`.
-	Timeout string `json:"timeout,omitempty"`
+	Timeout  string           `json:"timeout,omitempty"`
+	Insights *AppInsightsSpec `json:"insights,omitempty"`
 }
 
 // AppJobSpecKind the model 'AppJobSpecKind'
@@ -596,6 +608,7 @@ type AppServiceSpec struct {
 	// A configuration for putting the service to sleep after it has been inactive. Note: this is in Private Preview.
 	InactivitySleep     *AppServiceSpecInactivitySleep `json:"inactivity_sleep,omitempty"`
 	LivenessHealthCheck *HealthCheckSpec               `json:"liveness_health_check,omitempty"`
+	Insights            *AppInsightsSpec               `json:"insights,omitempty"`
 }
 
 // AppServiceSpecHealthCheck struct for AppServiceSpecHealthCheck
@@ -760,6 +773,7 @@ type AppWorkerSpec struct {
 	LogDestinations     []*AppLogDestinationSpec  `json:"log_destinations,omitempty"`
 	Termination         *AppWorkerSpecTermination `json:"termination,omitempty"`
 	LivenessHealthCheck *HealthCheckSpec          `json:"liveness_health_check,omitempty"`
+	Insights            *AppInsightsSpec          `json:"insights,omitempty"`
 }
 
 // AppWorkerSpecTermination struct for AppWorkerSpecTermination
