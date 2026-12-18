@@ -270,6 +270,9 @@ type LoadBalancerRequest struct {
 	// IP is an optional BYOIP address to assign on create. When omitted, a
 	// system-allocated floating IP is provisioned. Create-only; not used on update.
 	IP string `json:"ip,omitempty"`
+	// ManagerURN is the resource that manages the load balancer, for example
+	// `do:kubernetes:<cluster-uuid>`. The API accepts it on create only.
+	ManagerURN string `json:"manager_urn,omitempty"`
 }
 
 // String creates a human-readable description of a LoadBalancerRequest.
