@@ -220,6 +220,21 @@ func (mr *MockSandboxesServiceMockRecorder) Get(sandboxID any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Get", reflect.TypeOf((*MockSandboxesService)(nil).Get), sandboxID)
 }
 
+// GetByNameOrID mocks base method.
+func (m *MockSandboxesService) GetByNameOrID(nameOrID string) (*do.Sandbox, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetByNameOrID", nameOrID)
+	ret0, _ := ret[0].(*do.Sandbox)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetByNameOrID indicates an expected call of GetByNameOrID.
+func (mr *MockSandboxesServiceMockRecorder) GetByNameOrID(nameOrID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetByNameOrID", reflect.TypeOf((*MockSandboxesService)(nil).GetByNameOrID), nameOrID)
+}
+
 // GetFileInfo mocks base method.
 func (m *MockSandboxesService) GetFileInfo(sandboxID, path string) (*do.SandboxFileEntry, error) {
 	m.ctrl.T.Helper()
@@ -248,6 +263,22 @@ func (m *MockSandboxesService) GetIngress(sandboxID string, port int64) (*godo.S
 func (mr *MockSandboxesServiceMockRecorder) GetIngress(sandboxID, port any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetIngress", reflect.TypeOf((*MockSandboxesService)(nil).GetIngress), sandboxID, port)
+}
+
+// GetOrCreate mocks base method.
+func (m *MockSandboxesService) GetOrCreate(req *godo.SandboxCreateRequest) (*do.Sandbox, bool, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetOrCreate", req)
+	ret0, _ := ret[0].(*do.Sandbox)
+	ret1, _ := ret[1].(bool)
+	ret2, _ := ret[2].(error)
+	return ret0, ret1, ret2
+}
+
+// GetOrCreate indicates an expected call of GetOrCreate.
+func (mr *MockSandboxesServiceMockRecorder) GetOrCreate(req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetOrCreate", reflect.TypeOf((*MockSandboxesService)(nil).GetOrCreate), req)
 }
 
 // GetSnapshot mocks base method.
@@ -311,18 +342,18 @@ func (mr *MockSandboxesServiceMockRecorder) GetWorkspace(workspaceID any) *gomoc
 }
 
 // List mocks base method.
-func (m *MockSandboxesService) List(state godo.SandboxState) (do.Sandboxes, error) {
+func (m *MockSandboxesService) List(opt *godo.SandboxListOptions) (do.Sandboxes, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "List", state)
+	ret := m.ctrl.Call(m, "List", opt)
 	ret0, _ := ret[0].(do.Sandboxes)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // List indicates an expected call of List.
-func (mr *MockSandboxesServiceMockRecorder) List(state any) *gomock.Call {
+func (mr *MockSandboxesServiceMockRecorder) List(opt any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "List", reflect.TypeOf((*MockSandboxesService)(nil).List), state)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "List", reflect.TypeOf((*MockSandboxesService)(nil).List), opt)
 }
 
 // ListCommands mocks base method.

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"sort"
 )
 
 const sandboxesBasePath = "/v2/sandboxes"
@@ -104,7 +106,17 @@ type Sandbox struct {
 	RestoredFromSnapshotID string `json:"restored_from_snapshot_id,omitempty"`
 	// WorkspaceID is the persistent workspace attached to the sandbox, if any.
 	WorkspaceID string `json:"workspace_id,omitempty"`
+	// Name is the name given at create, if any. It is unique per team among
+	// sandboxes that are creating, running or paused, ignoring case.
+	Name string `json:"name,omitempty"`
+	// Labels are the key-value labels given at create, if any.
+	Labels map[string]string `json:"labels,omitempty"`
 }
+
+// SandboxErrorNameConflict is the ErrorResponse.ID of a 409 that Create
+// returns when a live sandbox of the team already holds the name. The
+// ErrorResponse.SandboxID is that sandbox.
+const SandboxErrorNameConflict = "name_conflict"
 
 // SandboxCreateRequest represents a request to create a sandbox.
 type SandboxCreateRequest struct {
@@ -142,6 +154,18 @@ type SandboxCreateRequest struct {
 	// sandbox are refused. Fixed for the life of the sandbox. The openhands
 	// template publishes none.
 	IngressPorts []int64 `json:"ingress_ports,omitempty"`
+	// Name is an optional name, unique per team among sandboxes that are
+	// creating, running or paused, ignoring case. 1 to 64 letters, digits, '-',
+	// '.' or '_', starting and ending with a letter or digit, and never in UUID
+	// form. A taken name fails with a 409 whose ErrorResponse.ID is
+	// SandboxErrorNameConflict and whose ErrorResponse.SandboxID is the holder.
+	Name string `json:"name,omitempty"`
+	// Labels are optional key-value labels, at most 50. Keys are 1 to 63
+	// letters, digits, '-', '.' or '_', starting and ending with a letter or
+	// digit; values are up to 255 characters with no control characters.
+	// TODO(MSANDBOX-934): the reserved key prefix is "do." in the plan and
+	// "do:" in the ticket; settle which before documenting it.
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 // SandboxMount is one Spaces/S3 FUSE mount attached during create.
@@ -183,7 +207,16 @@ type SandboxNetwork struct {
 // SandboxListOptions specifies the optional parameters to List.
 type SandboxListOptions struct {
 	// State returns only sandboxes in this state. Empty returns any state.
+	// TODO(MSANDBOX-934): the API takes the enum value (SANDBOX_STATE_RUNNING);
+	// the ticket's examples use "running". Keep the enum until that is settled.
 	State SandboxState `url:"state,omitempty"`
+	// Name returns only the sandbox with this name, ignoring case.
+	Name string `url:"name,omitempty"`
+	// Labels returns only sandboxes that have every one of these labels,
+	// matched exactly. Each is sent as a label=key:value parameter.
+	Labels map[string]string `url:"-"`
+	// Template returns only sandboxes created from this template.
+	Template string `url:"template,omitempty"`
 	// PageSize is the maximum number of sandboxes to return.
 	PageSize int `url:"page_size,omitempty"`
 	// PageToken is the NextPageToken of the previous page. Empty starts from
@@ -202,12 +235,19 @@ type sandboxRoot struct {
 	Sandbox *Sandbox `json:"sandbox"`
 }
 
-// List lists the sandboxes of the team. When more results exist, the response
-// carries a NextPageToken.
+// List lists the sandboxes of the team, newest first. When more results exist,
+// the response carries a NextPageToken. The token does not carry the filters:
+// send the same options with it.
 func (s *SandboxesServiceOp) List(ctx context.Context, opt *SandboxListOptions) (*SandboxList, *Response, error) {
 	path, err := addOptions(sandboxesBasePath, opt)
 	if err != nil {
 		return nil, nil, err
+	}
+	if opt != nil && len(opt.Labels) > 0 {
+		path, err = addSandboxLabelFilters(path, opt.Labels)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	req, err := s.client.NewRequest(ctx, http.MethodGet, path, nil)
 	if err != nil {
@@ -334,6 +374,26 @@ func (s *SandboxesServiceOp) Fork(ctx context.Context, sandboxID string, count i
 		return nil, resp, err
 	}
 	return root, resp, nil
+}
+
+// addSandboxLabelFilters appends one label=key:value parameter per label,
+// sorted by key so the same filters always make the same URL.
+func addSandboxLabelFilters(path string, labels map[string]string) (string, error) {
+	u, err := url.Parse(path)
+	if err != nil {
+		return path, err
+	}
+	keys := make([]string, 0, len(labels))
+	for k := range labels {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	q := u.Query()
+	for _, k := range keys {
+		q.Add("label", k+":"+labels[k])
+	}
+	u.RawQuery = q.Encode()
+	return u.String(), nil
 }
 
 func (s *SandboxesServiceOp) do(ctx context.Context, method, path string, body interface{}) (*Sandbox, *Response, error) {

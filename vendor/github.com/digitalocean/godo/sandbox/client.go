@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"maps"
 	"net/url"
 	"os"
 	"strings"
@@ -99,6 +100,17 @@ type CreateParams struct {
 	// duplicates. Platform ports are refused. Fixed for the life of the
 	// sandbox.
 	IngressPorts []int64
+	// Name is unique per team among sandboxes that are creating, running or
+	// paused, ignoring case: 1 to 64 letters, digits, '-', '.' or '_',
+	// starting and ending with a letter or digit, never in UUID form. A taken
+	// name fails with an error IsNameConflict matches; GetOrCreate returns the
+	// holder instead.
+	Name string
+	// Labels are key-value labels to find the sandbox by (see ListParams). At
+	// most 50; keys are 1 to 63 letters, digits, '-', '.' or '_', starting and
+	// ending with a letter or digit; values are up to 255 characters with no
+	// control characters.
+	Labels map[string]string
 }
 
 // Create creates a sandbox. It returns once the sandbox is running. A nil
@@ -151,6 +163,14 @@ func (c *Client) Create(ctx context.Context, params *CreateParams) (*Sandbox, er
 			return nil, err
 		}
 	}
+	if params.Name != "" {
+		if err := checkName(params.Name); err != nil {
+			return nil, err
+		}
+	}
+	if err := checkLabels(params.Labels); err != nil {
+		return nil, err
+	}
 	info, _, err := c.API.Sandboxes.Create(ctx, &godo.SandboxCreateRequest{
 		Template:              template,
 		SizeSlug:              size,
@@ -161,6 +181,8 @@ func (c *Client) Create(ctx context.Context, params *CreateParams) (*Sandbox, er
 		Network:               params.Network,
 		WorkspaceID:           params.WorkspaceID,
 		IngressPorts:          params.IngressPorts,
+		Name:                  params.Name,
+		Labels:                params.Labels,
 	})
 	if err != nil {
 		return nil, err
@@ -222,18 +244,28 @@ func (c *Client) Pause(ctx context.Context, id string) (*Sandbox, error) {
 type ListParams struct {
 	// State returns only sandboxes in this state.
 	State godo.SandboxState
+	// Name returns only the sandbox with this name, ignoring case.
+	Name string
+	// Labels returns only sandboxes that have every one of these labels,
+	// matched exactly and case-sensitively.
+	Labels map[string]string
+	// Template returns only sandboxes created from this template.
+	Template string
 	// Limit is the page size.
 	Limit int
 	// NextToken resumes after the NextToken of an earlier Paginator.
 	NextToken string
 }
 
-// List lists the team's sandboxes. Nothing is fetched until you read a page.
+// List lists the team's sandboxes, newest first. Nothing is fetched until you
+// read a page. Every page is read with the same filters.
 func (c *Client) List(params *ListParams) *Paginator {
 	if params == nil {
 		params = &ListParams{}
 	}
-	return &Paginator{client: c, params: *params, token: params.NextToken}
+	p := *params
+	p.Labels = maps.Clone(params.Labels)
+	return &Paginator{client: c, params: p, token: params.NextToken}
 }
 
 // Paginator reads sandboxes one page at a time with NextItems, or all of them
@@ -260,6 +292,9 @@ func (p *Paginator) NextItems(ctx context.Context) ([]*Sandbox, error) {
 	}
 	list, _, err := p.client.API.Sandboxes.List(ctx, &godo.SandboxListOptions{
 		State:     p.params.State,
+		Name:      p.params.Name,
+		Labels:    p.params.Labels,
+		Template:  p.params.Template,
 		PageSize:  p.params.Limit,
 		PageToken: p.token,
 	})

@@ -34,9 +34,17 @@ type Sandboxes []Sandbox
 // SandboxesService is an interface for interacting with DigitalOcean's
 // sandbox API.
 type SandboxesService interface {
-	List(state godo.SandboxState) (Sandboxes, error)
+	// List returns every sandbox that matches opt, following the next-page
+	// token. Every page is read with the same filters.
+	List(opt *godo.SandboxListOptions) (Sandboxes, error)
 	Get(sandboxID string) (*Sandbox, error)
+	// GetByNameOrID fetches a sandbox by ID when nameOrID is in UUID form, and
+	// by name otherwise.
+	GetByNameOrID(nameOrID string) (*Sandbox, error)
 	Create(req *godo.SandboxCreateRequest) (*Sandbox, error)
+	// GetOrCreate creates a sandbox named req.Name, or returns the running or
+	// paused sandbox that already has that name. created reports which.
+	GetOrCreate(req *godo.SandboxCreateRequest) (sb *Sandbox, created bool, err error)
 	Delete(sandboxID string) error
 	Pause(sandboxID string) (*Sandbox, error)
 	Resume(sandboxID string) (*Sandbox, error)
@@ -175,11 +183,12 @@ func NewSandboxesService(client *godo.Client) SandboxesService {
 	return &sandboxesService{client: client}
 }
 
-// List returns every sandbox of the team, following the next-page token, or
-// only those in state when it is set.
-func (s *sandboxesService) List(state godo.SandboxState) (Sandboxes, error) {
+func (s *sandboxesService) List(filters *godo.SandboxListOptions) (Sandboxes, error) {
 	var out Sandboxes
-	opt := &godo.SandboxListOptions{State: state}
+	opt := &godo.SandboxListOptions{}
+	if filters != nil {
+		*opt = *filters
+	}
 	for {
 		page, _, err := s.client.Sandboxes.List(context.TODO(), opt)
 		if err != nil {
@@ -203,12 +212,40 @@ func (s *sandboxesService) Get(sandboxID string) (*Sandbox, error) {
 	return &Sandbox{Sandbox: sb}, nil
 }
 
+func (s *sandboxesService) GetByNameOrID(nameOrID string) (*Sandbox, error) {
+	sb, err := s.sdk().GetByNameOrID(context.TODO(), nameOrID)
+	if err != nil {
+		return nil, err
+	}
+	return &Sandbox{Sandbox: &sb.Info}, nil
+}
+
 func (s *sandboxesService) Create(req *godo.SandboxCreateRequest) (*Sandbox, error) {
 	sb, _, err := s.client.Sandboxes.Create(context.TODO(), req)
 	if err != nil {
 		return nil, err
 	}
 	return &Sandbox{Sandbox: sb}, nil
+}
+
+func (s *sandboxesService) GetOrCreate(req *godo.SandboxCreateRequest) (*Sandbox, bool, error) {
+	sb, created, err := s.sdk().GetOrCreate(context.TODO(), &sandbox.CreateParams{
+		Template:              req.Template,
+		Size:                  req.SizeSlug,
+		AllowInternetAccess:   req.AllowInternetAccess,
+		EnvVars:               req.EnvVars,
+		RestoreFromSnapshotID: req.RestoreFromSnapshotID,
+		Mounts:                req.Mounts,
+		Network:               req.Network,
+		WorkspaceID:           req.WorkspaceID,
+		IngressPorts:          req.IngressPorts,
+		Name:                  req.Name,
+		Labels:                req.Labels,
+	}, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	return &Sandbox{Sandbox: &sb.Info}, created, nil
 }
 
 func (s *sandboxesService) Delete(sandboxID string) error {
@@ -477,8 +514,13 @@ func transferContext() (context.Context, context.CancelFunc) {
 	return signal.NotifyContext(context.Background(), os.Interrupt)
 }
 
+// sdk is the godo sandbox client over the same godo client.
+func (s *sandboxesService) sdk() *sandbox.Client {
+	return &sandbox.Client{API: s.client}
+}
+
 func (s *sandboxesService) files(sandboxID string) *sandbox.Files {
-	return (&sandbox.Client{API: s.client}).Files(sandboxID)
+	return s.sdk().Files(sandboxID)
 }
 
 func (s *sandboxesService) UploadFile(sandboxID, path string, src sandbox.ReaderAtSeeker, isArchive bool) (*SandboxFileUpload, error) {

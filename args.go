@@ -612,6 +612,12 @@ const (
 	ArgSandboxVPCUUID = "vpc-uuid"
 	// ArgSandboxSubnetUUID picks the subnet of the VPC for sandbox egress.
 	ArgSandboxSubnetUUID = "subnet-uuid"
+	// ArgSandboxName names a sandbox at create time, or filters `sandbox list` by name.
+	ArgSandboxName = "name"
+	// ArgSandboxLabel sets a key=value label on a sandbox, or filters `sandbox list` by label.
+	ArgSandboxLabel = "label"
+	// ArgSandboxIfExists picks what `sandbox create` does when the name is taken: get or error.
+	ArgSandboxIfExists = "if-exists"
 
 	// ArgSandboxState filters `sandbox list` to one state.
 	ArgSandboxState = "state"

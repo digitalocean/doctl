@@ -16,6 +16,7 @@ package displayers
 import (
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 	"time"
 
@@ -35,15 +36,17 @@ func (s *Sandbox) JSON(out io.Writer) error {
 }
 
 func (s *Sandbox) Cols() []string {
-	return []string{"ID", "Template", "State", "Size", "Created"}
+	return []string{"ID", "Name", "Template", "State", "Size", "Labels", "Created"}
 }
 
 func (s *Sandbox) ColMap() map[string]string {
 	return map[string]string{
 		"ID":       "ID",
+		"Name":     "Name",
 		"Template": "Template",
 		"State":    "State",
 		"Size":     "Size",
+		"Labels":   "Labels",
 		"Created":  "Created At",
 	}
 }
@@ -53,13 +56,30 @@ func (s *Sandbox) KV() []map[string]any {
 	for _, sb := range s.Sandboxes {
 		out = append(out, map[string]any{
 			"ID":       sb.ID,
+			"Name":     sb.Name,
 			"Template": sb.Template,
 			"State":    FormatSandboxState(sb.State),
 			"Size":     sb.SizeSlug,
+			"Labels":   FormatSandboxLabels(sb.Labels),
 			"Created":  sb.CreatedAt.UTC().Format(time.RFC3339),
 		})
 	}
 	return out
+}
+
+// FormatSandboxLabels writes labels as key=value pairs sorted by key and
+// joined by commas, the form --label takes. No labels is an empty string.
+func FormatSandboxLabels(labels map[string]string) string {
+	keys := make([]string, 0, len(labels))
+	for k := range labels {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	pairs := make([]string, len(keys))
+	for i, k := range keys {
+		pairs[i] = k + "=" + labels[k]
+	}
+	return strings.Join(pairs, ",")
 }
 
 // FormatSandboxState turns an API state such as SANDBOX_STATE_RUNNING into
