@@ -19,11 +19,11 @@ import (
 	"github.com/digitalocean/godo"
 )
 
-// This file is Files.Upload and Files.Download: the staged file transfer of a
-// sandbox. The bytes never pass through the API: they go to and come from
-// DigitalOcean Spaces through presigned URLs, so a file of up to 50 GiB is
-// streamed, never held in memory, and the API token is never sent to Spaces
-// (the requests to Spaces use their own http.Client and carry no credentials).
+// This file is Files.Upload and Files.Download. Uploads of at most 50 MiB and
+// downloads that fit the sandbox API use the direct routes. Larger transfers
+// are staged through DigitalOcean Spaces with presigned URLs, so a file of up
+// to 50 GiB is streamed, never held in memory, and the API token is never sent
+// to Spaces (the storage requests use their own http.Client and no credentials).
 //
 // Retries live in two places that do not overlap. The route-level calls of
 // godo.SandboxesService already retry a 503 on the calls that create work;
@@ -50,6 +50,12 @@ const (
 // partURLBatch is the most part URLs one CreateFileUploadPartURLs call asks
 // for, and so the most parts one window sends. Tests lower it.
 var partURLBatch = 1000
+
+// directFileLimit is the size at and below which Upload writes in one request.
+// Unknown-size sources do not implement ReaderAtSeeker, so every accepted
+// source has a known remaining size. Tests lower the limit to exercise both
+// transports without allocating 50 MiB.
+var directFileLimit int64 = 50 * 1024 * 1024
 
 // retryDelays are the waits before each retry of a 429 or 503, and of a part.
 var retryDelays = []time.Duration{500 * time.Millisecond, time.Second, 2 * time.Second}
@@ -86,7 +92,8 @@ type ReaderAtSeeker interface {
 
 // TransferResult is the outcome of Upload and Download.
 type TransferResult struct {
-	// TransferID is the transfer's ID. Quote it to support.
+	// TransferID is the staged transfer's ID. Quote it to support. It is empty
+	// when the direct transport was used.
 	TransferID string
 	// BytesWritten is the size of the file: copied into the sandbox, or
 	// written to the destination.
@@ -398,12 +405,11 @@ func (s *source) sha256() (string, error) {
 // -- upload ------------------------------------------------------------------
 
 // Upload uploads a file of up to 50 GiB into the sandbox at path, replacing
-// any file there and creating missing parent directories. It starts the
-// transfer, sends the file to Spaces in parts, commits it, and waits until the
-// sandbox has it. If anything fails after the transfer started, the transfer
-// is canceled and the error is a *TransferError with its ID. With
-// opts.IsArchive, src is a tar archive and path is the directory it is
-// extracted into.
+// any file there and creating missing parent directories. Files of at most
+// 50 MiB are written directly; larger files are staged through Spaces in parts.
+// If anything fails after a staged transfer starts, the transfer is canceled
+// and the error is a *TransferError with its ID. With opts.IsArchive, src is a
+// tar archive and path is the directory it is extracted into.
 //
 // src is read from its current position to its end and is left open. Cancel
 // ctx to abort.
@@ -429,6 +435,9 @@ func (f *Files) Upload(ctx context.Context, path string, src ReaderAtSeeker, opt
 	digest, err := in.sha256()
 	if err != nil {
 		return nil, err
+	}
+	if in.size <= directFileLimit {
+		return f.uploadDirect(ctx, path, in, digest, &o)
 	}
 
 	c, sb := f.client, f.sandboxID
@@ -492,6 +501,28 @@ func (f *Files) Upload(ctx context.Context, path string, src ReaderAtSeeker, opt
 		return nil, stamp(err, id)
 	}
 	return result, nil
+}
+
+func (f *Files) uploadDirect(ctx context.Context, path string, in *source, digest string, opts *UploadOptions) (*TransferResult, error) {
+	c := f.client
+	written, err := call(ctx, c, true, func() (*godo.SandboxFileWriteResponse, error) {
+		out, _, err := c.API.Sandboxes.WriteFile(ctx, f.sandboxID, &godo.SandboxFileWriteRequest{
+			Path: path, IsArchive: opts.IsArchive, ContentSHA256: digest,
+			Body: io.NewSectionReader(in.r, in.base, in.size),
+		})
+		return out, err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if opts.OnProgress != nil {
+		opts.OnProgress(in.size, in.size)
+	}
+	bytesWritten := written.BytesWritten
+	if bytesWritten == 0 {
+		bytesWritten = in.size
+	}
+	return &TransferResult{BytesWritten: bytesWritten, SHA256: digest}, nil
 }
 
 type partResult struct {
@@ -676,9 +707,9 @@ func putOnce(ctx context.Context, hc *http.Client, url string, data []byte) (int
 // -- download ----------------------------------------------------------------
 
 // Download downloads a file of up to 50 GiB from the sandbox into dst. It
-// starts the transfer, waits until the sandbox has staged the file, then
-// streams it from Spaces into dst while checking its SHA-256. If anything
-// fails after the transfer started, the transfer is canceled and the error is a
+// first tries the direct, verified streaming route. A 413 before any payload
+// selects the staged Spaces transfer automatically. If anything fails after a
+// staged transfer starts, the transfer is canceled and the error is a
 // *TransferError with its ID. A path that does not exist is an error for which
 // IsNotFound is true. With opts.AsArchive the path is downloaded as a tar
 // archive, which a directory requires.
@@ -699,6 +730,17 @@ func (f *Files) Download(ctx context.Context, path string, dst io.Writer, opts *
 	if opts != nil {
 		o = *opts
 	}
+	if directFileLimit < 0 {
+		return f.downloadStaged(ctx, path, dst, &o)
+	}
+	result, err := f.downloadDirect(ctx, path, dst, &o)
+	if status, _, _ := apiStatus(err); status == http.StatusRequestEntityTooLarge {
+		return f.downloadStaged(ctx, path, dst, &o)
+	}
+	return result, err
+}
+
+func (f *Files) downloadStaged(ctx context.Context, path string, dst io.Writer, o *DownloadOptions) (*TransferResult, error) {
 	c, sb := f.client, f.sandboxID
 	api := c.API.Sandboxes
 	started, err := call(ctx, c, false, func() (*godo.SandboxFileDownloadStarted, error) {
@@ -750,6 +792,100 @@ func (f *Files) Download(ctx context.Context, path string, dst io.Writer, opts *
 		return nil, stamp(err, id)
 	}
 	return result, nil
+}
+
+// downloadDirect reads the verified direct stream. Only a broken network
+// stream is retried; footer and checksum errors are final. A transient retry
+// first rewinds the sink so no destination can receive duplicate bytes.
+func (f *Files) downloadDirect(ctx context.Context, path string, dst io.Writer, opts *DownloadOptions) (*TransferResult, error) {
+	out := newSink(dst)
+	for retries := 0; ; {
+		download, err := call(ctx, f.client, true, func() (*godo.SandboxFileRead, error) {
+			out, _, err := f.client.API.Sandboxes.ReadFile(ctx, f.sandboxID, &godo.SandboxFileReadRequest{
+				Path: path, AsArchive: opts.AsArchive,
+			})
+			return out, err
+		})
+		if err == nil {
+			var result *TransferResult
+			result, err = copyDirectDownload(ctx, download, out, opts.OnProgress)
+			if err == nil {
+				return result, nil
+			}
+		}
+		var rt *retryable
+		if !errors.As(err, &rt) {
+			var apiErr *godo.ErrorResponse
+			if errors.As(err, &apiErr) {
+				return nil, err
+			}
+			var netErr net.Error
+			if f.client.API.RetryConfig.RetryMax > 0 || !errors.As(err, &netErr) {
+				return nil, err
+			}
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			rt = &retryable{err}
+		}
+		if retries >= partRetries {
+			return nil, rt.err
+		}
+		if err := sleep(ctx, partDelay(retries)); err != nil {
+			return nil, err
+		}
+		retries++
+		if err := out.reset(); err != nil {
+			return nil, err
+		}
+	}
+}
+
+func copyDirectDownload(ctx context.Context, download *godo.SandboxFileRead, out *sink, onProgress func(done, total int64)) (*TransferResult, error) {
+	closed := false
+	defer func() {
+		if !closed {
+			_ = download.Body.Close()
+		}
+	}()
+
+	h := sha256.New()
+	buf := make([]byte, chunkSize)
+	var received int64
+	for {
+		n, rerr := download.Body.Read(buf)
+		if n > 0 {
+			_, _ = h.Write(buf[:n])
+			if werr := out.write(buf[:n]); werr != nil {
+				return nil, fmt.Errorf("writing the download: %w", werr)
+			}
+			received += int64(n)
+			if onProgress != nil {
+				onProgress(received, download.SizeBytes)
+			}
+		}
+		if rerr == io.EOF {
+			if err := download.Body.Close(); err != nil {
+				closed = true
+				return nil, err
+			}
+			closed = true
+			if download.SizeBytes != 0 && download.SizeBytes != received {
+				return nil, fmt.Errorf("the download is incomplete: %d bytes received, expected %d", received, download.SizeBytes)
+			}
+			return &TransferResult{BytesWritten: received, SHA256: hex.EncodeToString(h.Sum(nil))}, nil
+		}
+		if rerr != nil {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			var netErr net.Error
+			if errors.Is(rerr, io.ErrUnexpectedEOF) || errors.As(rerr, &netErr) {
+				return nil, &retryable{fmt.Errorf("the direct download broke off: %s", short(rerr))}
+			}
+			return nil, rerr
+		}
+	}
 }
 
 // sink is where a download is written, and how a failed fetch starts over.

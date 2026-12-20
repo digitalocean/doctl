@@ -12,8 +12,9 @@ import (
 // Files reads and writes the files of one sandbox. Get it from Sandbox.Files.
 //
 // Paths are inside the sandbox workspace; relative paths are resolved from the
-// workspace root. Upload and Download move a file of up to 50 GiB, streamed
-// through DigitalOcean Spaces (see transfers.go).
+// workspace root. Upload and Download move a file of up to 50 GiB. Small files
+// use the direct API routes; larger files are streamed through DigitalOcean
+// Spaces automatically (see transfers.go).
 type Files struct {
 	client    *Client
 	sandboxID string
