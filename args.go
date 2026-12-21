@@ -255,6 +255,8 @@ const (
 	ArgSnapshotDesc = "snapshot-desc"
 	// ArgResourceType is the resource type for snapshot.
 	ArgResourceType = "resource"
+	// ArgResources is a list of resource names to filter by.
+	ArgResources = "resources"
 	// ArgBackups is an enable backups argument.
 	ArgBackups = "enable-backups"
 	// ArgDropletBackupPolicyPlan sets a frequency plan for backups.

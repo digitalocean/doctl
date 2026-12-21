@@ -16,6 +16,7 @@ package commands
 import (
 	"fmt"
 
+	"github.com/digitalocean/doctl"
 	"github.com/digitalocean/doctl/commands/displayers"
 	"github.com/digitalocean/doctl/do"
 	"github.com/spf13/cobra"
@@ -55,6 +56,13 @@ Note that these details are per OAuth token and are bound to the token you used 
 		aliasOpt("rl"), displayerType(&displayers.RateLimit{}))
 	cmdAccountRateLimit.Example = `The following example retrieves the number of API calls you have left for the hour: doctl account ratelimit --format Remaining`
 
+	cmdAccountResourceLimits := CmdBuilder(cmd, RunAccountResourceLimits, "resource-limits", "Retrieve resource limits for your account", `Retrieve the resource limits for the team associated with your API token, including the product, resource name, effective limit, and unit.
+
+By default, all publicly exposed resource limits are returned. Use the `+"`"+`--resources`+"`"+` flag to filter by specific resource names.`, Writer,
+		displayerType(&displayers.ResourceLimit{}))
+	AddStringSliceFlag(cmdAccountResourceLimits, doctl.ArgResources, "", []string{}, "Filter by resource name(s), for example, `--resources droplet_count,volume_count`")
+	cmdAccountResourceLimits.Example = `The following example retrieves all resource limits for your account: doctl account resource-limits`
+
 	return cmd
 }
 
@@ -90,4 +98,19 @@ func RunAccountRateLimit(c *CmdConfig) error {
 	}
 
 	return c.Display(&displayers.RateLimit{RateLimit: rl})
+}
+
+// RunAccountResourceLimits retrieves resource limits for the account.
+func RunAccountResourceLimits(c *CmdConfig) error {
+	resources, err := c.Doit.GetStringSlice(c.NS, doctl.ArgResources)
+	if err != nil {
+		return err
+	}
+
+	rl, err := c.Account().ResourceLimits(resources)
+	if err != nil {
+		return err
+	}
+
+	return c.Display(&displayers.ResourceLimit{ResourceLimits: rl})
 }

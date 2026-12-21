@@ -198,6 +198,98 @@ var _ = suite("account/ratelimit", func(t *testing.T, when spec.G, it spec.S) {
 	})
 })
 
+var _ = suite("account/resource-limits", func(t *testing.T, when spec.G, it spec.S) {
+	var (
+		expect *require.Assertions
+		server *httptest.Server
+	)
+
+	it.Before(func() {
+		expect = require.New(t)
+
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			w.Header().Add("content-type", "application/json")
+
+			switch req.URL.Path {
+			case "/v2/account/resource_limits":
+				auth := req.Header.Get("Authorization")
+				if auth != "Bearer some-magic-token" {
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+
+				if req.Method != http.MethodGet {
+					w.WriteHeader(http.StatusMethodNotAllowed)
+					return
+				}
+
+				resources := req.URL.Query()["resources"]
+				if len(resources) == 2 && resources[0] == "droplet_count" && resources[1] == "volume_count" {
+					w.Write([]byte(accountResourceLimitsFilteredResponse))
+					return
+				}
+
+				w.Write([]byte(accountResourceLimitsResponse))
+			default:
+				dump, err := httputil.DumpRequest(req, true)
+				if err != nil {
+					t.Fatal("failed to dump request")
+				}
+
+				t.Fatalf("received unknown request: %s", dump)
+			}
+		}))
+	})
+
+	it("returns the resource limits for my account", func() {
+		cmd := exec.Command(builtBinaryPath,
+			"-t", "some-magic-token",
+			"-u", server.URL,
+			"account",
+			"resource-limits",
+		)
+
+		output, err := cmd.CombinedOutput()
+		expect.NoError(err, string(output))
+
+		expect.Equal(strings.TrimSpace(accountResourceLimitsOutput), strings.TrimSpace(string(output)))
+	})
+
+	when("resources flag is passed", func() {
+		it("filters the resource limits by resource name", func() {
+			cmd := exec.Command(builtBinaryPath,
+				"-t", "some-magic-token",
+				"-u", server.URL,
+				"account",
+				"resource-limits",
+				"--resources", "droplet_count,volume_count",
+			)
+
+			output, err := cmd.CombinedOutput()
+			expect.NoError(err, string(output))
+
+			expect.Equal(strings.TrimSpace(accountResourceLimitsFilteredOutput), strings.TrimSpace(string(output)))
+		})
+	})
+
+	when("format flags are passed", func() {
+		it("only displays the correct fields", func() {
+			cmd := exec.Command(builtBinaryPath,
+				"-t", "some-magic-token",
+				"-u", server.URL,
+				"account",
+				"resource-limits",
+				"--format", "Resource,Limit",
+			)
+
+			output, err := cmd.CombinedOutput()
+			expect.NoError(err, string(output))
+
+			expect.Equal(strings.TrimSpace(formattedAccountResourceLimitsOutput), strings.TrimSpace(string(output)))
+		})
+	})
+})
+
 const (
 	accountGetResponse = `
 {
@@ -252,5 +344,73 @@ Limit    Remaining    Reset
 	ratelimitExhaustedOutput = `
 Limit    Remaining    Reset
 200      0            %s
+`
+
+	accountResourceLimitsResponse = `
+{
+  "resource_limits": [
+    {
+      "product": "droplet",
+      "resource": "droplet_count",
+      "limit": "25",
+      "unit": "count"
+    },
+    {
+      "product": "droplet",
+      "resource": "droplet_gpu_count",
+      "limit": "4",
+      "unit": "count"
+    },
+    {
+      "product": "volume",
+      "resource": "volume_count",
+      "limit": "5000",
+      "unit": "count"
+    }
+  ],
+  "meta": {
+    "total": 3
+  }
+}`
+
+	accountResourceLimitsFilteredResponse = `
+{
+  "resource_limits": [
+    {
+      "product": "droplet",
+      "resource": "droplet_count",
+      "limit": 25,
+      "unit": "count"
+    },
+    {
+      "product": "volume",
+      "resource": "volume_count",
+      "limit": 5000,
+      "unit": "count"
+    }
+  ],
+  "meta": {
+    "total": 2
+  }
+}`
+
+	accountResourceLimitsOutput = `
+Product    Resource             Limit    Unit
+droplet    droplet_count        25       count
+droplet    droplet_gpu_count    4        count
+volume     volume_count         5000     count
+`
+
+	accountResourceLimitsFilteredOutput = `
+Product    Resource         Limit    Unit
+droplet    droplet_count    25       count
+volume     volume_count     5000     count
+`
+
+	formattedAccountResourceLimitsOutput = `
+Resource             Limit
+droplet_count        25
+droplet_gpu_count    4
+volume_count         5000
 `
 )
