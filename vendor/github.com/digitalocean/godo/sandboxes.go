@@ -61,6 +61,8 @@ type SandboxesService interface {
 	StartFileDownload(context.Context, string, *SandboxFileDownloadStartRequest) (*SandboxFileDownloadStarted, *Response, error)
 	GetFileDownload(context.Context, string, string) (*SandboxFileDownloadStatus, *Response, error)
 	CancelFileDownload(context.Context, string, string, string) (*SandboxFileTransferCancel, *Response, error)
+	WriteFile(context.Context, string, *SandboxFileWriteRequest) (*SandboxFileWriteResponse, *Response, error)
+	ReadFile(context.Context, string, *SandboxFileReadRequest) (*SandboxFileRead, *Response, error)
 	ListFiles(context.Context, string, string, int) ([]SandboxFileEntry, *Response, error)
 	GetFileInfo(context.Context, string, string) (*SandboxFileEntry, *Response, error)
 	FileExists(context.Context, string, string) (bool, *Response, error)
