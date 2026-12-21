@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/digitalocean/doctl/commands/charm/template"
+	"github.com/digitalocean/doctl/internal/apps"
 	"github.com/digitalocean/godo"
 	"github.com/docker/cli/cli/command/image/build"
 	dockertypes "github.com/docker/docker/api/types"
@@ -111,11 +112,11 @@ func (b *DockerComponentBuilder) getImageBuildContext(ctx context.Context) (io.R
 	//   https://github.com/docker/cli/blob/9400e3dbe8ebd0bede3ab7023f744a8d7f4397d2/cli/command/image/build.go#L180
 	//   specifically the "build context is a local directory" flow.
 
-	absSourceDir, err := filepath.Abs(filepath.Join(b.contextDir, b.dockerComponent.GetSourceDir()))
+	absSourceDir, err := apps.ResolveWithinRoot(b.contextDir, b.dockerComponent.GetSourceDir())
 	if err != nil {
 		return nil, "", fmt.Errorf("parsing source_dir: %w", err)
 	}
-	absDockerfile, err := filepath.Abs(filepath.Join(b.contextDir, b.dockerComponent.GetDockerfilePath()))
+	absDockerfile, err := apps.ResolveWithinRoot(b.contextDir, b.dockerComponent.GetDockerfilePath())
 	if err != nil {
 		return nil, "", fmt.Errorf("parsing dockerfile_path: %w", err)
 	}
