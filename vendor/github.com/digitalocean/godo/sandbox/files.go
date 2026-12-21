@@ -14,7 +14,7 @@ import (
 // Paths are inside the sandbox workspace; relative paths are resolved from the
 // workspace root. Upload and Download move a file of up to 50 GiB. Small files
 // use the direct API routes; larger files are streamed through DigitalOcean
-// Spaces automatically (see transfers.go).
+// Spaces automatically. Archive downloads always use Spaces (see transfers.go).
 type Files struct {
 	client    *Client
 	sandboxID string

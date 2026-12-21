@@ -118,7 +118,8 @@ type UploadOptions struct {
 // DownloadOptions are the options for Download. Every field is optional.
 type DownloadOptions struct {
 	// AsArchive downloads the path as a tar archive, which a directory
-	// requires. The archive is written as is, not unpacked.
+	// requires. The archive is written as is, not unpacked. Archives always
+	// use the staged Spaces workflow because their final size is unknown.
 	AsArchive bool
 	// OnProgress is called as OnProgress(receivedBytes, totalBytes) as the
 	// bytes arrive.
@@ -706,13 +707,14 @@ func putOnce(ctx context.Context, hc *http.Client, url string, data []byte) (int
 
 // -- download ----------------------------------------------------------------
 
-// Download downloads a file of up to 50 GiB from the sandbox into dst. It
-// first tries the direct, verified streaming route. A 413 before any payload
-// selects the staged Spaces transfer automatically. If anything fails after a
-// staged transfer starts, the transfer is canceled and the error is a
-// *TransferError with its ID. A path that does not exist is an error for which
-// IsNotFound is true. With opts.AsArchive the path is downloaded as a tar
-// archive, which a directory requires.
+// Download downloads a file of up to 50 GiB from the sandbox into dst. For a
+// regular file it first tries the direct, verified streaming route. A 413
+// before any payload selects the staged Spaces transfer automatically. Archive
+// downloads always use Spaces because the archive size is not known before
+// streaming. If anything fails after a staged transfer starts, the transfer is
+// canceled and the error is a *TransferError with its ID. A path that does not
+// exist is an error for which IsNotFound is true. With opts.AsArchive the path
+// is downloaded as a tar archive, which a directory requires.
 //
 // dst is written as is and left open, so a failed download can leave a partial
 // file in it: write to a temporary file and rename it when Download returns
@@ -730,7 +732,7 @@ func (f *Files) Download(ctx context.Context, path string, dst io.Writer, opts *
 	if opts != nil {
 		o = *opts
 	}
-	if directFileLimit < 0 {
+	if directFileLimit < 0 || o.AsArchive {
 		return f.downloadStaged(ctx, path, dst, &o)
 	}
 	result, err := f.downloadDirect(ctx, path, dst, &o)
@@ -794,7 +796,7 @@ func (f *Files) downloadStaged(ctx context.Context, path string, dst io.Writer, 
 	return result, nil
 }
 
-// downloadDirect reads the verified direct stream. Only a broken network
+// downloadDirect reads a regular file's verified stream. Only a broken network
 // stream is retried; footer and checksum errors are final. A transient retry
 // first rewinds the sink so no destination can receive duplicate bytes.
 func (f *Files) downloadDirect(ctx context.Context, path string, dst io.Writer, opts *DownloadOptions) (*TransferResult, error) {
