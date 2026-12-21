@@ -2764,6 +2764,7 @@ func TestHandlePastedByteDuringWarmupDoesNotRepaintEveryByte(t *testing.T) {
 	state.display.setRaw(true)
 	w := newWarmupState(state.display, now.Add(-30*time.Second))
 	w.start()
+	t.Cleanup(w.clear)
 	buf.Reset()
 
 	pasted := strings.Repeat("x", 300)
@@ -3078,23 +3079,20 @@ func TestThinkingStateTurnRunning(t *testing.T) {
 func TestPrintAttachSendAck(t *testing.T) {
 	t.Run("no warmup, no run active: generic waiting message", func(t *testing.T) {
 		var buf bytes.Buffer
-		printAttachSendAck(&buf, nil, nil)
+		printAttachSendAck(&buf, nil, false)
 		assert.Contains(t, buf.String(), "waiting for the agent")
 	})
 
 	t.Run("run already active: queued-behind-run message, not the generic one", func(t *testing.T) {
 		var buf bytes.Buffer
-		thinking := newThinkingState(&buf)
-		thinking.setTurnRunning(true)
-		printAttachSendAck(&buf, nil, thinking)
+		printAttachSendAck(&buf, nil, true)
 		assert.Contains(t, buf.String(), "queued")
 		assert.NotContains(t, buf.String(), "waiting for the agent")
 	})
 
-	t.Run("run not active: generic waiting message even with thinking wired up", func(t *testing.T) {
+	t.Run("run not active: generic waiting message", func(t *testing.T) {
 		var buf bytes.Buffer
-		thinking := newThinkingState(&buf)
-		printAttachSendAck(&buf, nil, thinking)
+		printAttachSendAck(&buf, nil, false)
 		assert.Contains(t, buf.String(), "waiting for the agent")
 	})
 
@@ -3102,9 +3100,7 @@ func TestPrintAttachSendAck(t *testing.T) {
 		var buf bytes.Buffer
 		warmup := newWarmupState(&buf, time.Now())
 		warmup.start()
-		thinking := newThinkingState(&buf)
-		thinking.setTurnRunning(true)
-		printAttachSendAck(&buf, warmup, thinking)
+		printAttachSendAck(&buf, warmup, true)
 		assert.Contains(t, buf.String(), "will send when agent is ready")
 		assert.NotContains(t, buf.String(), "queued behind")
 	})
@@ -5544,6 +5540,7 @@ func TestWarmupState_noteQueuedUpdatesNotice(t *testing.T) {
 	w := newWarmupState(state.display, now.Add(-30*time.Second))
 
 	w.start()
+	t.Cleanup(w.clear)
 	assert.Contains(t, buf.String(), msgAgentWarmup)
 	assert.NotContains(t, buf.String(), msgAgentWarmupQueued)
 
@@ -5579,6 +5576,7 @@ func TestWarmupState_queuesEverySubmittedMessage(t *testing.T) {
 		state.display.setRaw(true)
 		w := newWarmupState(state.display, now.Add(-30*time.Second))
 		w.start()
+		t.Cleanup(w.clear)
 
 		typeLine := func(text string) {
 			for _, b := range append([]byte(text), 0x0d) {
@@ -5612,6 +5610,7 @@ func TestWarmupState_failedSendRestoresInput(t *testing.T) {
 		state.display.setRaw(true)
 		w := newWarmupState(state.display, now.Add(-30*time.Second))
 		w.start()
+		t.Cleanup(w.clear)
 
 		for _, b := range append([]byte("hello"), 0x0d) {
 			_, err := handleAttachByte(config, tm.hostedAgents, "sess", b, state, w, nil)
@@ -5643,6 +5642,7 @@ func TestHandleOpenAIAttachByte_warmupQueuedNotice(t *testing.T) {
 	state.display.setRaw(true)
 	w := newWarmupState(state.display, now.Add(-30*time.Second))
 	w.start()
+	t.Cleanup(w.clear)
 
 	stop, err := handleOpenAIAttachByte(nil, context.Background(), nil, "", "sess_openai", '4', state, nil, w)
 	assert.NoError(t, err)
@@ -5662,6 +5662,7 @@ func TestWarmupState_markInputQueuedDismissesBanner(t *testing.T) {
 	state.display.setRaw(true)
 	w := newWarmupState(state.display, now.Add(-30*time.Second))
 	w.start()
+	t.Cleanup(w.clear)
 	assert.True(t, w.isBannerVisible())
 
 	w.markInputQueued()
@@ -6523,4 +6524,55 @@ func TestRunAgentsLogs_JSONModePaymentRequiredShowsAddFunds(t *testing.T) {
 	assert.Empty(t, stderr)
 	assert.Contains(t, stdout, prepayBlockedTitle)
 	assert.Contains(t, stdout, prepayTopUpURL)
+}
+
+// The run a prompt starts can report run.started before SendInput returns.
+// Read after the send, "a turn is running" then described the prompt as
+// queued behind its own run.
+func TestAttachSendAck_RunStartedDuringTheSendIsNotQueued(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		var buf bytes.Buffer
+		config.Out = &buf
+		thinking := newThinkingState(&buf)
+		tm.hostedAgents.EXPECT().
+			SendInput("sess_x", &godo.HostedAgentSendInputRequest{Text: "write an essay"}).
+			DoAndReturn(func(string, *godo.HostedAgentSendInputRequest) (*godo.HostedAgentSendInputResponse, error) {
+				thinking.setTurnRunning(true) // run.started arrives on the stream mid-send
+				return &godo.HostedAgentSendInputResponse{RunID: "run-1"}, nil
+			})
+
+		dispatchAttachLine(config, config.HostedAgents(), "sess_x", "write an essay", testAttachStateFromPending(nil), nil, thinking, true)
+		assert.Contains(t, buf.String(), "waiting for the agent")
+		assert.NotContains(t, buf.String(), "queued")
+	})
+}
+
+// An approval the harness closed because its turn was cancelled used to read
+// "✗ Rejected", as if someone had turned the command down. It reads Cancelled;
+// a person's reject still reads Rejected.
+func TestDrainStream_HITLClosedByTheHarnessReadsCancelled(t *testing.T) {
+	const hitlID = "01a2768e-4ac8-733c-95cc-79afc3f3d7d2"
+	body := sseFrame("evt-1", string(godo.HostedAgentEventKindRunStarted), `{"agent":"codex"}`) +
+		sseFrame("evt-2", string(godo.HostedAgentEventKindHITLRequested), fmt.Sprintf(`{"hitl_id":%q,"action":"tool_permission"}`, hitlID)) +
+		sseFrame("evt-3", string(godo.HostedAgentEventKindSessionUpdated), `{}`) +
+		sseFrame("evt-4", string(godo.HostedAgentEventKindHITLResolved), fmt.Sprintf(
+			`{"hitl_id":%q,"outcome":2,"actor":"system:harness","reason":"turn was cancelled before the ask was answered"}`, hitlID))
+	srv := httptest.NewServer(hostedAgentSSEHandler(body, nil))
+	t.Cleanup(srv.Close)
+
+	client, err := godo.New(nil, godo.SetBaseURL(srv.URL+"/"))
+	assert.NoError(t, err)
+	stream := openHostedAgentStream(t, client, nil)
+	defer stream.Close()
+
+	var buf bytes.Buffer
+	drainStream(stream, &buf, &pendingHITL{}, &eventCursor{}, newThinkingState(&buf), nil, &tokenDeduper{})
+
+	out := buf.String()
+	assert.Contains(t, out, "Cancelled")
+	assert.NotContains(t, out, "Rejected")
+
+	assert.True(t, hitlResolvedPayload{Outcome: 2, Actor: "system:harness"}.cancelled())
+	assert.False(t, hitlResolvedPayload{Outcome: 2, Actor: "user:alice@example.com"}.cancelled(), "a person's reject")
+	assert.False(t, hitlResolvedPayload{Outcome: 1, Actor: "system:harness"}.cancelled())
 }

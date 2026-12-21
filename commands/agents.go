@@ -37,6 +37,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -47,6 +48,7 @@ import (
 	"github.com/charmbracelet/glamour/ansi"
 	"github.com/charmbracelet/glamour/styles"
 	"github.com/charmbracelet/lipgloss"
+	xansi "github.com/charmbracelet/x/ansi"
 	"github.com/digitalocean/doctl"
 	"github.com/digitalocean/doctl/commands/charm"
 	"github.com/digitalocean/doctl/commands/displayers"
@@ -138,12 +140,59 @@ func renderMarkdown(text string) string {
 	if err != nil {
 		return text
 	}
-	out, err := r.Render(normalizeCodeFences(text))
+	out, err := r.Render(holdIntraWordHyphens(normalizeCodeFences(text)))
 	if err != nil {
 		return text
 	}
+	out = strings.ReplaceAll(out, string(heldHyphen), "-")
 	return trimLinePadding(strings.Trim(out, "\n"))
 }
+
+// heldHyphen stands in for a hyphen inside a word while glamour wraps. It is
+// one column wide like "-", but is not one of reflow's wrap breakpoints.
+const heldHyphen = '\u2011' // non-breaking hyphen
+
+// holdIntraWordHyphens swaps each hyphen between two letters or digits
+// ("wind-powered") for heldHyphen; renderMarkdown swaps them back.
+//
+// reflow's wordwrap, which glamour wraps paragraphs with, breaks at "-" but
+// writes the hyphen without counting it toward the line's length. Each one
+// lets the line run a column past the limit, and glamour's own padding then
+// cuts the overflowing word onto a line of its own: "...devices appeared"
+// followed by a lone "in". Without the breakpoint the counts stay right.
+//
+// Fenced code is left alone: its hyphens are not wrapped, and chroma
+// highlights the real characters.
+func holdIntraWordHyphens(md string) string {
+	if !strings.Contains(md, "-") {
+		return md
+	}
+	lines := strings.SplitAfter(md, "\n")
+	fence := ""
+	for i, line := range lines {
+		trimmed := strings.TrimLeft(line, " ")
+		if fence != "" {
+			if strings.HasPrefix(trimmed, fence) {
+				fence = ""
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			fence = trimmed[:3]
+			continue
+		}
+		rs := []rune(line)
+		for j := 1; j+1 < len(rs); j++ {
+			if rs[j] == '-' && isWordRune(rs[j-1]) && isWordRune(rs[j+1]) {
+				rs[j] = heldHyphen
+			}
+		}
+		lines[i] = string(rs)
+	}
+	return strings.Join(lines, "")
+}
+
+func isWordRune(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
 // agentMarkdownStyle is glamour's dark style with the inline-code padding
 // dropped. Stock "dark" gives `code` spans a literal leading and trailing
@@ -344,11 +393,30 @@ func (m *msgAccumulator) streamLive(out io.Writer, s string) bool {
 	}
 	m.add(s)
 	if _, ok := out.(streamReplacer); ok && stylingEnabled {
-		fmt.Fprint(out, s)
+		if d, ok := out.(draftStreamer); ok {
+			// Not drawn (history replay runs before raw mode): flush prints
+			// the render once instead of appending it under a raw copy.
+			if !d.streamDraft(s) {
+				return false
+			}
+		} else {
+			fmt.Fprint(out, s)
+		}
 		m.streamed = true
 		return true
 	}
 	return false
+}
+
+// draftStreamer takes a reply's live tokens as a draft it can later replace
+// exactly: *promptDisplay counts the rows it draws for them. A plain Write
+// cannot tell a token from an event line, and a chunk such as ".\n\n" read as
+// an event got a separator newline the draft's text never had — so the
+// replacement erased too few rows and the raw draft stayed above it.
+// streamDraft reports whether it drew s; a display that cannot rewrite its
+// output yet (not in raw mode) draws nothing.
+type draftStreamer interface {
+	streamDraft(s string) bool
 }
 
 // previewTail returns the most recently streamed text, for a live "thinking"
@@ -372,7 +440,13 @@ func (m *msgAccumulator) flush(out io.Writer) {
 	rendered := renderMarkdown(text)
 	if rendered == "" {
 		// Whitespace-only buffer: there is nothing to show, and emitting the
-		// newlines below would spend blank lines on it.
+		// newlines below would spend blank lines on it. A live draft of it is
+		// still erased, which also ends the draft on the display.
+		if d, ok := out.(draftStreamer); ok && streamed {
+			if r, ok := d.(streamReplacer); ok {
+				r.replaceStreamed(text, "")
+			}
+		}
 		return
 	}
 	if !strings.HasSuffix(rendered, "\n") {
@@ -3543,6 +3617,12 @@ func attachToSession(c *CmdConfig, sess *do.HostedAgentSession) error {
 
 	thinking := newThinkingState(c.Out)
 	defer thinking.stop()
+	state.display.setHint(thinking.followUpHint)
+	// The run's closing line repaints the prompt while the turn still reads
+	// open; repaint once more when it closes, or the hint outlives the turn.
+	thinking.onOpenChange = state.display.redraw
+	state.display.setQueued(thinking.queuedMessages)
+	thinking.onQueueChange = state.display.redraw
 
 	warmup := newWarmupState(c.Out, sess.CreatedAt.Time)
 	warmup.enableStatusPoll(func() (*do.HostedAgentSession, error) {
@@ -4189,8 +4269,10 @@ func startThinkingIfReady(thinking *thinkingState, warmup *warmupState) {
 // server-side "queued" signal (a queued send returns the same 202 + run_id
 // shape as one that starts immediately — see the OHR queueing research), so
 // this infers it from local state: a still-warming-up session, or a prior
-// turn's run that hasn't emitted RunCompleted/RunFailed yet.
-func printAttachSendAck(out io.Writer, warmup *warmupState, thinking *thinkingState) {
+// turn's run that hasn't emitted RunCompleted/RunFailed yet. turnRunning must
+// be read before the send: read after, it can already see the run this very
+// message started, and the message is reported as queued behind itself.
+func printAttachSendAck(out io.Writer, warmup *warmupState, turnRunning bool) {
 	if warmup != nil && warmup.isActive() {
 		// The warm-up banner already shows the queued notice in-place.
 		if warmup.isBannerVisible() {
@@ -4199,7 +4281,7 @@ func printAttachSendAck(out io.Writer, warmup *warmupState, thinking *thinkingSt
 		fmt.Fprintln(out, colorize("Message queued — will send when agent is ready", colMuted))
 		return
 	}
-	if thinking != nil && thinking.isTurnRunning() {
+	if turnRunning {
 		fmt.Fprintln(out, colorize("Message queued — will send once the current run finishes", colMuted))
 		return
 	}
@@ -4283,7 +4365,7 @@ func handleOpenAIAttachByte(c *CmdConfig, ctx context.Context, client openAIAgen
 		echoAttachSubmitNewline(state.display, visual)
 		if line != "" {
 			if n, ok := needsLargePasteConfirmation(line); ok {
-				state.setLargePasteConfirmation(line, n)
+				state.setLargePasteConfirmation(line, n, false)
 				state.display.redraw()
 				return false, nil
 			}
@@ -4299,9 +4381,9 @@ func handleOpenAIAttachByte(c *CmdConfig, ctx context.Context, client openAIAgen
 					restoreInput(state, line)
 				} else if warmup.isActive() {
 					warmup.markInputQueued()
-					printAttachSendAck(c.Out, warmup, thinking)
+					printAttachSendAck(c.Out, warmup, thinking != nil && thinking.isTurnRunning())
 				} else if thinking != nil && thinking.isTurnRunning() {
-					printAttachSendAck(c.Out, warmup, thinking)
+					printAttachSendAck(c.Out, warmup, thinking != nil && thinking.isTurnRunning())
 				}
 			}
 		}
@@ -4401,7 +4483,12 @@ const (
 	maxReconnectBackoff      = 30 * time.Second
 	msgReconnecting          = "Reconnecting..."
 	msgReconnectFailed       = "Failed to reconnect to agent activity stream."
-	msgSuperseded            = "This session was attached from another window on this device. Stopping the stream here."
+	attachFollowUpHint       = "Add a follow-up"
+	// attachPlainPrompt is the message prompt. An approval menu, a paste
+	// confirmation or a form replaces it with its own question, where a key
+	// is an answer rather than a message: the follow-up hint is not shown.
+	attachPlainPrompt = "> "
+	msgSuperseded     = "This session was attached from another window on this device. Stopping the stream here."
 
 	// Shown when the server replayed the session's head instead of the point
 	// this device left off at, so the events in between are missing from the
@@ -4499,6 +4586,13 @@ type thinkingState struct {
 	out         io.Writer
 	active      bool
 	turnRunning bool
+	// open mirrors turnRunning without the lock, for the prompt painter: it
+	// runs under the display's lock, and this state writes to the display
+	// while holding its own, so taking s.mu there could deadlock.
+	open atomic.Bool
+	// onOpenChange, when set, runs after open flips, outside s.mu: the
+	// prompt repaints so its follow-up hint matches. Set before use.
+	onOpenChange func()
 	// turnRunID is the run_id of the open turn, taken from its RunStarted;
 	// empty when no turn is open or the opening event carried none. It is
 	// what an Esc cancel names, so it is only ever set from the stream: a
@@ -4510,9 +4604,20 @@ type thinkingState struct {
 	// cancelUnsupported latches once the server says this session's agent
 	// cannot cancel a turn, which retires the Esc hint for the attach.
 	cancelUnsupported bool
-	cancel            context.CancelFunc
-	done              chan struct{}
-	label             string
+	// steerDisabled latches once the server says steering can never work in
+	// this attach (off for the team, or an agent that cannot take input
+	// mid-turn): Enter mid-turn then queues, as it did before steering
+	// existed, instead of asking again and being refused again.
+	steerDisabled bool
+	// queued holds the messages this window queued behind the open turn, in
+	// order, so they stay on screen until each one's turn starts. Only this
+	// window's: the server has no queue to list yet (MARSOHS-3816).
+	queued []string
+	// onQueueChange, when set, runs after queued changes, outside s.mu.
+	onQueueChange func()
+	cancel        context.CancelFunc
+	done          chan struct{}
+	label         string
 }
 
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
@@ -4526,6 +4631,8 @@ func newThinkingState(out io.Writer) *thinkingState {
 func (s *thinkingState) setTurnRunning(v bool) {
 	s.mu.Lock()
 	s.turnRunning = v
+	changed := s.open.Swap(v) != v
+	defer s.openChanged(changed)
 	if !v {
 		s.turnRunID = ""
 		s.cancelRequested = ""
@@ -4537,9 +4644,44 @@ func (s *thinkingState) setTurnRunning(v bool) {
 func (s *thinkingState) startTurn(runID string) {
 	s.mu.Lock()
 	s.turnRunning = true
+	changed := !s.open.Swap(true)
+	defer s.openChanged(changed)
 	s.turnRunID = runID
 	s.cancelRequested = ""
+	// The next turn is the oldest queued message's.
+	popped := len(s.queued) > 0
+	if popped {
+		s.queued = s.queued[1:]
+	}
+	notify := s.onQueueChange
 	s.mu.Unlock()
+	if popped && notify != nil {
+		notify()
+	}
+}
+
+// addQueued records a message sent behind the open turn.
+func (s *thinkingState) addQueued(text string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.queued = append(s.queued, text)
+	notify := s.onQueueChange
+	s.mu.Unlock()
+	if notify != nil {
+		notify()
+	}
+}
+
+// queuedMessages returns a copy of this window's queued messages, oldest first.
+func (s *thinkingState) queuedMessages() []string {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.queued...)
 }
 
 // claimTurnCancel returns the open turn's run_id and marks a cancel as sent
@@ -4577,6 +4719,7 @@ func (s *thinkingState) markCancelUnsupported() {
 
 const (
 	cancelTurnHint    = "ctrl-c to cancel"
+	queueTurnHint     = "tab queues"
 	cancellingTurnTag = "cancelling… ctrl-c again detaches"
 )
 
@@ -4596,14 +4739,64 @@ func (s *thinkingState) frameLabel() string {
 }
 
 func (s *thinkingState) decorateLocked(label string) string {
-	switch {
-	case !s.turnRunning || s.turnRunID == "" || s.cancelUnsupported:
+	if !s.turnRunning || s.turnRunID == "" {
 		return label
-	case s.cancelRequested == s.turnRunID:
-		return label + " · " + cancellingTurnTag
-	default:
-		return label + " · " + cancelTurnHint
 	}
+	switch {
+	case s.cancelRequested == s.turnRunID:
+		label += " · " + cancellingTurnTag
+	case !s.cancelUnsupported:
+		label += " · " + cancelTurnHint
+	}
+	if n := len(s.queued); n > 0 {
+		label += fmt.Sprintf(" · %d queued", n)
+	}
+	if s.steerDisabled {
+		// Enter queues too, so there is no other key to point at.
+		return label
+	}
+	// Enter steers while a turn is open, so say how to queue instead.
+	return label + " · " + queueTurnHint
+}
+
+// markSteerDisabled records that steering cannot work for the rest of the
+// attach: the team's flag is off, or the agent cannot steer. Neither changes
+// mid-session, and a reattach asks again.
+func (s *thinkingState) markSteerDisabled() {
+	s.mu.Lock()
+	s.steerDisabled = true
+	s.mu.Unlock()
+}
+
+// steerTarget returns the run_id of the open turn a typed message would steer,
+// or "" when there is none (no open turn, or its RunStarted carried no id).
+// Like claimTurnCancel it reads only what the stream set, never a SendInput's
+// run_id, which may name a turn queued behind the running one.
+func (s *thinkingState) steerTarget() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.turnRunning || s.steerDisabled {
+		return ""
+	}
+	return s.turnRunID
+}
+
+// openChanged repaints the prompt after a turn opened or closed. Deferred by
+// the setters, so it runs once s.mu is released (they unlock before return).
+func (s *thinkingState) openChanged(changed bool) {
+	if changed && s.onOpenChange != nil {
+		s.onOpenChange()
+	}
+}
+
+// followUpHint is the placeholder the empty prompt shows while a turn runs,
+// so it is plain that a message can be sent now. Enter adds it to the running
+// turn, Tab sends it once the turn is done.
+func (s *thinkingState) followUpHint() string {
+	if s == nil || !s.open.Load() {
+		return ""
+	}
+	return attachFollowUpHint
 }
 
 // isTurnRunning reports whether a run is currently open — used by the input
@@ -5364,6 +5557,15 @@ func isRunTerminalErr(err error) bool {
 		strings.Contains(strings.ToLower(msg), "run is terminal")
 }
 
+// steerDisabledErr reports whether a steer was refused because steering is
+// not enabled for the caller's team (open_harness_steer_turn off), as opposed
+// to any other 403.
+func steerDisabledErr(err error) bool {
+	msg, status, ok := agentAPIError(err)
+	return ok && status == http.StatusForbidden &&
+		strings.Contains(strings.ToLower(msg), "steering is not enabled")
+}
+
 // agentAPIError unwraps err to a *godo.ErrorResponse and returns its effective
 // message and HTTP status. The reason lives in NestedError.Message when the
 // top-level Message is empty (harness-api's {"error":{...}} envelope).
@@ -5467,8 +5669,37 @@ func drainStream(stream *godo.HostedAgentSessionStream, out io.Writer, pending *
 		}
 		cursor.set(ev.EventID)
 	}
+	// A delivered steer can land while the reply it cut off is still arriving:
+	// the agent switches as soon as it takes the steer, but the last words of
+	// the old reply are already on their way and reach us after run.steered.
+	// Printed as they come, those words land under the "↳ steered" line and
+	// the new reply is glued onto them ("…interest inWindmills"). So the line
+	// is held while tokens of the cut-off message (same source_event_id) keep
+	// coming, and printed — after the old draft is closed — at the first event
+	// that is anything else. Without a source id there is no telling the two
+	// replies apart, and the line prints at once as before.
+	var lastTokenSrc string
+	var heldSteer *godo.HostedAgentEvent
+	var heldSteerSrc string
+	releaseSteer := func() {
+		if heldSteer == nil {
+			return
+		}
+		ev := *heldSteer
+		heldSteer = nil
+		reasoning.end()
+		thinking.stop()
+		acc.flush(out)
+		dedup.reset()
+		renderEvent(out, ev)
+	}
 	for stream.Next() {
 		ev := stream.Current()
+
+		if heldSteer != nil && ev.Kind != godo.HostedAgentEventKindStreamState &&
+			ev.Kind != godo.HostedAgentEventKindRunLog && !continuesCutOffReply(ev, heldSteerSrc) {
+			releaseSteer()
+		}
 
 		// stream.state reports the health of the connection, not session
 		// activity, so it never renders as an event and never moves the cursor.
@@ -5531,6 +5762,9 @@ func drainStream(stream *godo.HostedAgentSessionStream, out io.Writer, pending *
 			warmup.clear()
 			var p tokenChunkPayload
 			if err := json.Unmarshal(ev.Payload, &p); err == nil && dedup.allow(p.Text) {
+				if !p.IsReasoning {
+					lastTokenSrc = ev.SourceEventID
+				}
 				if p.IsReasoning {
 					// SPI TokenChunk.is_reasoning: stream live and separately
 					// from the final answer, which starts at the first
@@ -5644,8 +5878,25 @@ func drainStream(stream *godo.HostedAgentSessionStream, out io.Writer, pending *
 			if err := json.Unmarshal(ev.Payload, &p); err == nil {
 				label := hitlLabels[p.HitlID]
 				delete(hitlLabels, p.HitlID)
-				renderApprovalResolvedLine(out, p.HitlID, label, p.Outcome)
+				if p.cancelled() {
+					renderHITLStatusLine(out, boldColor("■ Cancelled", colMuted), label, "", p.HitlID)
+				} else {
+					renderApprovalResolvedLine(out, p.HitlID, label, p.Outcome)
+				}
 			}
+		case hostedAgentEventKindRunSteered:
+			if acc.buf.Len() > 0 && lastTokenSrc != "" && steerDelivered(ev) {
+				held := ev
+				heldSteer, heldSteerSrc = &held, lastTokenSrc
+				break
+			}
+			warmup.clear()
+			reasoning.end()
+			thinking.stop()
+			acc.flush(out)
+			flushAwaitingApproval(out, &awaiting, hitlLabels)
+			dedup.reset()
+			renderEvent(out, ev)
 		case godo.HostedAgentEventKindRunLog:
 			// renderEvent prints nothing for run.log, and the runtime emits it
 			// interleaved with token chunks. Flushing the accumulator on it cut
@@ -5740,6 +5991,7 @@ func drainStream(stream *godo.HostedAgentSessionStream, out io.Writer, pending *
 	}
 	// Stream ended without a terminal run event (e.g. transient disconnect):
 	// render whatever assistant text we have so it isn't lost.
+	releaseSteer()
 	reasoning.end()
 	thinking.stop()
 	acc.flush(out)
@@ -6046,6 +6298,7 @@ func attachLoop(c *CmdConfig, svc do.HostedAgentsService, sessionID string, in i
 		}
 		// Ack immediately; the first agent token can be tens of seconds away
 		// and without this users re-submit, spawning a duplicate run.
+		turnRunning := thinking != nil && thinking.isTurnRunning()
 		if _, err := svc.SendInput(sessionID, &godo.HostedAgentSendInputRequest{Text: line}); err != nil {
 			if isRunTerminalErr(err) {
 				printSessionEndedNotice(c.Out, state.sessionRef)
@@ -6059,7 +6312,7 @@ func attachLoop(c *CmdConfig, svc do.HostedAgentsService, sessionID string, in i
 			continue
 		}
 		state.clearPrepayBlocked()
-		printAttachSendAck(c.Out, nil, thinking)
+		printAttachSendAck(c.Out, nil, turnRunning)
 	}
 }
 
@@ -6220,6 +6473,7 @@ type attachState struct {
 	cursor     int // byte index into lineBuf (ASCII-only input today)
 	hitlSel    int // highlighted HITL menu option: 0 approve, 1 reject, 2 defer
 	escSeq     []byte
+	escAt      time.Time // when escSeq's leading ESC arrived; see loneEscTimeout
 	pasting    bool
 	confirm    *largePasteConfirmation
 	// form drives a schema-bearing MCP elicitation's field-by-field prompt.
@@ -6246,6 +6500,9 @@ type attachState struct {
 type largePasteConfirmation struct {
 	text  string
 	lines int
+	// queue is set when the paste was submitted with Tab: it goes to the next
+	// turn rather than steering the one running.
+	queue bool
 }
 
 type largePasteDecision int
@@ -6309,7 +6566,7 @@ func (s *attachState) promptString() string {
 	}
 	n := s.pending.len()
 	if n == 0 {
-		return "> "
+		return attachPlainPrompt
 	}
 	return hitlMenuPrompt(sel, n)
 }
@@ -6333,9 +6590,9 @@ func (s *attachState) resetHITLSelection() {
 	s.mu.Unlock()
 }
 
-func (s *attachState) setLargePasteConfirmation(text string, lines int) {
+func (s *attachState) setLargePasteConfirmation(text string, lines int, queue bool) {
 	s.mu.Lock()
-	s.confirm = &largePasteConfirmation{text: text, lines: lines}
+	s.confirm = &largePasteConfirmation{text: text, lines: lines, queue: queue}
 	s.mu.Unlock()
 }
 
@@ -6589,13 +6846,30 @@ func (s *attachState) cancelInputLine() bool {
 	return true
 }
 
-// handlePendingEscTimeout treats a lone ESC (no follow-up within ~50ms) as
-// cancel-input, matching common terminal/readline behavior. With nothing to
-// clear it cancels the open turn instead, so a draft is never lost to a
-// cancel and a second Esc stops the turn. Not while an approval is pending:
-// that prompt has its own reject, and a cancel would strand the request.
+// loneEscTimeout is how long an ESC must wait with no follow-up byte before it
+// counts as the Esc key rather than the start of an escape sequence. It is
+// generous because a lone Esc on an empty prompt cancels the running turn:
+// a bracketed paste opens with ESC [200~, and a terminal or a loaded machine
+// can deliver that ESC on its own, a few tens of milliseconds ahead of the
+// rest. Read as a keypress, the paste would cancel the turn it was meant to
+// steer, and then go out as a new turn.
+const loneEscTimeout = 250 * time.Millisecond
+
+// escClock is the time source for loneEscTimeout; tests replace it.
+var escClock = time.Now
+
+// handlePendingEscTimeout treats a lone ESC (no follow-up within
+// loneEscTimeout) as cancel-input, matching common terminal/readline behavior.
+// With nothing to clear it cancels the open turn instead, so a draft is never
+// lost to a cancel and a second Esc stops the turn. Not while an approval is
+// pending: that prompt has its own reject, and a cancel would strand the
+// request. Not during a bracketed paste either, whose own ESC bytes belong to
+// the paste.
 func (s *attachState) handlePendingEscTimeout() bool {
-	if len(s.escSeq) != 1 || s.escSeq[0] != 0x1b {
+	if s.pasting || len(s.escSeq) != 1 || s.escSeq[0] != 0x1b {
+		return false
+	}
+	if !s.escAt.IsZero() && escClock().Sub(s.escAt) < loneEscTimeout {
 		return false
 	}
 	s.escSeq = nil
@@ -6825,6 +7099,7 @@ func handleAttachEscapeSequence(b byte, state *attachState) bool {
 			return false
 		}
 		state.escSeq = []byte{b}
+		state.escAt = escClock()
 		return true
 	}
 
@@ -7062,10 +7337,21 @@ type promptDisplay struct {
 	prompt    func() string
 	lineBuf   func() string
 	cursorPos func() int // caret within lineBuf; nil / at-end leaves cursor at EOL
-	raw       bool
+	// hint, when set and returning non-empty, is shown dimmed in an empty
+	// prompt and never becomes input: the first keystroke replaces it.
+	hint func() string
+	// queued, when set, lists the messages waiting for a later turn. While a
+	// reply streams they are pinned above the prompt, one row each.
+	queued func() []string
+	raw    bool
 	// midLine: cursor is at the end of a previous tokenless write. Next
 	// Write must not clear-line, next echo must not paint to that line.
 	midLine bool
+	// pinned: while midLine, the prompt and what the user is typing are painted
+	// on the rows below the stream, with the cursor left at the stream's end.
+	// Without it a reply that is still streaming hides every keystroke — which
+	// is exactly when a user types a steer. See pinPromptLocked.
+	pinned bool
 	// warmupStatusLines reserves status rows above the prompt while the warm-up
 	// banner is active (spinner + optional grey phase + optional queued notice).
 	warmupStatusLines  int
@@ -7088,6 +7374,30 @@ type promptDisplay struct {
 	promptRows int
 	// termCols overrides autodetection; tests set it so wrap math is stable.
 	termCols int
+	// termRows overrides the terminal height; tests set it.
+	termRows int
+	// draft is the reply streaming live (streamDraft), which replaceStreamed
+	// swaps for its markdown render. draftRows and draftCol are where the
+	// display left the cursor after drawing it: rows counted from the draft's
+	// first row, and the column on the last one. draftSealed means the draft no
+	// longer sits in one block directly above the cursor (something else was
+	// printed inside it while it was too tall to redraw), so it is left as is.
+	draftActive bool
+	draft       strings.Builder
+	draftRows   int
+	draftCol    int
+	draftSealed bool
+	// draftEdgeWrapped: the last chunk ended in the last column and its row
+	// was ended for it, so a newline that follows must not add another row.
+	draftEdgeWrapped bool
+	// held keeps notices ("\r\n" lines) printed while a draft too tall to
+	// redraw streams. They show in the pinned rows under the draft and print
+	// for good once it ends, instead of splitting the reply mid-sentence.
+	held strings.Builder
+	// spinnerRow is the run spinner's current text while its row is on
+	// screen above the prompt (spinnerInit to spinnerStop), so a notice can be
+	// written above it instead of onto the row the next frame repaints.
+	spinnerRow string
 }
 
 func (p *promptDisplay) setRaw(on bool) {
@@ -7110,6 +7420,118 @@ func (p *promptDisplay) columnsLocked() int {
 		return w
 	}
 	return 80
+}
+
+func (p *promptDisplay) rowsLocked() int {
+	if p.termRows > 0 {
+		return p.termRows
+	}
+	if _, h, err := term.GetSize(int(os.Stdout.Fd())); err == nil && h > 0 {
+		return h
+	}
+	return 24
+}
+
+// writeDraftTextLocked draws s as part of the draft and advances draftRows /
+// draftCol exactly as the terminal moves the cursor: a newline starts a row,
+// and a character that would pass the last column wraps first. A newline
+// right after the last column does not add a second row.
+func (p *promptDisplay) writeDraftTextLocked(s string) {
+	cols := p.columnsLocked()
+	if p.draftEdgeWrapped {
+		// The last chunk ended in the last column and the row was already
+		// ended for it: a newline now is that same line break, not a new row.
+		p.draftEdgeWrapped = false
+		s = strings.TrimPrefix(s, "\n")
+	}
+	for _, r := range s {
+		if r == '\n' {
+			p.draftRows++
+			p.draftCol = 0
+			continue
+		}
+		w := lipgloss.Width(string(r))
+		if p.draftCol+w > cols {
+			p.draftRows++
+			p.draftCol = 0
+		}
+		p.draftCol += w
+	}
+	out := strings.ReplaceAll(s, "\n", "\r\n")
+	if cols > 0 && p.draftCol >= cols {
+		// A chunk that ends exactly in the last column leaves the terminal
+		// with a wrap pending, and the cursor save and restore of the pinned
+		// prompt makes it forget that: the next chunk's first character
+		// would overwrite this one ("thousands o years"). End the row here
+		// instead, so the next chunk starts on a fresh row.
+		out += "\r\n"
+		p.draftRows++
+		p.draftCol = 0
+		p.draftEdgeWrapped = true
+	}
+	io.WriteString(p.out, out)
+}
+
+// eraseDraftLocked clears every row the draft occupies and leaves the cursor
+// at the start of its first row.
+func (p *promptDisplay) eraseDraftLocked() {
+	var b strings.Builder
+	b.WriteString("\r\x1b[K")
+	for i := 1; i < p.draftRows; i++ {
+		b.WriteString("\x1b[A\r\x1b[K")
+	}
+	io.WriteString(p.out, b.String())
+}
+
+// draftMovableLocked reports whether the draft can still be erased: it is one
+// block directly above the cursor and fits on the screen (rows that have
+// scrolled off the top cannot be reached).
+func (p *promptDisplay) draftMovableLocked() bool {
+	return p.draftActive && !p.draftSealed && p.draftRows < p.rowsLocked()
+}
+
+func (p *promptDisplay) endDraftLocked() {
+	p.draftActive = false
+	p.draft.Reset()
+	p.draftRows = 0
+	p.draftCol = 0
+	p.draftSealed = false
+	p.draftEdgeWrapped = false
+}
+
+// streamDraft draws a reply's live tokens. Unlike Write it adds nothing of
+// its own — no separator, no prompt after a trailing newline — so the rows it
+// counts are the rows on screen. Implements draftStreamer.
+func (p *promptDisplay) streamDraft(s string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.raw || s == "" {
+		return false
+	}
+	p.unpinPromptLocked()
+	if p.warmupStatusLines > 0 {
+		p.warmupStopLocked()
+	}
+	if !p.draftActive {
+		if p.midLine {
+			io.WriteString(p.out, "\r\n")
+		} else {
+			p.clearPromptRowsLocked()
+		}
+		p.promptRows = 0
+		p.draftActive = true
+		p.draftRows = 1
+		p.draftCol = 0
+	} else if !p.midLine {
+		// A sealed draft continuing after a spinner row painted the prompt.
+		p.clearPromptRowsLocked()
+		p.promptRows = 0
+	}
+	p.draft.WriteString(s)
+	p.writeDraftTextLocked(s)
+	p.midLine = true
+	p.pinPromptLocked()
+	return true
 }
 
 func promptRowCount(prompt, line string, cols int) int {
@@ -7161,6 +7583,46 @@ func (p *promptDisplay) replaceStreamed(raw, replacement string) {
 		}
 		fmt.Fprint(p.out, replacement)
 		p.midLine = !strings.HasSuffix(replacement, "\n")
+		return
+	}
+
+	p.unpinPromptLocked()
+	defer func() {
+		if p.midLine {
+			p.pinPromptLocked()
+		}
+	}()
+
+	if p.draftActive {
+		// The display drew the draft, so it knows its rows; raw is not needed.
+		if p.draftMovableLocked() {
+			p.eraseDraftLocked()
+			io.WriteString(p.out, strings.ReplaceAll(replacement, "\n", "\r\n"))
+		} else {
+			// Part of the draft has scrolled off the screen, or it was sealed:
+			// it cannot be erased cleanly, so keep it rather than print
+			// the reply a second time under a half-erased copy.
+			if p.draftCol > 0 {
+				io.WriteString(p.out, "\r\n")
+			}
+			replacement = "\n"
+		}
+		p.endDraftLocked()
+		if p.held.Len() > 0 {
+			if replacement != "" && !strings.HasSuffix(replacement, "\n") {
+				io.WriteString(p.out, "\r\n")
+				replacement += "\n"
+			}
+			io.WriteString(p.out, p.held.String())
+			p.held.Reset()
+		}
+		if replacement == "" || strings.HasSuffix(replacement, "\n") {
+			p.paintPromptLocked(false)
+			p.midLine = false
+		} else {
+			p.midLine = true
+			p.promptRows = 0
+		}
 		return
 	}
 
@@ -7221,6 +7683,83 @@ func (p *promptDisplay) appendClearPromptRows(b *strings.Builder) {
 	p.promptRows = 0
 }
 
+// pinPromptLocked paints the prompt and the typed line under an open stream
+// line (midLine) and puts the cursor back at the stream's end, so the next
+// token continues where the last one stopped. It paints only when there is
+// something typed or a held notice: an empty prompt under every streaming
+// reply would be noise. Held notices go above the prompt.
+//
+// Row by row: line feeds (raw mode, so no carriage return) make sure the rows
+// exist, scrolling the screen if the stream is on the bottom row, and the
+// cursor climbs back to the same column; DECSC saves that spot; the prompt
+// goes on the next row with everything below it erased; DECRC returns.
+func (p *promptDisplay) pinPromptLocked() {
+	p.unpinPromptLocked()
+	if !p.raw || !p.midLine || p.freezeLine {
+		return
+	}
+	line := ""
+	if p.lineBuf != nil {
+		line = p.lineBuf()
+	}
+	held := strings.TrimSuffix(p.held.String(), "\r\n")
+	hint := ""
+	if line == "" {
+		hint = p.hintLocked(p.prompt())
+	}
+	queued := p.queuedRowsLocked()
+	if line == "" && held == "" && hint == "" && len(queued) == 0 {
+		return
+	}
+	cols := p.columnsLocked()
+	rows := 0
+	var body strings.Builder
+	if held != "" {
+		for _, l := range strings.Split(held, "\r\n") {
+			rows += promptRowCount("", l, cols)
+		}
+		body.WriteString(held)
+	}
+	for _, q := range queued {
+		if body.Len() > 0 {
+			body.WriteString("\r\n")
+		}
+		rows++
+		body.WriteString(q)
+	}
+	if line != "" || hint != "" {
+		if body.Len() > 0 {
+			body.WriteString("\r\n")
+		}
+		prompt := p.prompt()
+		rows += promptRowCount(prompt, line, cols)
+		body.WriteString(prompt)
+		body.WriteString(line)
+		if hint != "" {
+			body.WriteString("\x1b[2m" + hint + "\x1b[22m")
+		}
+	}
+	var b strings.Builder
+	b.WriteString(strings.Repeat("\n", rows))
+	fmt.Fprintf(&b, "\x1b[%dA", rows)
+	b.WriteString("\x1b7\r\n\x1b[J")
+	b.WriteString(body.String())
+	b.WriteString("\x1b8")
+	io.WriteString(p.out, b.String())
+	p.pinned = true
+}
+
+// unpinPromptLocked erases a pinned prompt, leaving the cursor at the stream's
+// end as if it had never been painted. Every write that can happen mid-stream
+// calls it first, so stream text never lands on top of the pinned rows.
+func (p *promptDisplay) unpinPromptLocked() {
+	if !p.pinned {
+		return
+	}
+	p.pinned = false
+	io.WriteString(p.out, "\x1b7\r\n\x1b[J\x1b8")
+}
+
 func (p *promptDisplay) Write(b []byte) (int, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -7230,9 +7769,48 @@ func (p *promptDisplay) Write(b []byte) (int, error) {
 	if len(b) == 0 {
 		return 0, nil
 	}
+	p.unpinPromptLocked()
+	defer func() {
+		if p.midLine {
+			p.pinPromptLocked()
+		}
+	}()
+
+	if p.draftActive {
+		// Something printed while a reply streams — a queued-message notice, a
+		// failed steer. Stream events never get here: each flushes the draft
+		// first. Hold it: it is pinned under the draft while the reply streams
+		// and printed below the reply when it ends. Printed above the draft
+		// instead, it would be left at the top of the reply once the reply
+		// grows, far from the prompt and easy to miss; printed into the draft,
+		// it would split the reply mid-sentence.
+		text := strings.ReplaceAll(string(b), "\n", "\r\n")
+		if !strings.HasSuffix(text, "\r\n") {
+			text += "\r\n"
+		}
+		p.held.WriteString(text)
+		p.midLine = true
+		return len(b), nil
+	}
 
 	startsWithNL := b[0] == '\n'
 	endsWithNL := b[len(b)-1] == '\n'
+
+	if p.spinnerRow != "" && !p.midLine && endsWithNL {
+		// A notice while the run spinner shows (Tab before the reply starts).
+		// Written on the prompt row it would sit where the next frame paints,
+		// be overwritten, and then be deleted with the spinner's row, leaving
+		// a stale frame behind. Commit it above the spinner and redraw both.
+		var out strings.Builder
+		p.appendClearPromptRows(&out)
+		out.WriteString("\x1b[A\r\x1b[K")
+		out.WriteString(strings.ReplaceAll(string(b), "\n", "\r\n"))
+		out.WriteString(p.spinnerRow)
+		out.WriteString("\r\n")
+		io.WriteString(p.out, out.String())
+		p.paintPromptLocked(false)
+		return len(b), nil
+	}
 
 	if p.warmupStatusLines > 0 {
 		if endsWithNL {
@@ -7271,6 +7849,71 @@ func (p *promptDisplay) Write(b []byte) (int, error) {
 // paintPromptLocked draws prompt + lineBuf and restores the caret. When clear
 // is true it first erases every row the previous prompt occupied; when false
 // it paints on the current (fresh) line after a newline-terminated write.
+// setQueued installs the queued-messages provider. See promptDisplay.queued.
+func (p *promptDisplay) setQueued(queued func() []string) {
+	p.mu.Lock()
+	p.queued = queued
+	p.mu.Unlock()
+}
+
+// queuedRowsLocked renders each queued message as one dim row cut to the
+// terminal's width.
+func (p *promptDisplay) queuedRowsLocked() []string {
+	if p.queued == nil || p.freezeLine {
+		return nil
+	}
+	msgs := p.queued()
+	if len(msgs) == 0 {
+		return nil
+	}
+	const lead = "  ⧗ queued: "
+	room := p.columnsLocked() - lipgloss.Width(lead) - 1
+	if room < 8 {
+		return nil
+	}
+	rows := make([]string, 0, len(msgs))
+	for _, m := range msgs {
+		m = strings.Join(strings.Fields(m), " ")
+		if lipgloss.Width(m) > room {
+			m = truncateRunes(m, room)
+		}
+		rows = append(rows, "\x1b[2m"+lead+m+"\x1b[22m")
+	}
+	return rows
+}
+
+// setHint installs the empty-prompt placeholder. See promptDisplay.hint.
+func (p *promptDisplay) setHint(hint func() string) {
+	p.mu.Lock()
+	p.hint = hint
+	p.mu.Unlock()
+}
+
+// hintLocked returns the placeholder to show after prompt, cut to fit on the
+// prompt's row, or "" when there is none.
+func (p *promptDisplay) hintLocked(prompt string) string {
+	if p.hint == nil || p.freezeLine || prompt != attachPlainPrompt {
+		return ""
+	}
+	h := p.hint()
+	if h == "" {
+		return ""
+	}
+	room := p.columnsLocked() - lipgloss.Width(prompt) - 1
+	if room < 4 {
+		return ""
+	}
+	if lipgloss.Width(h) > room {
+		h = xansi.Truncate(h, room-1, "") + "…"
+	}
+	return h
+}
+
+// writeHintLocked paints h dimmed and puts the cursor back where typing starts.
+func (p *promptDisplay) writeHintLocked(h string) {
+	fmt.Fprintf(p.out, "\x1b[2m%s\x1b[22m\x1b[%dD", h, lipgloss.Width(h))
+}
+
 func (p *promptDisplay) paintPromptLocked(clear bool) {
 	line := ""
 	if p.lineBuf != nil && !p.freezeLine {
@@ -7282,6 +7925,12 @@ func (p *promptDisplay) paintPromptLocked(clear bool) {
 	}
 	fmt.Fprintf(p.out, "%s%s", prompt, line)
 	p.promptRows = promptRowCount(prompt, line, p.columnsLocked())
+	if line == "" {
+		if h := p.hintLocked(prompt); h != "" {
+			p.writeHintLocked(h)
+		}
+		return
+	}
 	if p.cursorPos == nil || p.freezeLine {
 		return
 	}
@@ -7297,16 +7946,23 @@ func (p *promptDisplay) paintPromptLocked(clear bool) {
 	}
 }
 
-// echo writes a single keystroke for user feedback. Silent mid-stream so
-// chars don't land on the agent's line; lineBuf still captures them and they
-// reappear on the next prompt redraw.
+// echo writes a single keystroke for user feedback. Mid-stream the keystroke
+// must not land on the agent's line, so the pinned prompt below the stream is
+// repainted from lineBuf instead (it already holds the key).
 func (p *promptDisplay) echo(b []byte) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.raw && p.midLine {
+		p.pinPromptLocked()
 		return
 	}
 	p.out.Write(b)
+	if p.raw && p.hint != nil {
+		// The first character lands on the follow-up hint: clear what is
+		// left of it. The caret is at the end of the line, so nothing typed
+		// is lost.
+		io.WriteString(p.out, "\x1b[K")
+	}
 }
 
 // finishInputLine commits the in-progress (possibly multi-row) prompt to
@@ -7318,6 +7974,15 @@ func (p *promptDisplay) finishInputLine(visual string) {
 	defer p.mu.Unlock()
 	if !p.raw {
 		fmt.Fprint(p.out, "\r\n")
+		return
+	}
+	if p.midLine {
+		// Sent while a reply is still streaming (a steer, or Tab to queue):
+		// drop the pinned prompt and leave the stream alone. Clearing the
+		// cursor's row here would wipe the reply's current line, and
+		// committing the text mid-reply would split it; run.steered or the
+		// queued notice says where the message went.
+		p.unpinPromptLocked()
 		return
 	}
 	if p.warmupStatusLines > 0 {
@@ -7345,8 +8010,12 @@ func (p *promptDisplay) redraw() {
 		return
 	}
 	if p.midLine {
-		fmt.Fprint(p.out, "\r\n")
-		p.midLine = false
+		// Under a reply that is still streaming, the prompt is repainted below
+		// it (or erased, once the line is empty) rather than breaking the
+		// reply's line: the next event line or the reply's own end brings the
+		// regular prompt back.
+		p.pinPromptLocked()
+		return
 	}
 	if p.warmupStatusLines > 0 {
 		p.warmupPaintLocked()
@@ -7364,6 +8033,13 @@ func (p *promptDisplay) spinnerInit(frame, label string) {
 	if !p.raw {
 		return
 	}
+	if p.draftActive {
+		// Stream events flush the draft before the spinner restarts, so this
+		// should not happen; if it does, the spinner row splits the draft,
+		// which can then no longer be erased as one block.
+		p.draftSealed = true
+	}
+	p.unpinPromptLocked()
 	if p.midLine {
 		fmt.Fprint(p.out, "\r\n")
 		p.midLine = false
@@ -7371,7 +8047,8 @@ func (p *promptDisplay) spinnerInit(frame, label string) {
 	} else {
 		p.clearPromptRowsLocked()
 	}
-	fmt.Fprintf(p.out, "%s %s\r\n", frame, label)
+	p.spinnerRow = frame + " " + label
+	fmt.Fprintf(p.out, "%s\r\n", p.spinnerRow)
 	p.paintPromptLocked(false)
 }
 
@@ -7388,7 +8065,8 @@ func (p *promptDisplay) spinnerFrame(frame, label string) {
 	if up < 1 {
 		up = 1
 	}
-	fmt.Fprintf(p.out, "\x1b7\x1b[%dA\r\x1b[K%s %s\x1b8", up, frame, label)
+	p.spinnerRow = frame + " " + label
+	fmt.Fprintf(p.out, "\x1b7\x1b[%dA\r\x1b[K%s\x1b8", up, p.spinnerRow)
 }
 
 // spinnerStop removes the spinner line entirely so neither status text nor an
@@ -7403,6 +8081,7 @@ func (p *promptDisplay) spinnerFrame(frame, label string) {
 func (p *promptDisplay) spinnerStop() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.spinnerRow = ""
 	if !p.raw || p.midLine {
 		return
 	}
@@ -7424,6 +8103,7 @@ func (p *promptDisplay) warmupInit(frame, label string) {
 	if !p.raw {
 		return
 	}
+	p.unpinPromptLocked()
 	if p.midLine {
 		fmt.Fprint(p.out, "\r\n")
 		p.midLine = false
@@ -7469,6 +8149,7 @@ func (p *promptDisplay) warmupSetQueued(text string) {
 // Each new row is claimed by pushing the prompt down one line; the block itself
 // is painted afterwards by warmupPaintLocked, which clears every row it touches.
 func (p *promptDisplay) warmupEnsureRowsLocked() {
+	p.unpinPromptLocked()
 	for p.warmupStatusLines < len(p.warmupBlockLinesLocked()) {
 		if p.midLine {
 			fmt.Fprint(p.out, "\r\n")
@@ -7602,6 +8283,7 @@ func (p *promptDisplay) warmupStopLocked() {
 	if !p.raw || p.warmupStatusLines == 0 {
 		return
 	}
+	p.unpinPromptLocked()
 	if p.midLine {
 		fmt.Fprint(p.out, "\r\n")
 		p.midLine = false
@@ -7746,7 +8428,7 @@ func handleAttachByte(c *CmdConfig, svc do.HostedAgentsService, sessionID string
 			state.display.echo([]byte{b, '\r', '\n'})
 			state.takeLargePasteConfirmation()
 			if detach := state.call(func() bool {
-				return processAttachLine(c, svc, sessionID, confirm.text, state, nil, thinking)
+				return dispatchAttachLine(c, svc, sessionID, confirm.text, state, nil, thinking, confirm.queue)
 			}); detach {
 				return true, nil
 			}
@@ -7760,7 +8442,7 @@ func handleAttachByte(c *CmdConfig, svc do.HostedAgentsService, sessionID string
 			// and have to reach the session in the pasted order.
 			if detach := state.call(func() bool {
 				for _, part := range parts {
-					if processAttachLine(c, svc, sessionID, part, state, nil, thinking) {
+					if dispatchAttachLine(c, svc, sessionID, part, state, nil, thinking, confirm.queue) {
 						return true
 					}
 				}
@@ -7856,26 +8538,8 @@ func handleAttachByte(c *CmdConfig, svc do.HostedAgentsService, sessionID string
 	}
 
 	switch b {
-	case 0x0d, 0x0a: // Enter
-		state.mu.Lock()
-		visual := displayInputBuffer(state.lineBuf)
-		state.mu.Unlock()
-		line := readSubmittedInput(state)
-		echoAttachSubmitNewline(state.display, visual)
-		if line != "" {
-			if n, ok := needsLargePasteConfirmation(line); ok {
-				state.setLargePasteConfirmation(line, n)
-				state.display.redraw()
-				return false, nil
-			}
-			if detach := state.call(func() bool {
-				return processAttachLine(c, svc, sessionID, line, state, warmup, thinking)
-			}); detach {
-				return true, nil
-			}
-		}
-		state.display.redraw()
-		return false, nil
+	case 0x0d, 0x0a: // Enter: steers the running turn, or starts the next one
+		return submitAttachBuffer(c, svc, sessionID, state, warmup, thinking, false), nil
 	case 0x7f, 0x08: // Backspace / DEL
 		state.mu.Lock()
 		atEnd := state.cursor == len(state.lineBuf)
@@ -7907,7 +8571,13 @@ func handleAttachByte(c *CmdConfig, svc do.HostedAgentsService, sessionID string
 		return true, nil
 	case 0x04: // Ctrl-D on non-empty line: forward delete handled above
 		return false, nil
-	case 0x09: // Tab: autocomplete the "/" command verb (arguments aren't completed)
+	case 0x09:
+		// Tab queues a typed message for the next turn instead of steering
+		// the running one. With no turn running, or on a "/" command, it
+		// autocompletes the command verb (arguments aren't completed).
+		if tabQueuesAttachInput(state, thinking) {
+			return submitAttachBuffer(c, svc, sessionID, state, warmup, thinking, true), nil
+		}
 		completeAttachSlashCommand(c, state)
 		return false, nil
 	default:
@@ -7996,10 +8666,57 @@ func completeAttachSlashCommand(c *CmdConfig, state *attachState) {
 	}
 }
 
-// processAttachLine dispatches an Enter-submitted line: HITL word shortcut,
-// slash command, or SendInput. Returns detach=true when the session can no
-// longer accept input (terminal run) and the loop should exit.
+// submitAttachBuffer takes the typed line off the prompt and dispatches it:
+// queue is true for Tab (next turn), false for Enter (steer the running turn
+// if there is one). Returns true when the attach should end.
+func submitAttachBuffer(c *CmdConfig, svc do.HostedAgentsService, sessionID string, state *attachState, warmup *warmupState, thinking *thinkingState, queue bool) (stop bool) {
+	state.mu.Lock()
+	visual := displayInputBuffer(state.lineBuf)
+	state.mu.Unlock()
+	line := readSubmittedInput(state)
+	echoAttachSubmitNewline(state.display, visual)
+	if line != "" {
+		if n, ok := needsLargePasteConfirmation(line); ok {
+			state.setLargePasteConfirmation(line, n, queue)
+			state.display.redraw()
+			return false
+		}
+		if detach := state.call(func() bool {
+			return dispatchAttachLine(c, svc, sessionID, line, state, warmup, thinking, queue)
+		}); detach {
+			return true
+		}
+	}
+	state.display.redraw()
+	return false
+}
+
+// tabQueuesAttachInput reports whether Tab should queue the typed message
+// rather than complete a slash command: a turn is running, so Enter would
+// steer it, and there is a message (not a command) to send.
+func tabQueuesAttachInput(state *attachState, thinking *thinkingState) bool {
+	// isTurnRunning rather than steerTarget: with steering off for the team,
+	// Tab still queues, as the earlier refusal told the user it would.
+	if thinking == nil || !thinking.isTurnRunning() {
+		return false
+	}
+	state.mu.Lock()
+	line := strings.TrimSpace(string(state.lineBuf))
+	state.mu.Unlock()
+	return line != "" && !strings.HasPrefix(line, "/")
+}
+
+// processAttachLine dispatches an Enter-submitted line. See dispatchAttachLine.
 func processAttachLine(c *CmdConfig, svc do.HostedAgentsService, sessionID, line string, state *attachState, warmup *warmupState, thinking *thinkingState) (detach bool) {
+	return dispatchAttachLine(c, svc, sessionID, line, state, warmup, thinking, false)
+}
+
+// dispatchAttachLine dispatches a submitted line: HITL word shortcut, slash
+// command, a steer of the running turn, or SendInput. A message goes to the
+// running turn as a steer unless queue is set (Tab) or no turn is running, in
+// which case it is sent as the next turn. Returns detach=true when the session
+// can no longer accept input (terminal run) and the loop should exit.
+func dispatchAttachLine(c *CmdConfig, svc do.HostedAgentsService, sessionID, line string, state *attachState, warmup *warmupState, thinking *thinkingState, queue bool) (detach bool) {
 	if outcome, ok := hitlLetterShortcut(line); ok {
 		if id := state.pending.get(); id != "" {
 			if err := svc.ResolveHITL(sessionID, id, &godo.HostedAgentResolveHITLRequest{
@@ -8024,6 +8741,12 @@ func processAttachLine(c *CmdConfig, svc do.HostedAgentsService, sessionID, line
 		}
 		return false
 	}
+	if !queue && thinking != nil {
+		if runID := thinking.steerTarget(); runID != "" {
+			return steerAttachLine(c, svc, sessionID, runID, line, state, thinking)
+		}
+	}
+	turnRunning := thinking != nil && thinking.isTurnRunning()
 	if _, err := svc.SendInput(sessionID, &godo.HostedAgentSendInputRequest{Text: line}); err != nil {
 		if isRunTerminalErr(err) {
 			printSessionEndedNotice(c.Out, state.sessionRef)
@@ -8044,7 +8767,61 @@ func processAttachLine(c *CmdConfig, svc do.HostedAgentsService, sessionID, line
 	if warmup != nil && warmup.isActive() {
 		warmup.markInputQueued()
 	}
-	printAttachSendAck(c.Out, warmup, thinking)
+	printAttachSendAck(c.Out, warmup, turnRunning)
+	if turnRunning && (warmup == nil || !warmup.isActive()) {
+		thinking.addQueued(line)
+	}
+	return false
+}
+
+// steerAttachLine sends line into the running turn runID. A steer that lands
+// prints nothing here: where it landed arrives as run.steered and renders from
+// the stream. A steer that was not sent gives the message back, so Enter sends
+// it as the next turn (or Tab queues it) without retyping. NO_TURN is not
+// resent automatically.
+func steerAttachLine(c *CmdConfig, svc do.HostedAgentsService, sessionID, runID, line string, state *attachState, thinking *thinkingState) (detach bool) {
+	res, err := svc.SteerTurn(sessionID, runID, line)
+	if err != nil {
+		if isRunTerminalErr(err) {
+			printSessionEndedNotice(c.Out, state.sessionRef)
+			return true
+		}
+		if prepayBlockedErr(err) {
+			printPrepayBlocked(c, state, err)
+			restoreInput(state, line)
+			return false
+		}
+		if steerDisabledErr(err) {
+			// Said once: later messages queue instead of being refused again,
+			// so repeated Enters do not stack up identical refusals.
+			thinking.markSteerDisabled()
+			fmt.Fprintln(c.Out, colorize("Steering is off for this team, so from now on Enter queues messages for the next turn. This one was not sent: press Enter to queue it.", colMuted))
+			restoreInput(state, line)
+			return false
+		}
+		// One line: the reason and what to do next read together. As two
+		// lines, the reason could scroll out of the pinned area under a long
+		// reply and leave only the hint.
+		fmt.Fprintf(c.Out, "Steer not sent: %v. Tab queues it for the next turn.\n", strings.TrimSuffix(beautifyAgentError(err).Error(), "."))
+		restoreInput(state, line)
+		return false
+	}
+	state.clearPrepayBlocked()
+	switch res.Outcome {
+	case do.HostedAgentSteerTurnSteered:
+	case do.HostedAgentSteerTurnNoTurn:
+		fmt.Fprintln(c.Out, colorize(fmt.Sprintf("Run %s had already ended, so your message was not sent. Press Enter to send it as a new prompt.", runID), colMuted))
+		restoreInput(state, line)
+	case do.HostedAgentSteerTurnUnsupported:
+		// Like steering being off: the agent will never take a steer, so say
+		// it once and queue from then on.
+		thinking.markSteerDisabled()
+		fmt.Fprintln(c.Out, colorize("This agent can't be steered mid-turn, so from now on Enter queues messages for the next turn. This one was not sent: press Enter to queue it.", colMuted))
+		restoreInput(state, line)
+	default:
+		fmt.Fprintf(c.Out, "steer failed: unexpected outcome %q\n", res.Outcome)
+		restoreInput(state, line)
+	}
 	return false
 }
 
@@ -8556,6 +9333,18 @@ type hitlResolvedPayload struct {
 	Reason  string `json:"reason,omitempty"`
 }
 
+// hitlHarnessActor resolves an ask nobody answered: the harness closes each
+// approval a turn leaves open when the turn ends (cancelled, failed or
+// finished), as a reject with this actor and a reason.
+const hitlHarnessActor = "system:harness"
+
+// cancelled reports an ask the harness closed because its turn ended, rather
+// than one a person rejected. Shown as "Rejected", a cancelled turn read as
+// if someone had turned the command down.
+func (p hitlResolvedPayload) cancelled() bool {
+	return p.Actor == hitlHarnessActor && p.Outcome == 2
+}
+
 type runCompletedPayload struct {
 	TotalTokensIn  int64 `json:"total_tokens_in"`
 	TotalTokensOut int64 `json:"total_tokens_out"`
@@ -8690,8 +9479,11 @@ func renderEvent(w io.Writer, ev godo.HostedAgentEvent) {
 	case godo.HostedAgentEventKindHITLResolved:
 		var p hitlResolvedPayload
 		if err := json.Unmarshal(ev.Payload, &p); err == nil {
-			fmt.Fprintf(w, "\n%s %s\n",
-				colorize(p.HitlID, colMuted), hitlOutcomeStyled(p.Outcome))
+			outcome := hitlOutcomeStyled(p.Outcome)
+			if p.cancelled() {
+				outcome = colorize("cancelled", colMuted)
+			}
+			fmt.Fprintf(w, "\n%s %s\n", colorize(p.HitlID, colMuted), outcome)
 		}
 	case godo.HostedAgentEventKindRunCompleted:
 		var p runCompletedPayload
@@ -8756,6 +9548,74 @@ func renderEvent(w io.Writer, ev godo.HostedAgentEvent) {
 		fmt.Fprintf(w, "\n%s\n", colorize("• sandbox allocated", colMuted))
 	case godo.HostedAgentEventKindRunSandboxReleased:
 		fmt.Fprintf(w, "\n%s\n", colorize("• sandbox released", colMuted))
+	case hostedAgentEventKindRunSteered:
+		var p runSteeredPayload
+		if err := json.Unmarshal(ev.Payload, &p); err == nil {
+			fmt.Fprintf(w, "\n%s\n", colorize(p.line(ev.RunID), colMuted))
+		}
+	}
+}
+
+// hostedAgentEventKindRunSteered is run.steered, which godo does not name yet.
+// The envelope's run_id is always the turn the steer was aimed at.
+const hostedAgentEventKindRunSteered godo.HostedAgentEventKind = "run.steered"
+
+// Values of run.steered's data.outcome (RunSteeredOutcome).
+const (
+	runSteeredDelivered = 1
+	runSteeredNewTurn   = 2
+	runSteeredDropped   = 3
+)
+
+// runSteeredPayload is run.steered's data. RunID is the turn that carries the
+// steer: the aimed-at turn, the new turn, or empty for a drop.
+type runSteeredPayload struct {
+	Outcome int32     `json:"outcome"`
+	RunID   string    `json:"run_id,omitempty"`
+	Text    string    `json:"text"`
+	Actor   *runActor `json:"actor,omitempty"`
+}
+
+// steerDelivered reports whether ev is a run.steered that joined the running
+// turn, the only outcome that can cut a reply off mid-stream.
+func steerDelivered(ev godo.HostedAgentEvent) bool {
+	var p runSteeredPayload
+	return json.Unmarshal(ev.Payload, &p) == nil && p.Outcome == runSteeredDelivered
+}
+
+// continuesCutOffReply reports whether ev is another answer token of the
+// message a held steer cut off, which belongs above the "↳ steered" line.
+func continuesCutOffReply(ev godo.HostedAgentEvent, src string) bool {
+	if ev.Kind != godo.HostedAgentEventKindTokenChunk || ev.SourceEventID != src {
+		return false
+	}
+	var p tokenChunkPayload
+	return json.Unmarshal(ev.Payload, &p) == nil && !p.IsReasoning
+}
+
+// maxSteerEchoRunes caps the steer text echoed in the transcript, which only
+// has to say which message this was: the user typed it, and it is above.
+const maxSteerEchoRunes = 80
+
+// line renders where a steer landed, for the turn aimedAt.
+func (p runSteeredPayload) line(aimedAt string) string {
+	text := strings.Join(strings.Fields(p.Text), " ")
+	if r := []rune(text); len(r) > maxSteerEchoRunes {
+		text = string(r[:maxSteerEchoRunes-1]) + "…"
+	}
+	by := ""
+	if who := p.Actor.label(); who != "" {
+		by = " by " + who
+	}
+	switch p.Outcome {
+	case runSteeredDelivered:
+		return fmt.Sprintf("↳ steered%s: %q", by, text)
+	case runSteeredNewTurn:
+		return fmt.Sprintf("↳ steer%s arrived after run %s ended; it runs as the next turn: %q", by, aimedAt, text)
+	case runSteeredDropped:
+		return fmt.Sprintf("↳ steer%s dropped: run %s was cancelled first: %q", by, aimedAt, text)
+	default:
+		return fmt.Sprintf("↳ steer%s: %q", by, text)
 	}
 }
 
@@ -8920,6 +9780,8 @@ func printAttachHelp(w io.Writer) {
 	fmt.Fprintf(&body, "%s\n\n", boldColor("Attach help", colHighlight))
 
 	writeHelpSection(&body, "Turn in progress", []helpRow{
+		{"Enter", "steer the turn: add the message without stopping it"},
+		{"Tab", "queue the message for the next turn"},
 		{"Ctrl-C, Esc on an empty prompt", "cancel the turn; the session stays ready"},
 	})
 	fmt.Fprintln(&body)
