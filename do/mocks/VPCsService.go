@@ -71,6 +71,21 @@ func (mr *MockVPCsServiceMockRecorder) CreateVPCPeering(req any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateVPCPeering", reflect.TypeOf((*MockVPCsService)(nil).CreateVPCPeering), req)
 }
 
+// CreateSubnet mocks base method.
+func (m *MockVPCsService) CreateSubnet(vpcUUID string, req *godo.VPCSubnetCreateRequest) (*do.VPCSubnet, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "CreateSubnet", vpcUUID, req)
+	ret0, _ := ret[0].(*do.VPCSubnet)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// CreateSubnet indicates an expected call of CreateSubnet.
+func (mr *MockVPCsServiceMockRecorder) CreateSubnet(vpcUUID, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateSubnet", reflect.TypeOf((*MockVPCsService)(nil).CreateSubnet), vpcUUID, req)
+}
+
 // Delete mocks base method.
 func (m *MockVPCsService) Delete(vpcUUID string) error {
 	m.ctrl.T.Helper()
@@ -97,6 +112,20 @@ func (m *MockVPCsService) DeleteVPCPeering(peeringID string) error {
 func (mr *MockVPCsServiceMockRecorder) DeleteVPCPeering(peeringID any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteVPCPeering", reflect.TypeOf((*MockVPCsService)(nil).DeleteVPCPeering), peeringID)
+}
+
+// DeleteSubnet mocks base method.
+func (m *MockVPCsService) DeleteSubnet(vpcUUID, subnetUUID string) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "DeleteSubnet", vpcUUID, subnetUUID)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// DeleteSubnet indicates an expected call of DeleteSubnet.
+func (mr *MockVPCsServiceMockRecorder) DeleteSubnet(vpcUUID, subnetUUID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DeleteSubnet", reflect.TypeOf((*MockVPCsService)(nil).DeleteSubnet), vpcUUID, subnetUUID)
 }
 
 // Get mocks base method.
@@ -129,6 +158,21 @@ func (mr *MockVPCsServiceMockRecorder) GetPeering(peeringID any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetPeering", reflect.TypeOf((*MockVPCsService)(nil).GetPeering), peeringID)
 }
 
+// GetSubnet mocks base method.
+func (m *MockVPCsService) GetSubnet(vpcUUID, subnetUUID string) (*do.VPCSubnet, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "GetSubnet", vpcUUID, subnetUUID)
+	ret0, _ := ret[0].(*do.VPCSubnet)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// GetSubnet indicates an expected call of GetSubnet.
+func (mr *MockVPCsServiceMockRecorder) GetSubnet(vpcUUID, subnetUUID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "GetSubnet", reflect.TypeOf((*MockVPCsService)(nil).GetSubnet), vpcUUID, subnetUUID)
+}
+
 // List mocks base method.
 func (m *MockVPCsService) List() (do.VPCs, error) {
 	m.ctrl.T.Helper()
@@ -142,6 +186,36 @@ func (m *MockVPCsService) List() (do.VPCs, error) {
 func (mr *MockVPCsServiceMockRecorder) List() *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "List", reflect.TypeOf((*MockVPCsService)(nil).List))
+}
+
+// ListSubnetMembers mocks base method.
+func (m *MockVPCsService) ListSubnetMembers(vpcUUID, subnetUUID, resourceType string) (do.VPCMembers, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListSubnetMembers", vpcUUID, subnetUUID, resourceType)
+	ret0, _ := ret[0].(do.VPCMembers)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListSubnetMembers indicates an expected call of ListSubnetMembers.
+func (mr *MockVPCsServiceMockRecorder) ListSubnetMembers(vpcUUID, subnetUUID, resourceType any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListSubnetMembers", reflect.TypeOf((*MockVPCsService)(nil).ListSubnetMembers), vpcUUID, subnetUUID, resourceType)
+}
+
+// ListSubnets mocks base method.
+func (m *MockVPCsService) ListSubnets(vpcUUID string) (do.VPCSubnets, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListSubnets", vpcUUID)
+	ret0, _ := ret[0].(do.VPCSubnets)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListSubnets indicates an expected call of ListSubnets.
+func (mr *MockVPCsServiceMockRecorder) ListSubnets(vpcUUID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListSubnets", reflect.TypeOf((*MockVPCsService)(nil).ListSubnets), vpcUUID)
 }
 
 // ListVPCPeerings mocks base method.
@@ -207,6 +281,21 @@ func (m *MockVPCsService) Update(vpcUUID string, vpcr *godo.VPCUpdateRequest) (*
 func (mr *MockVPCsServiceMockRecorder) Update(vpcUUID, vpcr any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Update", reflect.TypeOf((*MockVPCsService)(nil).Update), vpcUUID, vpcr)
+}
+
+// UpdateSubnet mocks base method.
+func (m *MockVPCsService) UpdateSubnet(vpcUUID, subnetUUID string, req *godo.VPCSubnetUpdateRequest) (*do.VPCSubnet, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateSubnet", vpcUUID, subnetUUID, req)
+	ret0, _ := ret[0].(*do.VPCSubnet)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// UpdateSubnet indicates an expected call of UpdateSubnet.
+func (mr *MockVPCsServiceMockRecorder) UpdateSubnet(vpcUUID, subnetUUID, req any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateSubnet", reflect.TypeOf((*MockVPCsService)(nil).UpdateSubnet), vpcUUID, subnetUUID, req)
 }
 
 // UpdateVPCPeering mocks base method.
