@@ -18,12 +18,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/digitalocean/doctl"
 	"github.com/digitalocean/doctl/do"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -511,6 +513,66 @@ func TestServerlessInstallWhenInstalledAndCurrent(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "Serverless support is already installed at an appropriate version.  No action needed.\n", buf.String())
 	})
+}
+
+func TestServerlessInstallWithoutAuth(t *testing.T) {
+	origConfigHome := defaultConfigHome
+	t.Cleanup(func() { defaultConfigHome = origConfigHome })
+
+	t.Setenv("OVERRIDE_SANDBOX_DIR", "")
+
+	tests := []struct {
+		name           string
+		version        string
+		initErr        error
+		expectedOutput string
+		expectedErr    string
+	}{
+		{
+			name:           "current version installed",
+			version:        do.GetMinServerlessVersion(),
+			initErr:        fmt.Errorf("Unable to initialize DigitalOcean API client: %w", doctl.NewMissingAccessTokenErr()),
+			expectedOutput: "Serverless support is already installed at an appropriate version, but not connected to a functions namespace.  Use `doctl serverless connect`.\n",
+		},
+		{
+			name:           "outdated version installed",
+			version:        "0",
+			initErr:        fmt.Errorf("Unable to initialize DigitalOcean API client: %w", doctl.NewMissingAccessTokenErr()),
+			expectedOutput: "Serverless support is already installed, but needs an upgrade for this version of `doctl`.\nUse `doctl serverless upgrade` to upgrade the support.\n",
+		},
+		{
+			name:        "non-auth init error is returned",
+			initErr:     errors.New("boom"),
+			expectedErr: "boom",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfgHome := t.TempDir()
+			defaultConfigHome = func() string { return cfgHome }
+
+			if tt.version != "" {
+				sandboxDir := filepath.Join(cfgHome, "sandbox")
+				require.NoError(t, os.MkdirAll(sandboxDir, 0700))
+				require.NoError(t, os.WriteFile(filepath.Join(sandboxDir, "version"), []byte(tt.version), 0600))
+			}
+
+			withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+				buf := &bytes.Buffer{}
+				config.Out = buf
+				config.initServices = func(c *CmdConfig) error { return tt.initErr }
+
+				err := RunServerlessInstall(config)
+				if tt.expectedErr != "" {
+					require.EqualError(t, err, tt.expectedErr)
+					return
+				}
+				require.NoError(t, err)
+				assert.Equal(t, tt.expectedOutput, buf.String())
+			})
+		})
+	}
 }
 
 func TestServerlessUpgradeWhenNotInstalled(t *testing.T) {
