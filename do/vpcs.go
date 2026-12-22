@@ -27,6 +27,22 @@ type VPC struct {
 // VPCs is a slice of VPC.
 type VPCs []VPC
 
+// VPCSubnet wraps a godo VPC subnet.
+type VPCSubnet struct {
+	*godo.VPCSubnet
+}
+
+// VPCSubnets is a slice of VPCSubnet.
+type VPCSubnets []VPCSubnet
+
+// VPCMember wraps a resource attached to a VPC or VPC subnet.
+type VPCMember struct {
+	*godo.VPCMember
+}
+
+// VPCMembers is a slice of VPCMember.
+type VPCMembers []VPCMember
+
 // VPCPeering wraps a godo VPCPeering
 type VPCPeering struct {
 	*godo.VPCPeering
@@ -49,6 +65,12 @@ type VPCsService interface {
 	UpdateVPCPeering(peeringID string, req *godo.VPCPeeringUpdateRequest) (*VPCPeering, error)
 	DeleteVPCPeering(peeringID string) error
 	ListVPCPeeringsByVPCID(vpcID string) (VPCPeerings, error)
+	GetSubnet(vpcUUID, subnetUUID string) (*VPCSubnet, error)
+	ListSubnets(vpcUUID string) (VPCSubnets, error)
+	CreateSubnet(vpcUUID string, req *godo.VPCSubnetCreateRequest) (*VPCSubnet, error)
+	UpdateSubnet(vpcUUID, subnetUUID string, req *godo.VPCSubnetUpdateRequest) (*VPCSubnet, error)
+	DeleteSubnet(vpcUUID, subnetUUID string) error
+	ListSubnetMembers(vpcUUID, subnetUUID, resourceType string) (VPCMembers, error)
 }
 
 var _ VPCsService = &vpcsService{}
@@ -217,6 +239,99 @@ func (v *vpcsService) ListVPCPeeringsByVPCID(vpcID string) (VPCPeerings, error) 
 	for i := range si {
 		a := si[i].(*godo.VPCPeering)
 		list[i] = VPCPeering{VPCPeering: a}
+	}
+
+	return list, nil
+}
+
+func (v *vpcsService) GetSubnet(vpcUUID, subnetUUID string) (*VPCSubnet, error) {
+	subnet, _, err := v.client.VPCs.GetSubnet(context.TODO(), vpcUUID, subnetUUID)
+	if err != nil {
+		return nil, err
+	}
+
+	return &VPCSubnet{VPCSubnet: subnet}, nil
+}
+
+func (v *vpcsService) ListSubnets(vpcUUID string) (VPCSubnets, error) {
+	f := func(opt *godo.ListOptions) ([]any, *godo.Response, error) {
+		list, resp, err := v.client.VPCs.ListSubnets(context.TODO(), vpcUUID, opt)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		si := make([]any, len(list))
+		for i := range list {
+			si[i] = list[i]
+		}
+
+		return si, resp, err
+	}
+
+	si, err := PaginateResp(f)
+	if err != nil {
+		return nil, err
+	}
+
+	list := make(VPCSubnets, len(si))
+	for i := range si {
+		list[i] = VPCSubnet{VPCSubnet: si[i].(*godo.VPCSubnet)}
+	}
+
+	return list, nil
+}
+
+func (v *vpcsService) CreateSubnet(vpcUUID string, req *godo.VPCSubnetCreateRequest) (*VPCSubnet, error) {
+	subnet, _, err := v.client.VPCs.CreateSubnet(context.TODO(), vpcUUID, req)
+	if err != nil {
+		return nil, err
+	}
+
+	return &VPCSubnet{VPCSubnet: subnet}, nil
+}
+
+func (v *vpcsService) UpdateSubnet(vpcUUID, subnetUUID string, req *godo.VPCSubnetUpdateRequest) (*VPCSubnet, error) {
+	subnet, _, err := v.client.VPCs.UpdateSubnet(context.TODO(), vpcUUID, subnetUUID, req)
+	if err != nil {
+		return nil, err
+	}
+
+	return &VPCSubnet{VPCSubnet: subnet}, nil
+}
+
+func (v *vpcsService) DeleteSubnet(vpcUUID, subnetUUID string) error {
+	_, err := v.client.VPCs.DeleteSubnet(context.TODO(), vpcUUID, subnetUUID)
+	return err
+}
+
+func (v *vpcsService) ListSubnetMembers(vpcUUID, subnetUUID, resourceType string) (VPCMembers, error) {
+	var request *godo.VPCListMembersRequest
+	if resourceType != "" {
+		request = &godo.VPCListMembersRequest{ResourceType: resourceType}
+	}
+
+	f := func(opt *godo.ListOptions) ([]any, *godo.Response, error) {
+		list, resp, err := v.client.VPCs.ListSubnetMembers(context.TODO(), vpcUUID, subnetUUID, request, opt)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		si := make([]any, len(list))
+		for i := range list {
+			si[i] = list[i]
+		}
+
+		return si, resp, err
+	}
+
+	si, err := PaginateResp(f)
+	if err != nil {
+		return nil, err
+	}
+
+	list := make(VPCMembers, len(si))
+	for i := range si {
+		list[i] = VPCMember{VPCMember: si[i].(*godo.VPCMember)}
 	}
 
 	return list, nil

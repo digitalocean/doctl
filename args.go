@@ -612,6 +612,13 @@ const (
 	// ArgVPCIPRange is a VPC range of IP addresses in CIDR notation.
 	ArgVPCIPRange = "ip-range"
 
+	// ArgVPCSubnetName is the name of a VPC subnet.
+	ArgVPCSubnetName = "name"
+	// ArgVPCSubnetIPRange is the CIDR range of a VPC subnet.
+	ArgVPCSubnetIPRange = "ip-range"
+	// ArgVPCSubnetResourceType filters VPC subnet members by resource type.
+	ArgVPCSubnetResourceType = "resource-type"
+
 	// ArgVPCPeeringName is a name of the VPC Peering.
 	ArgVPCPeeringName = "name"
 	// ArgVPCPeeringVPCIDs is the vpc ids of the peering

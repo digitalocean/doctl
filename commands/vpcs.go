@@ -30,12 +30,13 @@ func VPCs() *Command {
 			Short: "Display commands that manage VPCs",
 			Long: `The commands under ` + "`" + `doctl vpcs` + "`" + ` are for managing your VPC networks.
 
-With the VPC commands, you can list, create, or delete VPCs, and manage their configuration details.`,
+With the VPC commands, you can list, create, or delete VPCs, manage the subnets inside them, and manage their configuration details.`,
 			GroupID: manageResourcesGroup,
 		},
 	}
 
 	cmd.AddCommand(VPCPeerings())
+	cmd.AddCommand(VPCSubnets())
 
 	vpcDetail := `
 

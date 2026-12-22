@@ -27,7 +27,7 @@ var (
 func TestVPCsCommand(t *testing.T) {
 	cmd := VPCs()
 	assert.NotNil(t, cmd)
-	assertCommandNames(t, cmd, "get", "list", "create", "update", "delete", "peerings")
+	assertCommandNames(t, cmd, "get", "list", "create", "update", "delete", "peerings", "subnets")
 }
 
 func TestVPCGet(t *testing.T) {
