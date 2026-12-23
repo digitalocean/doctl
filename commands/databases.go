@@ -2371,11 +2371,18 @@ This command lists the following details for each partition of a given topic in 
 		"This command updates a kafka topic for the specified kafka database cluster. Example: doctl databases topics update <database-uuid> <topic-name>", Writer, aliasOpt("u"))
 	cmdsWithConfig := []*Command{cmdDatabaseTopicCreate, cmdDatabaseTopicUpdate}
 	for _, c := range cmdsWithConfig {
-		AddIntFlag(c, doctl.ArgDatabaseTopicReplicationFactor, "", 2, "Specifies the number of nodes to replicate data across the kafka cluster")
-		AddIntFlag(c, doctl.ArgDatabaseTopicPartitionCount, "", 1, "Specifies the number of partitions available for the topic")
-		AddStringFlag(c, doctl.ArgDatabaseTopicCleanupPolicy, "", "delete",
+		// An update only sends the flags the user passes, so these have no
+		// defaults there. Otherwise every update would overwrite the topic's
+		// current settings with them.
+		replicationFactor, partitionCount, cleanupPolicy, compressionType := 2, 1, "delete", "producer"
+		if c == cmdDatabaseTopicUpdate {
+			replicationFactor, partitionCount, cleanupPolicy, compressionType = 0, 0, "", ""
+		}
+		AddIntFlag(c, doctl.ArgDatabaseTopicReplicationFactor, "", replicationFactor, "Specifies the number of nodes to replicate data across the kafka cluster")
+		AddIntFlag(c, doctl.ArgDatabaseTopicPartitionCount, "", partitionCount, "Specifies the number of partitions available for the topic")
+		AddStringFlag(c, doctl.ArgDatabaseTopicCleanupPolicy, "", cleanupPolicy,
 			"Specifies the retention policy to use on log segments: Possible values are 'delete', 'compact_delete', 'compact'")
-		AddStringFlag(c, doctl.ArgDatabaseTopicCompressionType, "", "producer",
+		AddStringFlag(c, doctl.ArgDatabaseTopicCompressionType, "", compressionType,
 			"Specifies the compression type for a kafka topic: Possible values are 'producer', 'gzip', 'snappy', 'Iz4', 'zstd', 'uncompressed'")
 		AddStringFlag(c, doctl.ArgDatabaseTopicDeleteRetentionMS, "", "",
 			"Specifies how long (in ms) to retain delete tombstone markers for topics")
