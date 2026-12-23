@@ -2155,7 +2155,10 @@ func RunDatabaseTopicCreate(c *CmdConfig) error {
 		rfUInt32 := uint32(rf)
 		createReq.ReplicationFactor = &rfUInt32
 	}
-	createReq.Config = getDatabaseTopicConfigArgs(c)
+	createReq.Config, err = getDatabaseTopicConfigArgs(c)
+	if err != nil {
+		return err
+	}
 
 	_, err = c.Databases().CreateTopic(databaseID, createReq)
 	return err
@@ -2181,13 +2184,16 @@ func RunDatabaseTopicUpdate(c *CmdConfig) error {
 		rfUInt32 := uint32(rf)
 		updateReq.ReplicationFactor = &rfUInt32
 	}
-	updateReq.Config = getDatabaseTopicConfigArgs(c)
+	updateReq.Config, err = getDatabaseTopicConfigArgs(c)
+	if err != nil {
+		return err
+	}
 
 	err = c.Databases().UpdateTopic(databaseID, topicName, updateReq)
 	return err
 }
 
-func getDatabaseTopicConfigArgs(c *CmdConfig) *godo.TopicConfig {
+func getDatabaseTopicConfigArgs(c *CmdConfig) (*godo.TopicConfig, error) {
 	res := &godo.TopicConfig{}
 	val, err := c.Doit.GetString(c.NS, doctl.ArgDatabaseTopicCleanupPolicy)
 	if err == nil {
@@ -2200,51 +2206,58 @@ func getDatabaseTopicConfigArgs(c *CmdConfig) *godo.TopicConfig {
 	val, err = c.Doit.GetString(c.NS, doctl.ArgDatabaseTopicDeleteRetentionMS)
 	if err == nil && val != "" {
 		i, err := strconv.ParseUint(val, 10, 64)
-		if err == nil {
-			res.DeleteRetentionMS = &i
+		if err != nil {
+			return nil, databaseTopicConfigError(doctl.ArgDatabaseTopicDeleteRetentionMS, val, err)
 		}
+		res.DeleteRetentionMS = &i
 	}
 	val, err = c.Doit.GetString(c.NS, doctl.ArgDatabaseTopicFileDeleteDelayMS)
 	if err == nil && val != "" {
 		i, err := strconv.ParseUint(val, 10, 64)
-		if err == nil {
-			res.FileDeleteDelayMS = &i
+		if err != nil {
+			return nil, databaseTopicConfigError(doctl.ArgDatabaseTopicFileDeleteDelayMS, val, err)
 		}
+		res.FileDeleteDelayMS = &i
 	}
 	val, err = c.Doit.GetString(c.NS, doctl.ArgDatabaseTopicFlushMessages)
 	if err == nil && val != "" {
 		i, err := strconv.ParseUint(val, 10, 64)
-		if err == nil {
-			res.FlushMessages = &i
+		if err != nil {
+			return nil, databaseTopicConfigError(doctl.ArgDatabaseTopicFlushMessages, val, err)
 		}
+		res.FlushMessages = &i
 	}
 	val, err = c.Doit.GetString(c.NS, doctl.ArgDatabaseTopicFlushMS)
 	if err == nil && val != "" {
 		i, err := strconv.ParseUint(val, 10, 64)
-		if err == nil {
-			res.FlushMS = &i
+		if err != nil {
+			return nil, databaseTopicConfigError(doctl.ArgDatabaseTopicFlushMS, val, err)
 		}
+		res.FlushMS = &i
 	}
 	val, err = c.Doit.GetString(c.NS, doctl.ArgDatabaseTopicIntervalIndexBytes)
 	if err == nil && val != "" {
 		i, err := strconv.ParseUint(val, 10, 64)
-		if err == nil {
-			res.IndexIntervalBytes = &i
+		if err != nil {
+			return nil, databaseTopicConfigError(doctl.ArgDatabaseTopicIntervalIndexBytes, val, err)
 		}
+		res.IndexIntervalBytes = &i
 	}
 	val, err = c.Doit.GetString(c.NS, doctl.ArgDatabaseTopicMaxCompactionLagMS)
 	if err == nil && val != "" {
 		i, err := strconv.ParseUint(val, 10, 64)
-		if err == nil {
-			res.MaxCompactionLagMS = &i
+		if err != nil {
+			return nil, databaseTopicConfigError(doctl.ArgDatabaseTopicMaxCompactionLagMS, val, err)
 		}
+		res.MaxCompactionLagMS = &i
 	}
 	val, err = c.Doit.GetString(c.NS, doctl.ArgDatabaseTopicMaxMessageBytes)
 	if err == nil && val != "" {
 		i, err := strconv.ParseUint(val, 10, 64)
-		if err == nil {
-			res.MaxMessageBytes = &i
+		if err != nil {
+			return nil, databaseTopicConfigError(doctl.ArgDatabaseTopicMaxMessageBytes, val, err)
 		}
+		res.MaxMessageBytes = &i
 	}
 	bVal, err := c.Doit.GetBoolPtr(c.NS, doctl.ArgDatabaseTopicMessageDownConversionEnable)
 	if err == nil && bVal != nil {
@@ -2261,25 +2274,28 @@ func getDatabaseTopicConfigArgs(c *CmdConfig) *godo.TopicConfig {
 	val, err = c.Doit.GetString(c.NS, doctl.ArgDatabaseTopicMinCleanableDirtyRatio)
 	if err == nil && val != "" {
 		i, err := strconv.ParseFloat(val, 32)
-		if err == nil {
-			iFloat32 := float32(i)
-			res.MinCleanableDirtyRatio = &iFloat32
+		if err != nil {
+			return nil, databaseTopicConfigError(doctl.ArgDatabaseTopicMinCleanableDirtyRatio, val, err)
 		}
+		iFloat32 := float32(i)
+		res.MinCleanableDirtyRatio = &iFloat32
 	}
 	val, err = c.Doit.GetString(c.NS, doctl.ArgDatabaseTopicMinCompactionLagMS)
 	if err == nil && val != "" {
 		i, err := strconv.ParseUint(val, 10, 64)
-		if err == nil {
-			res.MinCompactionLagMS = &i
+		if err != nil {
+			return nil, databaseTopicConfigError(doctl.ArgDatabaseTopicMinCompactionLagMS, val, err)
 		}
+		res.MinCompactionLagMS = &i
 	}
 	val, err = c.Doit.GetString(c.NS, doctl.ArgDatabaseTopicMinInsyncReplicas)
 	if err == nil && val != "" {
 		i, err := strconv.ParseUint(val, 10, 32)
-		if err == nil {
-			iUint32 := uint32(i)
-			res.MinInsyncReplicas = &iUint32
+		if err != nil {
+			return nil, databaseTopicConfigError(doctl.ArgDatabaseTopicMinInsyncReplicas, val, err)
 		}
+		iUint32 := uint32(i)
+		res.MinInsyncReplicas = &iUint32
 	}
 	bVal, err = c.Doit.GetBoolPtr(c.NS, doctl.ArgDatabaseTopicPreallocate)
 	if err == nil && bVal != nil {
@@ -2288,40 +2304,49 @@ func getDatabaseTopicConfigArgs(c *CmdConfig) *godo.TopicConfig {
 	val, err = c.Doit.GetString(c.NS, doctl.ArgDatabaseTopicRetentionBytes)
 	if err == nil && val != "" {
 		i, err := strconv.ParseInt(val, 10, 64)
-		if err == nil {
-			res.RetentionBytes = &i
+		if err != nil {
+			return nil, databaseTopicConfigError(doctl.ArgDatabaseTopicRetentionBytes, val, err)
 		}
+		res.RetentionBytes = &i
 	}
 	val, err = c.Doit.GetString(c.NS, doctl.ArgDatabaseTopicRetentionMS)
 	if err == nil && val != "" {
 		i, err := strconv.ParseInt(val, 10, 64)
-		if err == nil {
-			res.RetentionMS = &i
+		if err != nil {
+			return nil, databaseTopicConfigError(doctl.ArgDatabaseTopicRetentionMS, val, err)
 		}
+		res.RetentionMS = &i
 	}
 	val, err = c.Doit.GetString(c.NS, doctl.ArgDatabaseTopicSegmentBytes)
 	if err == nil && val != "" {
 		i, err := strconv.ParseUint(val, 10, 64)
-		if err == nil {
-			res.SegmentBytes = &i
+		if err != nil {
+			return nil, databaseTopicConfigError(doctl.ArgDatabaseTopicSegmentBytes, val, err)
 		}
+		res.SegmentBytes = &i
 	}
 	val, err = c.Doit.GetString(c.NS, doctl.ArgDatabaseTopicSegmentJitterMS)
 	if err == nil && val != "" {
 		i, err := strconv.ParseUint(val, 10, 64)
-		if err == nil {
-			res.SegmentJitterMS = &i
+		if err != nil {
+			return nil, databaseTopicConfigError(doctl.ArgDatabaseTopicSegmentJitterMS, val, err)
 		}
+		res.SegmentJitterMS = &i
 	}
 	val, err = c.Doit.GetString(c.NS, doctl.ArgDatabaseTopicSegmentMS)
 	if err == nil && val != "" {
 		i, err := strconv.ParseUint(val, 10, 64)
-		if err == nil {
-			res.SegmentMS = &i
+		if err != nil {
+			return nil, databaseTopicConfigError(doctl.ArgDatabaseTopicSegmentMS, val, err)
 		}
+		res.SegmentMS = &i
 	}
 
-	return res
+	return res, nil
+}
+
+func databaseTopicConfigError(flag, value string, err error) error {
+	return fmt.Errorf("invalid value %q for --%s: %w", value, flag, err)
 }
 
 func databaseTopic() *Command {

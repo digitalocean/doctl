@@ -3,6 +3,7 @@ package commands
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -937,6 +938,35 @@ func TestDatabaseCreateKafkaTopic(t *testing.T) {
 		err := RunDatabaseTopicCreate(config)
 		assert.EqualError(t, err, errTest.Error())
 	})
+}
+
+func TestDatabaseKafkaTopicInvalidConfigValue(t *testing.T) {
+	tests := []struct {
+		flag  string
+		value string
+	}{
+		{doctl.ArgDatabaseTopicRetentionMS, "7d"},
+		{doctl.ArgDatabaseTopicSegmentBytes, "1GB"},
+		{doctl.ArgDatabaseTopicMinCleanableDirtyRatio, "50%"},
+	}
+
+	for _, tt := range tests {
+		for name, run := range map[string]func(*CmdConfig) error{
+			"create": RunDatabaseTopicCreate,
+			"update": RunDatabaseTopicUpdate,
+		} {
+			t.Run(name+" "+tt.flag, func(t *testing.T) {
+				// No API call is expected: the mock fails the test on one.
+				withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+					config.Args = append(config.Args, testKafkaDBCluster.ID, testKafkaTopic.Name)
+					config.Doit.Set(config.NS, tt.flag, tt.value)
+
+					err := run(config)
+					assert.ErrorContains(t, err, fmt.Sprintf("invalid value %q for --%s", tt.value, tt.flag))
+				})
+			})
+		}
+	}
 }
 
 func TestDatabaseUpdateKafkaTopic(t *testing.T) {
