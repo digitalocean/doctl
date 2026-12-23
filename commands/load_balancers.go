@@ -473,30 +473,48 @@ func fillStructFromStringSliceArgs(obj any, s string, delimiter string) error {
 		if val, exists := m[jv]; exists {
 			switch f.Kind() {
 			case reflect.Bool:
-				if v, err := strconv.ParseBool(val); err == nil {
-					f.Set(reflect.ValueOf(v))
+				if val == "" {
+					continue
 				}
+				v, err := strconv.ParseBool(val)
+				if err != nil {
+					return invalidKeyValueError(jv, val, err)
+				}
+				f.Set(reflect.ValueOf(v))
 			case reflect.Int:
-				if v, err := strconv.Atoi(val); err == nil {
-					f.Set(reflect.ValueOf(v))
+				if val == "" {
+					continue
 				}
+				v, err := strconv.Atoi(val)
+				if err != nil {
+					return invalidKeyValueError(jv, val, err)
+				}
+				f.Set(reflect.ValueOf(v))
 			case reflect.Uint32:
-				if v64, err := strconv.ParseUint(val, 10, 32); err == nil {
-					f.Set(reflect.ValueOf(uint32(v64)))
+				if val == "" {
+					continue
 				}
+				v64, err := strconv.ParseUint(val, 10, 32)
+				if err != nil {
+					return invalidKeyValueError(jv, val, err)
+				}
+				f.Set(reflect.ValueOf(uint32(v64)))
 			case reflect.String:
 				f.Set(reflect.ValueOf(val))
 			case reflect.Map:
-				for _, kvPair := range strings.Split(val, " ") {
+				for _, kvPair := range strings.Fields(val) {
 					kv := strings.Split(kvPair, "=")
-					if len(kv) == 2 {
-						if v32, err := strconv.ParseUint(kv[1], 10, 32); err == nil {
-							if f.IsZero() {
-								f.Set(reflect.MakeMap(f.Type()))
-							}
-							f.SetMapIndex(reflect.ValueOf(kv[0]), reflect.ValueOf(uint32(v32)))
-						}
+					if len(kv) != 2 {
+						return fmt.Errorf("Unexpected input value %v for %v: must be a key=value pair", kvPair, jv)
 					}
+					v32, err := strconv.ParseUint(kv[1], 10, 32)
+					if err != nil {
+						return invalidKeyValueError(jv, kvPair, err)
+					}
+					if f.IsZero() {
+						f.Set(reflect.MakeMap(f.Type()))
+					}
+					f.SetMapIndex(reflect.ValueOf(kv[0]), reflect.ValueOf(uint32(v32)))
 				}
 			default:
 				return fmt.Errorf("Unexpected type for struct field %v", val)
@@ -505,6 +523,10 @@ func fillStructFromStringSliceArgs(obj any, s string, delimiter string) error {
 	}
 
 	return nil
+}
+
+func invalidKeyValueError(key, value string, err error) error {
+	return fmt.Errorf("invalid value %q for %s: %w", value, key, err)
 }
 
 func buildRequestFromArgs(c *CmdConfig, r *godo.LoadBalancerRequest) error {
