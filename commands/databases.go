@@ -101,6 +101,7 @@ You can customize the configuration using the listed flags, all of which are opt
 	AddStringFlag(cmdDatabaseCreate, doctl.ArgVersion, "", "", "The database engine's version, such as 14 for PostgreSQL version 14.",
 		flagHint("run doctl databases options versions --engine pg"))
 	AddStringFlag(cmdDatabaseCreate, doctl.ArgPrivateNetworkUUID, "", "", "The UUID of a VPC to create the database cluster in. The command uses the region's default VPC if excluded.")
+	AddStringFlag(cmdDatabaseCreate, doctl.ArgSubnetUUID, "", "", "The UUID of a subnet in the VPC to place the database cluster's private endpoint in. Requires `--private-network-uuid`. Supported for `advanced_mysql` and `advanced_pg`. The command uses the VPC's default subnet if excluded.")
 	AddStringFlag(cmdDatabaseCreate, doctl.ArgDatabaseRestoreFromClusterName, "", "", "The name of an existing database cluster to restore from.")
 	AddStringFlag(cmdDatabaseCreate, doctl.ArgDatabaseRestoreFromTimestamp, "", "", "The timestamp of an existing database cluster backup in UTC combined date and time format (2006-01-02 15:04:05 +0000 UTC). The most recent backup is used if excluded.")
 	AddWaitFlags(cmdDatabaseCreate, false, "A boolean value that specifies whether to wait for the database cluster to be provisioned before returning control to the terminal.")
@@ -316,6 +317,12 @@ func buildDatabaseCreateRequestFromArgs(c *CmdConfig) (*godo.DatabaseCreateReque
 		return nil, err
 	}
 	r.PrivateNetworkUUID = privateNetworkUUID
+
+	subnetUUID, err := c.Doit.GetString(c.NS, doctl.ArgSubnetUUID)
+	if err != nil {
+		return nil, err
+	}
+	r.SubnetUUID = subnetUUID
 
 	tags, err := c.Doit.GetStringSlice(c.NS, doctl.ArgTag)
 	if err != nil {
@@ -1843,6 +1850,8 @@ This command requires that you pass in the replica's name, which you can retriev
 		defaultDatabaseNodeSize, `Specifies the machine size for the replica, such as `+"`"+`db-s-1vcpu-1gb`+"`"+`. Must be the same size or larger than the primary database cluster.`)
 	AddStringFlag(cmdDatabaseReplicaCreate, doctl.ArgPrivateNetworkUUID, "",
 		"", "The UUID of a VPC to create the replica in; the default VPC for the region will be used if excluded.")
+	AddStringFlag(cmdDatabaseReplicaCreate, doctl.ArgSubnetUUID, "",
+		"", "The UUID of a subnet in the VPC to place the replica's private endpoint in. Requires `--private-network-uuid`. Supported for `advanced_pg` replicas. The VPC's default subnet will be used if excluded.")
 	cmdDatabaseReplicaCreate.Example = `The following example creates a read-only replica named ` + "`" + `example-replica` + "`" + ` for a database cluster with the ID ` + "`" + `ca9f591d-f38h-5555-a0ef-1c02d1d1e35` + "`" + `: doctl databases replica create ca9f591d-f38h-5555-a0ef-1c02d1d1e35 example-replica --size db-s-1vcpu-1gb`
 
 	cmdDatabaseReplicaDelete := CmdBuilder(cmd, RunDatabaseReplicaDelete,
@@ -1943,6 +1952,12 @@ func buildDatabaseCreateReplicaRequestFromArgs(c *CmdConfig) (*godo.DatabaseCrea
 		return nil, err
 	}
 	r.PrivateNetworkUUID = privateNetworkUUID
+
+	subnetUUID, err := c.Doit.GetString(c.NS, doctl.ArgSubnetUUID)
+	if err != nil {
+		return nil, err
+	}
+	r.SubnetUUID = subnetUUID
 
 	return r, nil
 }
