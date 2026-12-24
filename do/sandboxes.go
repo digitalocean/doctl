@@ -51,6 +51,10 @@ type SandboxesService interface {
 	WriteCommandStdin(sandboxID string, pid int64, data []byte, eof bool) error
 
 	StartExec(ctx context.Context, sandboxID string, req *godo.SandboxExecStartRequest) (SandboxExecStream, error)
+	ListExecs(sandboxID string) (SandboxExecSessions, error)
+	GetExec(sandboxID, execID string) (*SandboxExecSession, error)
+	StreamExec(ctx context.Context, sandboxID, execID string) (SandboxExecStream, error)
+	KillExec(sandboxID, execID string) error
 	WriteExecStdin(ctx context.Context, sandboxID, execID string, data []byte, offset int64, eof bool) (int64, error)
 	ResizeExec(ctx context.Context, sandboxID, execID string, rows, cols int64) error
 
@@ -176,6 +180,14 @@ type SandboxExecStream interface {
 	Next() (*godo.SandboxExecEvent, error)
 	Close() error
 }
+
+// SandboxExecSession wraps a godo SandboxExecSession.
+type SandboxExecSession struct {
+	*godo.SandboxExecSession
+}
+
+// SandboxExecSessions is a slice of SandboxExecSession.
+type SandboxExecSessions []SandboxExecSession
 
 type sandboxesService struct {
 	client *godo.Client
@@ -325,6 +337,41 @@ func (s *sandboxesService) StartExec(ctx context.Context, sandboxID string, req 
 		return nil, err
 	}
 	return stream, nil
+}
+
+func (s *sandboxesService) ListExecs(sandboxID string) (SandboxExecSessions, error) {
+	out, _, err := s.client.Sandboxes.ListExecs(context.TODO(), sandboxID)
+	if err != nil {
+		return nil, err
+	}
+	var list SandboxExecSessions
+	if out != nil {
+		for i := range out.Execs {
+			list = append(list, SandboxExecSession{SandboxExecSession: &out.Execs[i]})
+		}
+	}
+	return list, nil
+}
+
+func (s *sandboxesService) GetExec(sandboxID, execID string) (*SandboxExecSession, error) {
+	got, _, err := s.client.Sandboxes.GetExec(context.TODO(), sandboxID, execID)
+	if err != nil {
+		return nil, err
+	}
+	return &SandboxExecSession{SandboxExecSession: got}, nil
+}
+
+func (s *sandboxesService) StreamExec(ctx context.Context, sandboxID, execID string) (SandboxExecStream, error) {
+	stream, _, err := s.client.Sandboxes.StreamExec(ctx, sandboxID, execID)
+	if err != nil {
+		return nil, err
+	}
+	return stream, nil
+}
+
+func (s *sandboxesService) KillExec(sandboxID, execID string) error {
+	_, err := s.client.Sandboxes.KillExec(context.TODO(), sandboxID, execID)
+	return err
 }
 
 func (s *sandboxesService) WriteExecStdin(ctx context.Context, sandboxID, execID string, data []byte, offset int64, eof bool) (int64, error) {

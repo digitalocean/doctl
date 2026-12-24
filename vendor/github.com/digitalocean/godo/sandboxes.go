@@ -86,6 +86,10 @@ type SandboxesService interface {
 	WriteCommandStdin(context.Context, string, int64, *SandboxCommandStdinRequest) (*Response, error)
 
 	StartExec(context.Context, string, *SandboxExecStartRequest) (*SandboxExecStream, *Response, error)
+	ListExecs(context.Context, string) (*SandboxExecList, *Response, error)
+	GetExec(context.Context, string, string) (*SandboxExecSession, *Response, error)
+	StreamExec(context.Context, string, string) (*SandboxExecStream, *Response, error)
+	KillExec(context.Context, string, string) (*Response, error)
 	WriteExecStdin(context.Context, string, string, *SandboxExecStdinRequest) (int64, *Response, error)
 	ResizeExec(context.Context, string, string, int64, int64) (*Response, error)
 

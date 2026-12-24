@@ -98,16 +98,58 @@ type SandboxExecStartRequest struct {
 	// EnvVars are environment variables for the process.
 	EnvVars map[string]string `json:"env_vars,omitempty"`
 	// TimeoutSeconds bounds the stream. Zero means the service default. The API
-	// encodes it as a string.
+	// encodes it as a string. With Background or KeepAlive, it is the command's
+	// lifetime (at most 4 hours); zero then means 4 hours.
 	TimeoutSeconds int64 `json:"timeout_seconds,string,omitempty"`
 	// KeepStdinOpen keeps stdin open for WriteExecStdin calls. The stream then
 	// starts with a Started event that carries the exec ID.
 	KeepStdinOpen bool `json:"keep_stdin_open,omitempty"`
 	// PTY allocates a terminal when set.
 	PTY *SandboxExecPTY `json:"pty,omitempty"`
+	// KeepAlive, with PTY, detaches when the stream closes instead of ending the
+	// PTY. Reattach with StreamExec; end it with KillExec.
+	KeepAlive bool `json:"keep_alive,omitempty"`
+	// Background leaves the command running when the stream closes. The stream
+	// begins with a Started event. List with ListExecs, read with GetExec,
+	// reattach with StreamExec, end with KillExec. Cannot be combined with PTY,
+	// KeepAlive, KeepStdinOpen or Stdin.
+	Background bool `json:"background,omitempty"`
 	// Stdin is a first stdin chunk sent with the start request. It is
 	// base64-encoded on the wire.
 	Stdin []byte `json:"stdin,omitempty"`
+}
+
+// SandboxExecState is whether an exec is still running.
+type SandboxExecState string
+
+const (
+	SandboxExecStateRunning SandboxExecState = "running"
+	SandboxExecStateExited  SandboxExecState = "exited"
+)
+
+// SandboxExecSession is a background exec, or a running PTY exec started with
+// KeepAlive.
+type SandboxExecSession struct {
+	ExecID    string           `json:"exec_id"`
+	StartedAt time.Time        `json:"started_at,omitempty"`
+	Argv      []string         `json:"argv,omitempty"`
+	Workdir   string           `json:"workdir,omitempty"`
+	State     SandboxExecState `json:"state,omitempty"`
+	// EndedAt is set once the exec has exited.
+	EndedAt *time.Time `json:"ended_at,omitempty"`
+	// ExitCode is set once the exec has exited (so 0 differs from still running).
+	ExitCode *int32 `json:"exit_code,omitempty"`
+	// TimedOut is true when a background exec was killed by its timeout.
+	TimedOut bool `json:"timed_out,omitempty"`
+	// PTY is true when the exec runs on a PTY.
+	PTY bool `json:"pty,omitempty"`
+	// Background is true for an exec started with Background.
+	Background bool `json:"background,omitempty"`
+}
+
+// SandboxExecList is returned by ListExecs.
+type SandboxExecList struct {
+	Execs []SandboxExecSession `json:"execs"`
 }
 
 // SandboxExecStdinRequest is the body of WriteExecStdin.
@@ -135,16 +177,26 @@ type SandboxExecExit struct {
 	DurationMS int64  `json:"duration_ms,string,omitempty"`
 	Status     string `json:"status,omitempty"`
 	Error      string `json:"error,omitempty"`
+	// TimedOut is true when a background exec was killed by its timeout.
+	TimedOut bool `json:"timed_out,omitempty"`
+}
+
+// SandboxExecTruncated is sent first on a background attach when retained
+// output was dropped (the last 1 MiB is kept). DroppedBytes is encoded as a
+// string per protobuf JSON.
+type SandboxExecTruncated struct {
+	DroppedBytes int64 `json:"dropped_bytes,string,omitempty"`
 }
 
 // SandboxExecEvent is one event on an exec's stream. Exactly one field is set.
 // Stdout and Stderr are raw bytes (base64 on the wire).
 type SandboxExecEvent struct {
-	Started   *SandboxExecStarted `json:"started,omitempty"`
-	Stdout    []byte              `json:"stdout,omitempty"`
-	Stderr    []byte              `json:"stderr,omitempty"`
-	Exit      *SandboxExecExit    `json:"exit,omitempty"`
-	Keepalive *struct{}           `json:"keepalive,omitempty"`
+	Started   *SandboxExecStarted   `json:"started,omitempty"`
+	Stdout    []byte                `json:"stdout,omitempty"`
+	Stderr    []byte                `json:"stderr,omitempty"`
+	Exit      *SandboxExecExit      `json:"exit,omitempty"`
+	Keepalive *struct{}             `json:"keepalive,omitempty"`
+	Truncated *SandboxExecTruncated `json:"truncated,omitempty"`
 }
 
 // SandboxExecStream reads the events of an exec. Close it when done.
@@ -249,6 +301,82 @@ func (s *SandboxesServiceOp) ResizeExec(ctx context.Context, sandboxID, execID s
 	}
 	req, err := s.client.NewRequest(ctx, http.MethodPost, sandboxExecActionPath(sandboxID, execID, "resize"),
 		map[string]int64{"rows": rows, "cols": cols})
+	if err != nil {
+		return nil, err
+	}
+	return s.client.Do(ctx, req, nil)
+}
+
+// ListExecs lists background execs (running, or exited within the last 5
+// minutes) and keep-alive PTY execs that are still running.
+func (s *SandboxesServiceOp) ListExecs(ctx context.Context, sandboxID string) (*SandboxExecList, *Response, error) {
+	if sandboxID == "" {
+		return nil, nil, errors.New("sandboxes: sandbox id is required")
+	}
+	req, err := s.client.NewRequest(ctx, http.MethodGet, sandboxExecPath(sandboxID), nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	root := new(SandboxExecList)
+	resp, err := s.client.Do(ctx, req, root)
+	if err != nil {
+		return nil, resp, err
+	}
+	return root, resp, nil
+}
+
+// GetExec returns a background exec or a keep-alive PTY exec by exec ID.
+func (s *SandboxesServiceOp) GetExec(ctx context.Context, sandboxID, execID string) (*SandboxExecSession, *Response, error) {
+	if sandboxID == "" {
+		return nil, nil, errors.New("sandboxes: sandbox id is required")
+	}
+	if execID == "" {
+		return nil, nil, errors.New("sandboxes: exec id is required")
+	}
+	path := fmt.Sprintf("%s/%s", sandboxExecPath(sandboxID), execID)
+	req, err := s.client.NewRequest(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	root := new(SandboxExecSession)
+	resp, err := s.client.Do(ctx, req, root)
+	if err != nil {
+		return nil, resp, err
+	}
+	return root, resp, nil
+}
+
+// StreamExec attaches to an exec and streams its events. For a background exec
+// it replays retained output then follows live; for a keep-alive PTY it
+// carries output from now on.
+func (s *SandboxesServiceOp) StreamExec(ctx context.Context, sandboxID, execID string) (*SandboxExecStream, *Response, error) {
+	if sandboxID == "" {
+		return nil, nil, errors.New("sandboxes: sandbox id is required")
+	}
+	if execID == "" {
+		return nil, nil, errors.New("sandboxes: exec id is required")
+	}
+	req, err := s.client.NewRequest(ctx, http.MethodGet, sandboxExecActionPath(sandboxID, execID, "stream"), nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := s.client.DoStream(ctx, req)
+	if err != nil {
+		return nil, resp, err
+	}
+	return &SandboxExecStream{body: resp.Body, dec: json.NewDecoder(resp.Body)}, resp, nil
+}
+
+// KillExec sends SIGKILL to a background exec or a keep-alive PTY exec.
+func (s *SandboxesServiceOp) KillExec(ctx context.Context, sandboxID, execID string) (*Response, error) {
+	if sandboxID == "" {
+		return nil, errors.New("sandboxes: sandbox id is required")
+	}
+	if execID == "" {
+		return nil, errors.New("sandboxes: exec id is required")
+	}
+	req, err := s.client.NewRequest(ctx, http.MethodPost, sandboxExecActionPath(sandboxID, execID, "kill"), nil)
 	if err != nil {
 		return nil, err
 	}

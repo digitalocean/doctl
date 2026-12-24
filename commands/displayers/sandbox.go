@@ -79,6 +79,51 @@ func FormatSandboxState(state godo.SandboxState) string {
 	return strings.ToLower(strings.TrimPrefix(string(state), "SANDBOX_STATE_"))
 }
 
+// SandboxExecSession displays background and keep-alive sandbox execs.
+type SandboxExecSession struct {
+	Execs do.SandboxExecSessions
+}
+
+var _ Displayable = &SandboxExecSession{}
+
+func (s *SandboxExecSession) JSON(out io.Writer) error {
+	return writeJSON(s.Execs, out)
+}
+
+func (s *SandboxExecSession) Cols() []string {
+	return []string{"ExecID", "State", "Background", "PTY", "Argv", "ExitCode"}
+}
+
+func (s *SandboxExecSession) ColMap() map[string]string {
+	return map[string]string{
+		"ExecID":     "Exec ID",
+		"State":      "State",
+		"Background": "Background",
+		"PTY":        "PTY",
+		"Argv":       "Argv",
+		"ExitCode":   "Exit Code",
+	}
+}
+
+func (s *SandboxExecSession) KV() []map[string]any {
+	out := make([]map[string]any, 0, len(s.Execs))
+	for _, e := range s.Execs {
+		var exit any
+		if e.ExitCode != nil {
+			exit = *e.ExitCode
+		}
+		out = append(out, map[string]any{
+			"ExecID":     e.ExecID,
+			"State":      e.State,
+			"Background": e.Background,
+			"PTY":        e.PTY,
+			"Argv":       strings.Join(e.Argv, " "),
+			"ExitCode":   exit,
+		})
+	}
+	return out
+}
+
 // SandboxCommand displays the commands running in a sandbox.
 type SandboxCommand struct {
 	Commands do.SandboxCommands

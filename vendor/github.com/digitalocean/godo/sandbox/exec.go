@@ -64,7 +64,9 @@ type ExecStartOptions struct {
 	Cwd string
 	// EnvVars are environment variables for the process.
 	EnvVars map[string]string
-	// TimeoutSeconds bounds the run. Zero means the service default.
+	// TimeoutSeconds bounds the run. Zero means the service default. With
+	// Background or KeepAlive, it is the command's lifetime (at most 4 hours);
+	// zero then means 4 hours.
 	TimeoutSeconds int64
 	// Timeout is TimeoutSeconds as a duration, rounded up to whole seconds. Set
 	// only one of Timeout and TimeoutSeconds. It must not be negative.
@@ -72,11 +74,18 @@ type ExecStartOptions struct {
 	// Stdin is a first stdin chunk sent with the start request.
 	Stdin []byte
 	// KeepStdinOpen keeps stdin open for ExecSession.WriteStdin. Nil means
-	// true.
+	// true, except when Background is set (then stdin stays closed).
 	KeepStdinOpen *bool
 	// PTY allocates a terminal when set. With a PTY, an empty argv starts the
 	// guest's default shell.
 	PTY *PTYOptions
+	// KeepAlive, with PTY, detaches when the stream closes instead of ending
+	// the PTY. Reattach with Attach; end with Kill.
+	KeepAlive bool
+	// Background leaves the command running when the stream closes. Cannot be
+	// combined with PTY, KeepAlive, KeepStdinOpen or Stdin. List with List,
+	// read with Get, reattach with Attach, end with Kill.
+	Background bool
 }
 
 // ExecResult is the outcome of a process that exited. A non-zero ExitCode is
@@ -171,7 +180,7 @@ func execTimeoutSeconds(seconds int64, d time.Duration) (int64, error) {
 }
 
 // ExecEvent is one event of an exec's output. Type is EventStarted,
-// EventStdout, EventStderr or EventExit.
+// EventStdout, EventStderr, EventTruncated or EventExit.
 type ExecEvent struct {
 	Type EventType
 	// ExecID is set on EventStarted.
@@ -180,11 +189,15 @@ type ExecEvent struct {
 	// as is and can split a multi-byte character; ExecSession.Wait does not.
 	Data []byte
 	Text string
-	// ExitCode, DurationMS, Status and Error are set on EventExit.
+	// DroppedBytes is set on EventTruncated: how many bytes of retained output
+	// were dropped before a background attach.
+	DroppedBytes int64
+	// ExitCode, DurationMS, Status, Error and TimedOut are set on EventExit.
 	ExitCode   int32
 	DurationMS int64
 	Status     string
 	Error      string
+	TimedOut   bool
 }
 
 const maxTerminalSize = 1000
@@ -243,9 +256,10 @@ func (e *Exec) RunShell(ctx context.Context, command string, opts *ExecOptions) 
 }
 
 // Start starts an executable for interactive use and returns once it runs.
-// With KeepStdinOpen (the default) or PTY, it reads the started event first,
-// so ExecSession.ExecID is set. ctx governs the stream for the whole session:
-// when it ends, the stream disconnects. A nil opts uses the defaults.
+// With KeepStdinOpen (the default), PTY, Background or KeepAlive, it reads the
+// started event first, so ExecSession.ExecID is set. ctx governs the stream for
+// the whole session: when it ends, the stream disconnects. A nil opts uses the
+// defaults.
 func (e *Exec) Start(ctx context.Context, argv []string, opts *ExecStartOptions) (*ExecSession, error) {
 	if opts == nil {
 		opts = &ExecStartOptions{}
@@ -254,13 +268,18 @@ func (e *Exec) Start(ctx context.Context, argv []string, opts *ExecStartOptions)
 	if err != nil {
 		return nil, err
 	}
-	keepOpen := opts.KeepStdinOpen == nil || *opts.KeepStdinOpen
+	keepOpen := !opts.Background && (opts.KeepStdinOpen == nil || *opts.KeepStdinOpen)
+	if opts.Background && opts.KeepStdinOpen != nil && *opts.KeepStdinOpen {
+		return nil, errors.New("sandbox: background cannot be combined with KeepStdinOpen")
+	}
 	req := &godo.SandboxExecStartRequest{
 		Argv:           argv,
 		Workdir:        opts.Cwd,
 		EnvVars:        opts.EnvVars,
 		TimeoutSeconds: timeout,
 		KeepStdinOpen:  keepOpen,
+		KeepAlive:      opts.KeepAlive,
+		Background:     opts.Background,
 		Stdin:          opts.Stdin,
 	}
 	if opts.PTY != nil {
@@ -278,7 +297,8 @@ func (e *Exec) Start(ctx context.Context, argv []string, opts *ExecStartOptions)
 	}
 	wd.reset()
 	s := &ExecSession{client: e.client, sandboxID: e.sandboxID, stream: stream, wd: wd, caller: ctx, cancel: cancel}
-	if !keepOpen && req.PTY == nil {
+	waitStarted := keepOpen || req.PTY != nil || req.Background || req.KeepAlive
+	if !waitStarted {
 		return s, nil
 	}
 	// Read up to the started event. Keep any other event for the consumer.
@@ -307,6 +327,57 @@ func (e *Exec) Start(ctx context.Context, argv []string, opts *ExecStartOptions)
 	}
 }
 
+// List returns background execs and running keep-alive PTY execs.
+func (e *Exec) List(ctx context.Context) ([]godo.SandboxExecSession, error) {
+	out, _, err := e.client.API.Sandboxes.ListExecs(ctx, e.sandboxID)
+	if err != nil {
+		return nil, err
+	}
+	if out == nil {
+		return nil, nil
+	}
+	return out.Execs, nil
+}
+
+// Get returns one background or keep-alive exec by ID.
+func (e *Exec) Get(ctx context.Context, execID string) (*godo.SandboxExecSession, error) {
+	if execID == "" {
+		return nil, errors.New("sandbox: exec id is required")
+	}
+	out, _, err := e.client.API.Sandboxes.GetExec(ctx, e.sandboxID, execID)
+	return out, err
+}
+
+// Attach reconnects to a background or keep-alive exec and streams its events.
+func (e *Exec) Attach(ctx context.Context, execID string) (*ExecSession, error) {
+	if execID == "" {
+		return nil, errors.New("sandbox: exec id is required")
+	}
+	rctx, cancel := context.WithCancel(ctx)
+	stream, _, err := e.client.API.Sandboxes.StreamExec(rctx, e.sandboxID, execID)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	return &ExecSession{
+		client:    e.client,
+		sandboxID: e.sandboxID,
+		stream:    stream,
+		caller:    ctx,
+		cancel:    cancel,
+		ExecID:    execID,
+	}, nil
+}
+
+// Kill sends SIGKILL to a background or keep-alive exec.
+func (e *Exec) Kill(ctx context.Context, execID string) error {
+	if execID == "" {
+		return errors.New("sandbox: exec id is required")
+	}
+	_, err := e.client.API.Sandboxes.KillExec(ctx, e.sandboxID, execID)
+	return err
+}
+
 func validateExec(req *godo.SandboxExecStartRequest) error {
 	if len(req.Argv) == 0 && req.PTY == nil {
 		return errors.New("sandbox: argv must not be empty unless a PTY is requested")
@@ -321,6 +392,14 @@ func validateExec(req *godo.SandboxExecStartRequest) error {
 	}
 	if req.TimeoutSeconds < 0 {
 		return errors.New("sandbox: timeout must not be negative")
+	}
+	if req.Background {
+		if req.PTY != nil || req.KeepAlive || req.KeepStdinOpen || len(req.Stdin) > 0 {
+			return errors.New("sandbox: background cannot be combined with pty, keep_alive, keep_stdin_open or stdin")
+		}
+	}
+	if req.KeepAlive && req.PTY == nil {
+		return errors.New("sandbox: keep_alive requires a PTY")
 	}
 	if req.PTY != nil {
 		if err := checkTerminalSize(req.PTY.Rows, req.PTY.Cols, true); err != nil {
@@ -431,9 +510,11 @@ func toExecEvent(raw *godo.SandboxExecEvent) *ExecEvent {
 		return &ExecEvent{Type: EventStdout, Data: raw.Stdout, Text: string(raw.Stdout)}
 	case len(raw.Stderr) > 0:
 		return &ExecEvent{Type: EventStderr, Data: raw.Stderr, Text: string(raw.Stderr)}
+	case raw.Truncated != nil:
+		return &ExecEvent{Type: EventTruncated, DroppedBytes: raw.Truncated.DroppedBytes}
 	case raw.Exit != nil:
 		return &ExecEvent{Type: EventExit, ExitCode: raw.Exit.ExitCode, DurationMS: raw.Exit.DurationMS,
-			Status: raw.Exit.Status, Error: raw.Exit.Error}
+			Status: raw.Exit.Status, Error: raw.Exit.Error, TimedOut: raw.Exit.TimedOut}
 	}
 	return nil
 }

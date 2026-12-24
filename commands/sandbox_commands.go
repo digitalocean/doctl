@@ -40,6 +40,7 @@ func addSandboxCommandCmds(parent *Command) {
 			Aliases: []string{"commands", "cmd"},
 			Short:   "Manage the commands running in a sandbox",
 			Long: "The subcommands of `doctl sandbox command` start, list, attach to and stop background commands in a sandbox. " +
+				"**Deprecated:** prefer `doctl sandbox exec --background` and `doctl sandbox execs`. " +
 				"`run` starts a command and returns its process ID; the process keeps running. " +
 				"Use `list`, `attach` and `kill` to manage it. For a one-shot streamed command, use `doctl sandbox exec`. " +
 				"Add `--wait` to `run` to block until the command exits and print its buffered output instead.",

@@ -46,9 +46,18 @@ func addSandboxExecCmd(parent *Command) {
 	AddIntFlag(cmdExec, doctl.ArgSandboxTimeout, "", 0, "Kill the command after this many seconds. Zero means no timeout")
 	AddBoolFlag(cmdExec, doctl.ArgSandboxStdin, "", false, "Send this terminal's standard input to the command")
 	AddBoolFlag(cmdExec, doctl.ArgSandboxTTY, "", false, "Run the command on a pseudo-terminal and forward this terminal in raw mode. Implies --stdin")
+	AddBoolFlag(cmdExec, doctl.ArgSandboxBackground, "", false,
+		"Leave the command running after doctl returns; print its exec ID. Cannot be combined with --tty or --stdin. Manage with `doctl sandbox execs`")
 	cmdExec.Example = "The following example runs a shell command: doctl sandbox exec 01a0ef1a-d873-793d-ae6a-5dd6239be62a -- bash -lc 'echo hello'\n\n" +
 		"The following example pipes a file to a command: cat data.txt | doctl sandbox exec 01a0ef1a-d873-793d-ae6a-5dd6239be62a --stdin -- wc -l\n\n" +
-		"The following example opens an interactive shell: doctl sandbox exec 01a0ef1a-d873-793d-ae6a-5dd6239be62a --tty"
+		"The following example opens an interactive shell: doctl sandbox exec 01a0ef1a-d873-793d-ae6a-5dd6239be62a --tty\n\n" +
+		"The following example starts a background exec and prints its exec ID: doctl sandbox exec 01a0ef1a-d873-793d-ae6a-5dd6239be62a --background -- bash -lc 'make test'\n\n" +
+		"Then manage it with: doctl sandbox execs list 01a0ef1a-d873-793d-ae6a-5dd6239be62a\n" +
+		"doctl sandbox execs get 01a0ef1a-d873-793d-ae6a-5dd6239be62a <exec-id>\n" +
+		"doctl sandbox execs attach 01a0ef1a-d873-793d-ae6a-5dd6239be62a <exec-id>\n" +
+		"doctl sandbox execs kill 01a0ef1a-d873-793d-ae6a-5dd6239be62a <exec-id>"
+
+	addSandboxExecsCmds(parent)
 }
 
 // execEnv is how RunSandboxExec reaches the local terminal. Tests replace it.
@@ -93,12 +102,13 @@ func defaultExecEnv(stdout io.Writer) *execEnv {
 
 // sandboxExecOptions are the flags of `sandbox exec`.
 type sandboxExecOptions struct {
-	argv    []string
-	cwd     string
-	env     map[string]string
-	timeout int
-	stdin   bool
-	tty     bool
+	argv       []string
+	cwd        string
+	env        map[string]string
+	timeout    int
+	stdin      bool
+	tty        bool
+	background bool
 }
 
 // RunSandboxExec runs a command and streams its output.
@@ -127,6 +137,9 @@ func RunSandboxExec(c *CmdConfig) error {
 		return err
 	}
 	if opts.tty, err = c.Doit.GetBool(c.NS, doctl.ArgSandboxTTY); err != nil {
+		return err
+	}
+	if opts.background, err = c.Doit.GetBool(c.NS, doctl.ArgSandboxBackground); err != nil {
 		return err
 	}
 
@@ -161,13 +174,17 @@ func runSandboxExec(ctx context.Context, svc do.SandboxesService, id string, opt
 	if opts.tty && !env.isTerminal() {
 		return errors.New("--tty needs a terminal on stdin")
 	}
-	forward := opts.stdin || opts.tty
+	if opts.background && (opts.tty || opts.stdin) {
+		return errors.New("--background cannot be combined with --tty or --stdin")
+	}
+	forward := !opts.background && (opts.stdin || opts.tty)
 
 	req := &godo.SandboxExecStartRequest{
 		Argv:           opts.argv,
 		Workdir:        opts.cwd,
 		TimeoutSeconds: int64(opts.timeout),
 		KeepStdinOpen:  forward,
+		Background:     opts.background,
 	}
 	if len(opts.env) > 0 {
 		req.EnvVars = opts.env
@@ -187,6 +204,10 @@ func runSandboxExec(ctx context.Context, svc do.SandboxesService, id string, opt
 		return execTimeoutExit(env, err)
 	}
 	defer stream.Close()
+
+	if opts.background {
+		return runSandboxBackgroundExec(ctx, stream, env)
+	}
 
 	fwdCtx, cancelFwd := context.WithCancel(ctx)
 	defer cancelFwd()
@@ -245,6 +266,27 @@ func runSandboxExec(ctx context.Context, svc do.SandboxesService, id string, opt
 			if ev.Exit.ExitCode != 0 {
 				return &ExitCodeError{Code: int(ev.Exit.ExitCode)}
 			}
+			return nil
+		}
+	}
+}
+
+// runSandboxBackgroundExec reads until the started event, prints the exec ID,
+// then disconnects so the process keeps running.
+func runSandboxBackgroundExec(ctx context.Context, stream do.SandboxExecStream, env *execEnv) error {
+	for {
+		ev, err := stream.Next()
+		if err == io.EOF {
+			return errors.New("the exec stream ended before the process started")
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return errInterrupted
+			}
+			return execTimeoutExit(env, err)
+		}
+		if ev.Started != nil {
+			fmt.Fprintln(env.stdout, ev.Started.ExecID)
 			return nil
 		}
 	}

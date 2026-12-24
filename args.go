@@ -635,6 +635,9 @@ const (
 	// ArgSandboxTTY runs a sandbox command on a pseudo-terminal.
 	ArgSandboxTTY = "tty"
 
+	// ArgSandboxBackground leaves a sandbox exec running after the stream closes.
+	ArgSandboxBackground = "background"
+
 	// ArgSandboxTimeout kills a sandbox command after this many seconds.
 	ArgSandboxTimeout = "timeout"
 

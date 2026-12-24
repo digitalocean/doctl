@@ -2,10 +2,13 @@ package sandbox
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,6 +18,13 @@ import (
 // DefaultInsightsRegion is the Insights cell GetMetrics queries.
 // Guest hostmetrics for this fleet are stored in mem1.
 const DefaultInsightsRegion = "mem1"
+
+// InsightsUnavailableMsg is returned when Insights answers with a non-JSON
+// body (typical of the sandbox preview host). Point the client at
+// https://api.digitalocean.com with insights:read or monitoring:read.
+const InsightsUnavailableMsg = "host metrics require the Insights API on https://api.digitalocean.com " +
+	"(token scopes insights:read or monitoring:read); " +
+	"this API URL returned a non-JSON Insights response"
 
 // Metric is one E2B-shaped sandbox metrics sample.
 type Metric struct {
@@ -42,8 +52,10 @@ type GetMetricsParams struct {
 }
 
 // GetMetrics returns E2B-shaped host metrics for this sandbox from Insights
-// PromQL. The token needs insights:read or monitoring:read. An empty window
-// returns an empty slice.
+// PromQL. The token needs insights:read or monitoring:read. Insights is served
+// on https://api.digitalocean.com; a non-JSON answer from another API URL
+// (such as the sandbox preview host) is returned as an error containing
+// InsightsUnavailableMsg. An empty window returns an empty slice.
 //
 // Also available as Client.GetMetrics(ctx, sandboxID, params) without fetching
 // the sandbox first (same dual shape as Pause/Kill).
@@ -104,7 +116,7 @@ func (c *Client) GetMetrics(ctx context.Context, sandboxID string, params GetMet
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
-				errs[i] = fmt.Errorf("%s: %w", nq.key, err)
+				errs[i] = fmt.Errorf("%s: %w", nq.key, wrapInsightsErr(err))
 				return
 			}
 			results[nq.key] = out
@@ -118,6 +130,38 @@ func (c *Client) GetMetrics(ctx context.Context, sandboxID string, params GetMet
 	}
 
 	return assembleMetrics(results), nil
+}
+
+// wrapInsightsErr rewrites HTML / JSON-decode Insights failures into
+// InsightsUnavailableMsg while leaving other API errors unchanged.
+func wrapInsightsErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	if insightsResponseNotJSON(err) {
+		return fmt.Errorf("%s: %w", InsightsUnavailableMsg, err)
+	}
+	return err
+}
+
+func insightsResponseNotJSON(err error) bool {
+	var syn *json.SyntaxError
+	if errors.As(err, &syn) {
+		return true
+	}
+	var er *godo.ErrorResponse
+	if !errors.As(err, &er) {
+		return false
+	}
+	msg := strings.TrimSpace(er.Message)
+	if msg == "" {
+		return false
+	}
+	lower := strings.ToLower(msg)
+	return strings.HasPrefix(msg, "<!") ||
+		strings.HasPrefix(msg, "<html") ||
+		strings.Contains(lower, "<!doctype") ||
+		strings.Contains(lower, "<html")
 }
 
 func formatPromTime(t time.Time) string {

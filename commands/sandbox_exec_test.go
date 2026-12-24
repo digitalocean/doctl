@@ -59,6 +59,28 @@ func execStarted(id string) *godo.SandboxExecEvent {
 	return &godo.SandboxExecEvent{Started: &godo.SandboxExecStarted{ExecID: id}}
 }
 
+func TestSandboxExecBackgroundPrintsExecID(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		var out bytes.Buffer
+		config.Out = &out
+		config.Args = []string{testSandboxID, "bash", "-lc", "make test"}
+		config.Doit.Set(config.NS, doctl.ArgSandboxBackground, true)
+
+		stream := &fakeExecStream{events: []*godo.SandboxExecEvent{
+			execStarted("ex-bg"),
+			execOut("should not print"),
+		}}
+		tm.sandboxes.EXPECT().StartExec(gomock.Any(), testSandboxID, &godo.SandboxExecStartRequest{
+			Argv:       []string{"bash", "-lc", "make test"},
+			Background: true,
+		}).Return(stream, nil)
+
+		require.NoError(t, RunSandboxExec(config))
+		assert.Equal(t, "ex-bg\n", out.String())
+		assert.True(t, stream.closed)
+	})
+}
+
 func TestSandboxExecStreamsOutputAndReportsSuccess(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		var out bytes.Buffer

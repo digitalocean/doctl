@@ -87,10 +87,11 @@ type Result struct {
 type EventType string
 
 const (
-	EventStarted EventType = "started"
-	EventStdout  EventType = "stdout"
-	EventStderr  EventType = "stderr"
-	EventExit    EventType = "exit"
+	EventStarted   EventType = "started"
+	EventStdout    EventType = "stdout"
+	EventStderr    EventType = "stderr"
+	EventTruncated EventType = "truncated"
+	EventExit      EventType = "exit"
 )
 
 // Event is one event of a command's output.
