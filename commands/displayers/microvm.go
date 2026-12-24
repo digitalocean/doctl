@@ -56,6 +56,8 @@ func (m *MicroVM) ColMap() map[string]string {
 		"Egress":        "Egress",
 		"ForkID":        "Fork ID",
 		"ForkedFrom":    "Forked From",
+		"Privileged":    "Privileged",
+		"ImageMounts":   "Image Mounts",
 	}
 }
 
@@ -79,6 +81,8 @@ func (m *MicroVM) KV() []map[string]any {
 			"Egress":        formatMicroVMEgress(md.EgressPolicy),
 			"ForkID":        md.ForkID,
 			"ForkedFrom":    md.ForkedFrom,
+			"Privileged":    md.Privileged,
+			"ImageMounts":   formatMicroVMImageMounts(md.ImageMounts),
 		})
 	}
 	return out
@@ -350,6 +354,17 @@ func formatAccountLimits(l *godo.MicroVMAccountLimits) string {
 	}
 	return fmt.Sprintf("running=%d total=%d mem=%d disk=%d idle=%ds",
 		l.MaxConcurrentRunning, l.MaxTotalCount, l.MaxMemoryBytes, l.MaxDiskBytes, l.MaxIdleTimeoutSeconds)
+}
+
+func formatMicroVMImageMounts(mounts []godo.MicroVMImageMount) string {
+	if len(mounts) == 0 {
+		return ""
+	}
+	parts := make([]string, len(mounts))
+	for i, m := range mounts {
+		parts[i] = m.Target + "=" + m.OCIRef
+	}
+	return strings.Join(parts, "; ")
 }
 
 func formatMicroVMSource(src *godo.MicroVMSource) string {

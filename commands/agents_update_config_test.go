@@ -377,3 +377,77 @@ func TestUpdatingStatusDisplay(t *testing.T) {
 func contextWithTimeoutForTest(d time.Duration) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), d)
 }
+
+func effortPtr(s string) *string { return &s }
+
+func TestRunAgentsUpdate_EffortSendsTheSettingAndWaits(t *testing.T) {
+	old := sessionReadyPollInterval
+	sessionReadyPollInterval = time.Millisecond
+	defer func() { sessionReadyPollInterval = old }()
+
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		changes := &godo.HostedAgentSessionConfigChanges{}
+		applying := &godo.HostedAgentSessionConfigUpdate{UpdateID: "u1", State: godo.HostedAgentSessionConfigUpdateStateApplying, Changes: changes}
+		applied := &godo.HostedAgentSessionConfigUpdate{UpdateID: "u1", State: godo.HostedAgentSessionConfigUpdateStateApplied, Changes: changes}
+
+		tm.hostedAgents.EXPECT().
+			UpdateSessionConfig(updateConfigSessionID, &godo.HostedAgentSessionConfigUpdateRequest{ReasoningEffort: effortPtr("high")}).
+			Return(&godo.HostedAgentSessionConfigUpdateResponse{
+				Session: updateSession(godo.HostedAgentSessionStatusUpdating, applying),
+				Outcome: godo.HostedAgentSessionConfigUpdateOutcomeAccepted,
+			}, nil)
+		tm.hostedAgents.EXPECT().GetSession(updateConfigSessionID).
+			Return(&do.HostedAgentSession{HostedAgentSession: updateSession(godo.HostedAgentSessionStatusReady, applied)}, nil)
+
+		var buf bytes.Buffer
+		config.Out = &buf
+		config.Args = []string{updateConfigSessionID}
+		config.Doit.Set(config.NS, doctl.ArgAgentEffort, "HIGH")
+
+		require.NoError(t, RunAgentsUpdate(config))
+		assert.Contains(t, buf.String(), "updated")
+	})
+}
+
+func TestRunAgentsUpdate_EffortDefaultClearsIt(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		tm.hostedAgents.EXPECT().
+			UpdateSessionConfig(updateConfigSessionID, &godo.HostedAgentSessionConfigUpdateRequest{ReasoningEffort: effortPtr("")}).
+			Return(&godo.HostedAgentSessionConfigUpdateResponse{
+				Session: updateSession(godo.HostedAgentSessionStatusReady, nil),
+				Outcome: godo.HostedAgentSessionConfigUpdateOutcomeUnchanged,
+			}, nil)
+
+		var buf bytes.Buffer
+		config.Out = &buf
+		config.Args = []string{updateConfigSessionID}
+		config.Doit.Set(config.NS, doctl.ArgAgentEffort, "default")
+
+		require.NoError(t, RunAgentsUpdate(config))
+		assert.Contains(t, buf.String(), "nothing to change")
+	})
+}
+
+func TestRunAgentsUpdate_EffortRefusesALevelItDoesNotKnowBeforeTheCall(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Args = []string{updateConfigSessionID}
+		config.Doit.Set(config.NS, doctl.ArgAgentEffort, "turbo")
+
+		// No UpdateSessionConfig expectation: the call is never made.
+		err := RunAgentsUpdate(config)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "must be one of low, medium, high, xhigh, max")
+	})
+}
+
+func TestRunAgentsUpdate_EffortCannotBeCombinedWithOtherSettings(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Args = []string{updateConfigSessionID}
+		config.Doit.Set(config.NS, doctl.ArgAgentEffort, "high")
+		config.Doit.Set(config.NS, doctl.ArgAgentName, "renamed")
+
+		err := RunAgentsUpdate(config)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "cannot be combined")
+	})
+}

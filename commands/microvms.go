@@ -124,6 +124,14 @@ func MicroVM() *Command {
 	AddStringArrayFlag(cmdMicroVMCreate, "command", "", []string{},
 		"Replace the image CMD, the arguments passed to the entrypoint, one argv element per flag. Commas are kept. "+
 			"Only valid with `--oci-ref`; fixed at create. Not for secrets: use `--env`.")
+	AddBoolFlag(cmdMicroVMCreate, "privileged", "", false,
+		"Whether the workload runs under the privileged profile, which an image that runs its own container engine (Docker) needs. "+
+			"Omit to use your team's default (privileged when Docker workloads are enabled for the team). "+
+			"Pass `--privileged=false` to create an unprivileged MicroVM on such a team. Only valid with `--oci-ref`; fixed at create.")
+	AddStringArrayFlag(cmdMicroVMCreate, "image-mount", "", []string{},
+		"Mount a read-only OCI image into the workload before start, as `oci_ref=<ref>,target=<absolute-path>`. Repeatable, at most two. Commas in the value are kept. "+
+			"The image is public, or in your team's DigitalOcean Container Registry. Only valid with `--oci-ref`; a checkpoint restore keeps the origin's mounts. "+
+			"Requires the `image_mounts` feature (`doctl compute microvm options`). When an egress policy is set, the registries needed to pull these images are allowed automatically.")
 
 	cmdMicroVMUpdate := CmdBuilder(cmd, RunMicroVMUpdate, "update <microvm-id>",
 		"Update a MicroVM's name, tags, or auto-pause idle timeout",
@@ -535,6 +543,20 @@ func RunMicroVMCreate(c *CmdConfig) error {
 	if ociRef == "" && (len(entrypoint) > 0 || len(command) > 0) {
 		return fmt.Errorf("--entrypoint and --command are only valid with --oci-ref; a checkpoint restore keeps the origin's")
 	}
+	privileged, err := c.Doit.GetBoolPtr(c.NS, "privileged")
+	if err != nil {
+		return err
+	}
+	if ociRef == "" && privileged != nil {
+		return fmt.Errorf("--privileged is only valid with --oci-ref; a checkpoint decides the profile itself")
+	}
+	imageMountsRaw, err := getInsightsStringArray(c, "image-mount")
+	if err != nil {
+		return err
+	}
+	if ociRef == "" && len(imageMountsRaw) > 0 {
+		return fmt.Errorf("--image-mount is only valid with --oci-ref; a checkpoint restore keeps the origin's mounts")
+	}
 
 	req := &godo.MicroVMCreateRequest{Name: name}
 	if len(entrypoint) > 0 {
@@ -542,6 +564,13 @@ func RunMicroVMCreate(c *CmdConfig) error {
 	}
 	if len(command) > 0 {
 		req.Command = command
+	}
+	if len(imageMountsRaw) > 0 {
+		mounts, err := parseImageMounts(imageMountsRaw)
+		if err != nil {
+			return err
+		}
+		req.ImageMounts = mounts
 	}
 	if ociRef != "" {
 		if region == "" {
@@ -629,6 +658,11 @@ func RunMicroVMCreate(c *CmdConfig) error {
 	// default URL is created). --ingress=false opts out.
 	if ingress != nil {
 		req.Ingress = ingress
+	}
+	// Omit privileged unless the caller set it: nil takes the team's default,
+	// and an explicit false is how a team with Docker workloads opts out.
+	if privileged != nil {
+		req.Privileged = privileged
 	}
 
 	md, err := c.MicroVMs().Create(req)
@@ -1431,6 +1465,55 @@ func terminalSize() *terminal.TerminalSize {
 		return nil
 	}
 	return &terminal.TerminalSize{Width: w, Height: h}
+}
+
+// parseImageMounts turns repeatable --image-mount values into create-time
+// mounts. Each value is oci_ref=<ref>,target=<absolute-path>, in either order.
+func parseImageMounts(raw []string) ([]godo.MicroVMImageMount, error) {
+	if len(raw) > 2 {
+		return nil, fmt.Errorf("at most 2 --image-mount values are allowed")
+	}
+	out := make([]godo.MicroVMImageMount, 0, len(raw))
+	for _, item := range raw {
+		mount, err := parseImageMount(item)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, mount)
+	}
+	return out, nil
+}
+
+func parseImageMount(raw string) (godo.MicroVMImageMount, error) {
+	s := strings.TrimSpace(raw)
+	ociRef, target, ok := splitImageMount(s)
+	if !ok || ociRef == "" || target == "" || !strings.HasPrefix(target, "/") || target == "/" {
+		return godo.MicroVMImageMount{}, fmt.Errorf("invalid --image-mount %q: expected oci_ref=<ref>,target=<absolute-path>", raw)
+	}
+	return godo.MicroVMImageMount{OCIRef: ociRef, Target: target}, nil
+}
+
+// splitImageMount accepts oci_ref then target, or target then oci_ref. The
+// separator is the comma before the second key, so a ref may contain commas.
+func splitImageMount(s string) (ociRef, target string, ok bool) {
+	switch {
+	case strings.HasPrefix(s, "oci_ref="):
+		rest := strings.TrimPrefix(s, "oci_ref=")
+		idx := strings.LastIndex(rest, ",target=")
+		if idx < 0 {
+			return "", "", false
+		}
+		return rest[:idx], rest[idx+len(",target="):], true
+	case strings.HasPrefix(s, "target="):
+		rest := strings.TrimPrefix(s, "target=")
+		idx := strings.LastIndex(rest, ",oci_ref=")
+		if idx < 0 {
+			return "", "", false
+		}
+		return rest[idx+len(",oci_ref="):], rest[:idx], true
+	default:
+		return "", "", false
+	}
 }
 
 // parseEnvPairs turns "KEY=VALUE" pairs into a map, returning an error on

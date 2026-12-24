@@ -1213,8 +1213,17 @@ type HostedAgentWorkspaceTransferCancelResponse struct {
 // resume_on_topoff. In secrets, {source: oauth, provider, actor} switches an
 // OAuth secret that was created with actor to another connection of the same
 // provider.
+//
+// ReasoningEffort changes the session's reasoning effort instead of its
+// manifest. It travels alone: a request holds ManifestYAML or ReasoningEffort,
+// not both. A nil pointer leaves the field out of the body; a pointer to an
+// empty string clears the effort, so the agent runs its own default.
 type HostedAgentSessionConfigUpdateRequest struct {
-	ManifestYAML string `json:"manifest_yaml"`
+	ManifestYAML string `json:"manifest_yaml,omitempty"`
+	// ReasoningEffort is one of none, minimal, low, medium, high, xhigh or
+	// max, in lower case. The server applies it to the running agent as a live
+	// update, so the response is a config update's. Only some agents take it.
+	ReasoningEffort *string `json:"reasoning_effort,omitempty"`
 }
 
 // HostedAgentSessionConfigUpdateOutcome is the outcome of a config update request.
@@ -1617,8 +1626,11 @@ func (s *HostedAgentsServiceOp) UpdateSessionConfig(ctx context.Context, session
 	if sessionID == "" {
 		return nil, nil, errors.New("hosted agents: session id is required")
 	}
-	if update == nil || update.ManifestYAML == "" {
-		return nil, nil, errors.New("hosted agents: manifest yaml is required")
+	if update == nil || (update.ManifestYAML == "" && update.ReasoningEffort == nil) {
+		return nil, nil, errors.New("hosted agents: manifest yaml or reasoning effort is required")
+	}
+	if update.ManifestYAML != "" && update.ReasoningEffort != nil {
+		return nil, nil, errors.New("hosted agents: manifest yaml and reasoning effort cannot be combined")
 	}
 	path := fmt.Sprintf(hostedAgentSessionByIDPath, url.PathEscape(sessionID))
 	req, err := s.client.NewRequest(ctx, http.MethodPatch, path, update)

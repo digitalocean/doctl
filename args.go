@@ -255,6 +255,8 @@ const (
 	ArgSnapshotDesc = "snapshot-desc"
 	// ArgResourceType is the resource type for snapshot.
 	ArgResourceType = "resource"
+	// ArgResources is a list of resource names to filter by.
+	ArgResources = "resources"
 	// ArgBackups is an enable backups argument.
 	ArgBackups = "enable-backups"
 	// ArgDropletBackupPolicyPlan sets a frequency plan for backups.
@@ -1207,6 +1209,10 @@ const (
 	// team's prepayment balance is topped off after a low-balance pause. Set at
 	// create, or changed later on an existing session with `agents update`.
 	ArgAgentResumeOnTopoff = "resume-on-topoff"
+
+	// ArgAgentEffort sets the reasoning effort of a running session (`update
+	// --effort`).
+	ArgAgentEffort = "effort"
 
 	// ArgAgentWorkspace names the persistent workspace a new session attaches.
 	// Per-session: never part of an agents.yaml manifest.

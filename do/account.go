@@ -30,10 +30,19 @@ type RateLimit struct {
 	*godo.Rate
 }
 
+// ResourceLimit is a wrapper for godo.ResourceLimit.
+type ResourceLimit struct {
+	*godo.ResourceLimit
+}
+
+// ResourceLimits is a slice of ResourceLimit.
+type ResourceLimits []ResourceLimit
+
 // AccountService is an interface for interacting with DigitalOcean's account api.
 type AccountService interface {
 	Get() (*Account, error)
 	RateLimit() (*RateLimit, error)
+	ResourceLimits(resources []string) (ResourceLimits, error)
 }
 
 type accountService struct {
@@ -69,4 +78,40 @@ func (as *accountService) RateLimit() (*RateLimit, error) {
 
 	rateLimit := &RateLimit{Rate: &resp.Rate}
 	return rateLimit, nil
+}
+
+func (as *accountService) ResourceLimits(resources []string) (ResourceLimits, error) {
+	f := func(opt *godo.ListOptions) ([]any, *godo.Response, error) {
+		listOpt := &godo.ResourceLimitsListOptions{
+			Resources: resources,
+		}
+		if opt != nil {
+			listOpt.ListOptions = *opt
+		}
+
+		list, resp, err := as.client.Account.ResourceLimits(context.TODO(), listOpt)
+		if err != nil {
+			return nil, nil, err
+		}
+
+		si := make([]any, len(list))
+		for i := range list {
+			si[i] = list[i]
+		}
+
+		return si, resp, nil
+	}
+
+	si, err := PaginateResp(f)
+	if err != nil {
+		return nil, err
+	}
+
+	list := make(ResourceLimits, len(si))
+	for i := range si {
+		rl := si[i].(godo.ResourceLimit)
+		list[i] = ResourceLimit{ResourceLimit: &rl}
+	}
+
+	return list, nil
 }

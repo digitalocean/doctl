@@ -430,6 +430,43 @@ func TestMicroVMCreate_noIngress(t *testing.T) {
 	})
 }
 
+// --privileged=false must reach the API as an explicit false: omitting it
+// would create a privileged MicroVM on a team with Docker workloads.
+func TestMicroVMCreate_privilegedFalse(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		privileged := false
+		expected := &godo.MicroVMCreateRequest{
+			Name:       "sammy-microvm",
+			Region:     "nyc1",
+			Size:       &godo.MicroVMSizeRequest{CPU: 2, Memory: 4096},
+			Source:     &godo.MicroVMSource{OCIRef: "docker.io/library/nginx:1.27"},
+			Privileged: &privileged,
+		}
+		tm.microVMs.EXPECT().Create(expected).Return(&testMicroVM, nil)
+
+		config.Args = append(config.Args, "sammy-microvm")
+		config.Doit.Set(config.NS, doctl.ArgRegionSlug, "nyc1")
+		config.Doit.Set(config.NS, "cpu", 2)
+		config.Doit.Set(config.NS, "memory", 4096)
+		config.Doit.Set(config.NS, "oci-ref", "docker.io/library/nginx:1.27")
+		config.Doit.Set(config.NS, "privileged", false)
+
+		err := RunMicroVMCreate(config)
+		require.NoError(t, err)
+	})
+}
+
+func TestMicroVMCreate_privilegedNeedsOCIRef(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Args = append(config.Args, "sammy-microvm")
+		config.Doit.Set(config.NS, "checkpoint-id", "01a0ed98-0a74-75dd-a625-e4856adbc298")
+		config.Doit.Set(config.NS, "privileged", false)
+
+		err := RunMicroVMCreate(config)
+		require.ErrorContains(t, err, "--privileged is only valid with --oci-ref")
+	})
+}
+
 func TestMicroVMCreate_entrypointCommand(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		expected := &godo.MicroVMCreateRequest{
@@ -453,6 +490,70 @@ func TestMicroVMCreate_entrypointCommand(t *testing.T) {
 		err := RunMicroVMCreate(config)
 		require.NoError(t, err)
 	})
+}
+
+func TestMicroVMCreate_imageMounts(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		expected := &godo.MicroVMCreateRequest{
+			Name:   "sammy-microvm",
+			Region: "nyc1",
+			Size:   &godo.MicroVMSizeRequest{CPU: 2, Memory: 4096},
+			Source: &godo.MicroVMSource{OCIRef: "docker.io/library/busybox:1.36"},
+			ImageMounts: []godo.MicroVMImageMount{
+				{OCIRef: "registry.digitalocean.com/hedra/supervisor:1.4", Target: "/opt/supervisor"},
+				{OCIRef: "docker.io/library/busybox:1.36", Target: "/opt/tools"},
+			},
+		}
+		tm.microVMs.EXPECT().Create(expected).Return(&testMicroVM, nil)
+
+		config.Args = append(config.Args, "sammy-microvm")
+		config.Doit.Set(config.NS, doctl.ArgRegionSlug, "nyc1")
+		config.Doit.Set(config.NS, "cpu", 2)
+		config.Doit.Set(config.NS, "memory", 4096)
+		config.Doit.Set(config.NS, "oci-ref", "docker.io/library/busybox:1.36")
+		config.Doit.Set(config.NS, "image-mount", []string{
+			"oci_ref=registry.digitalocean.com/hedra/supervisor:1.4,target=/opt/supervisor",
+			"target=/opt/tools,oci_ref=docker.io/library/busybox:1.36",
+		})
+
+		err := RunMicroVMCreate(config)
+		require.NoError(t, err)
+	})
+}
+
+func TestMicroVMCreate_imageMountWithCheckpoint(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		config.Args = append(config.Args, "sammy-clone")
+		config.Doit.Set(config.NS, "checkpoint-id", testMicroVMCheckpoint.ID)
+		config.Doit.Set(config.NS, "image-mount", []string{"oci_ref=busybox:1.36,target=/opt/tools"})
+
+		err := RunMicroVMCreate(config)
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "--image-mount is only valid with --oci-ref")
+	})
+}
+
+func TestParseImageMounts(t *testing.T) {
+	got, err := parseImageMounts([]string{
+		"oci_ref=registry.digitalocean.com/hedra/supervisor:1.4,target=/opt/supervisor",
+	})
+	require.NoError(t, err)
+	require.Equal(t, []godo.MicroVMImageMount{
+		{OCIRef: "registry.digitalocean.com/hedra/supervisor:1.4", Target: "/opt/supervisor"},
+	}, got)
+
+	_, err = parseImageMounts([]string{
+		"oci_ref=busybox:1.36,target=/opt/a",
+		"oci_ref=busybox:1.36,target=/opt/b",
+		"oci_ref=busybox:1.36,target=/opt/c",
+	})
+	require.ErrorContains(t, err, "at most 2")
+
+	_, err = parseImageMounts([]string{"oci_ref=busybox:1.36,target=opt/tools"})
+	require.ErrorContains(t, err, "absolute-path")
+
+	_, err = parseImageMounts([]string{"supervisor:1.4"})
+	require.ErrorContains(t, err, "oci_ref=<ref>,target=<absolute-path>")
 }
 
 func TestMicroVMCreate_commandWithCheckpoint(t *testing.T) {
