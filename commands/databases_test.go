@@ -489,6 +489,8 @@ func TestDatabasesList(t *testing.T) {
 	})
 }
 
+const testDBSubnetUUID = "aa45afe5-4d2f-4193-b9d2-fc439b73f057"
+
 func TestDatabasesCreate(t *testing.T) {
 	r := &godo.DatabaseCreateRequest{
 		Name:               testDBCluster.Name,
@@ -498,6 +500,7 @@ func TestDatabasesCreate(t *testing.T) {
 		NumNodes:           testDBCluster.NumNodes,
 		SizeSlug:           testDBCluster.SizeSlug,
 		PrivateNetworkUUID: testDBCluster.PrivateNetworkUUID,
+		SubnetUUID:         testDBSubnetUUID,
 		Tags:               testDBCluster.Tags,
 		StorageSizeMib:     testDBCluster.StorageSizeMib,
 	}
@@ -513,6 +516,7 @@ func TestDatabasesCreate(t *testing.T) {
 		config.Doit.Set(config.NS, doctl.ArgDatabaseEngine, testDBCluster.EngineSlug)
 		config.Doit.Set(config.NS, doctl.ArgDatabaseNumNodes, testDBCluster.NumNodes)
 		config.Doit.Set(config.NS, doctl.ArgPrivateNetworkUUID, testDBCluster.PrivateNetworkUUID)
+		config.Doit.Set(config.NS, doctl.ArgSubnetUUID, testDBSubnetUUID)
 		config.Doit.Set(config.NS, doctl.ArgTag, testDBCluster.Tags)
 		config.Doit.Set(config.NS, doctl.ArgDatabaseStorageSizeMib, testDBCluster.StorageSizeMib)
 
@@ -1862,6 +1866,7 @@ func TestDatabaseReplicaCreate(t *testing.T) {
 		Region:             testDBReplica.Region,
 		Size:               testDBCluster.SizeSlug,
 		PrivateNetworkUUID: testDBCluster.PrivateNetworkUUID,
+		SubnetUUID:         testDBSubnetUUID,
 	}
 
 	// Successful call
@@ -1872,6 +1877,7 @@ func TestDatabaseReplicaCreate(t *testing.T) {
 		config.Doit.Set(config.NS, doctl.ArgRegionSlug, testDBReplica.Region)
 		config.Doit.Set(config.NS, doctl.ArgSizeSlug, testDBCluster.SizeSlug)
 		config.Doit.Set(config.NS, doctl.ArgPrivateNetworkUUID, testDBCluster.PrivateNetworkUUID)
+		config.Doit.Set(config.NS, doctl.ArgSubnetUUID, testDBSubnetUUID)
 
 		err := RunDatabaseReplicaCreate(config)
 		assert.NoError(t, err)
