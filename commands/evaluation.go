@@ -26,7 +26,8 @@ func Evaluation() *Command {
 			Long: `The subcommands of ` + "`" + `doctl evaluation` + "`" + ` manage GenAI model evaluations and agent simulations.
 
 Model evaluations score candidate models against datasets with an LLM judge.
-Simulations run multi-turn scenario sets against agents and inspect episodes.`,
+Simulations run multi-turn scenario sets against agents and inspect episodes.
+Simulated users define reusable personas and simulator models for those runs.`,
 			GroupID: manageResourcesGroup,
 		},
 	}
@@ -40,6 +41,7 @@ Simulations run multi-turn scenario sets against agents and inspect episodes.`,
 	cmd.AddCommand(ScenarioSetCmd())
 	cmd.AddCommand(ScenarioLibraryCmd())
 	cmd.AddCommand(SimulationRunCmd())
+	cmd.AddCommand(UserCmd())
 
 	return cmd
 }

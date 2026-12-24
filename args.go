@@ -1281,6 +1281,12 @@ const (
 	// ArgSimulationUserSimulatorModelUUID is the model that simulates the user.
 	ArgSimulationUserSimulatorModelUUID = "user-simulator-model-uuid"
 
+	// ArgSimulatedUserPersona is the persona text of a simulated user.
+	ArgSimulatedUserPersona = "persona"
+
+	// ArgSimulatedUserSimulatorModelUUID is the model that plays a simulated user.
+	ArgSimulatedUserSimulatorModelUUID = "simulator-model-uuid"
+
 	// ArgSimulationJudgeModelUUID is the model that judges each episode.
 	ArgSimulationJudgeModelUUID = "judge-model-uuid"
 
