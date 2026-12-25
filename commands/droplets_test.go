@@ -15,6 +15,7 @@ package commands
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"strconv"
 	"testing"
@@ -115,6 +116,46 @@ func TestDropletCreate(t *testing.T) {
 
 		err := RunDropletCreate(config)
 		assert.NoError(t, err)
+	})
+}
+
+func TestDropletCreatePartialFailureShowsSuccesses(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		base := godo.DropletCreateRequest{
+			Region:            "ams3",
+			Size:              "gpu-h100x1-80gb",
+			Image:             godo.DropletCreateImage{Slug: "image"},
+			SSHKeys:           []godo.DropletCreateSSHKey{},
+			Backups:           false,
+			IPv6:              false,
+			PrivateNetworking: false,
+		}
+
+		failReq := base
+		failReq.Name = "research-h100-1"
+		okReq := base
+		okReq.Name = "research-h100-2"
+
+		created := *testDroplet.Droplet
+		created.ID = 623640220
+		created.Name = "research-h100-2"
+
+		tm.droplets.EXPECT().Create(&failReq).Return(nil, errors.New("creating this/these droplet(s) will exceed your GPU limit"))
+		tm.droplets.EXPECT().Create(&okReq).Return(&do.Droplet{Droplet: &created}, nil)
+
+		var out bytes.Buffer
+		config.Out = &out
+		config.Args = append(config.Args, "research-h100-1", "research-h100-2")
+		config.Doit.Set(config.NS, doctl.ArgRegionSlug, "ams3")
+		config.Doit.Set(config.NS, doctl.ArgSizeSlug, "gpu-h100x1-80gb")
+		config.Doit.Set(config.NS, doctl.ArgImage, "image")
+
+		err := RunDropletCreate(config)
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), "research-h100-1")
+		assert.Contains(t, err.Error(), "GPU limit")
+		assert.Contains(t, out.String(), "623640220")
+		assert.Contains(t, out.String(), "research-h100-2")
 	})
 }
 

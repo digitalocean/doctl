@@ -14,6 +14,7 @@ limitations under the License.
 package commands
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -383,7 +384,7 @@ func RunDropletCreate(c *CmdConfig) error {
 
 			d, err := ds.Create(dcr)
 			if err != nil {
-				errs <- err
+				errs <- fmt.Errorf("creating droplet %q: %w", name, err)
 				return
 			}
 
@@ -394,10 +395,9 @@ func RunDropletCreate(c *CmdConfig) error {
 	wg.Wait()
 	close(errs)
 
+	var createErr error
 	for err := range errs {
-		if err != nil {
-			return err
-		}
+		createErr = errors.Join(createErr, err)
 	}
 
 	createdList := make(do.Droplets, 0, len(created))
@@ -433,8 +433,20 @@ func RunDropletCreate(c *CmdConfig) error {
 				return err
 			}
 
-			return waitErr
+			return errors.Join(createErr, waitErr)
 		}
+	}
+
+	// Partial create failures still leave sibling Droplets running and billed.
+	// Show them before returning so their IDs are not lost behind the error
+	// (same idea as the wait-timeout path above).
+	if createErr != nil {
+		if len(createdList) > 0 {
+			if err := c.Display(&displayers.Droplet{Droplets: createdList}); err != nil {
+				return err
+			}
+		}
+		return createErr
 	}
 
 	return c.Display(&displayers.Droplet{Droplets: createdList})
