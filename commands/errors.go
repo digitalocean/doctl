@@ -365,8 +365,6 @@ func checkErr(err error) {
 		return
 	}
 
-	se := resolveStructured(err)
-
 	switch outputFormat() {
 	default:
 		env := uiEnv()
@@ -387,17 +385,22 @@ func checkErr(err error) {
 		// validation. Plain Error() text (no ANSI) goes in detail; title,
 		// reason, status, request_id and next_step are additive and omitted
 		// when empty.
-		payload := outputErrors{
-			Errors: []outputError{
-				{
-					Detail:    err.Error(),
-					Title:     se.Title(),
-					Reason:    se.Reason(),
-					Status:    se.Status(),
-					RequestID: se.RequestID(),
-					NextStep:  se.NextStep(),
-				},
-			},
+		//
+		// errors.Join (and anything else that Unwraps to []error) becomes one
+		// envelope entry per leaf failure. Rendering only the first leaf left
+		// sibling create/project/wait failures invisible in --output json the
+		// same way the text path used to.
+		payload := outputErrors{Errors: make([]outputError, 0, 1)}
+		for _, e := range flattenErrors(err) {
+			se := resolveStructured(e)
+			payload.Errors = append(payload.Errors, outputError{
+				Detail:    e.Error(),
+				Title:     se.Title(),
+				Reason:    se.Reason(),
+				Status:    se.Status(),
+				RequestID: se.RequestID(),
+				NextStep:  se.NextStep(),
+			})
 		}
 
 		b, _ := json.Marshal(payload)
@@ -407,10 +410,56 @@ func checkErr(err error) {
 	errAction()
 }
 
+// flattenErrors expands errors.Join (Unwrap []error) into leaf failures so
+// each one can be rendered. A plain error is returned as a single-element
+// slice. Nil leaves are dropped.
+func flattenErrors(err error) []error {
+	if err == nil {
+		return nil
+	}
+
+	type multi interface{ Unwrap() []error }
+	if m, ok := err.(multi); ok {
+		var out []error
+		for _, e := range m.Unwrap() {
+			out = append(out, flattenErrors(e)...)
+		}
+		if len(out) == 0 {
+			return nil
+		}
+		return out
+	}
+
+	return []error{err}
+}
+
 // formatStructuredError renders err in the shared Title/Reason/status/request/
 // next-step shape checkErr uses for text output. Agent and generic failures
 // both go through here so hosted-agent copy does not keep a parallel card.
+//
+// Joined errors (errors.Join) are each rendered as their own block: the
+// structured path otherwise resolves only the first API error via errors.As,
+// which hid sibling failures from multi-droplet creates.
 func formatStructuredError(env ui.Env, err error) string {
+	errs := flattenErrors(err)
+	if len(errs) == 0 {
+		return formatOneStructuredError(env, err)
+	}
+	if len(errs) == 1 {
+		return formatOneStructuredError(env, errs[0])
+	}
+
+	var b strings.Builder
+	for i, e := range errs {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(formatOneStructuredError(env, e))
+	}
+	return b.String()
+}
+
+func formatOneStructuredError(env ui.Env, err error) string {
 	se := resolveStructured(err)
 	style := ui.NewStyle(env)
 

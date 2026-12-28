@@ -260,6 +260,56 @@ func Test_checkErr(t *testing.T) {
 	})
 }
 
+// errors.Join used to feed checkErr a single structured view that only
+// surfaced the first API error (errors.As). Multi-droplet creates need every
+// sibling failure to stay visible in text mode.
+func Test_formatStructuredError_JoinedErrors(t *testing.T) {
+	err := errors.Join(
+		fmt.Errorf("creating droplet %q: %w", "bad1", apiErr(http.StatusUnprocessableEntity, 0, "creating this/these droplet(s) will exceed your GPU limit")),
+		fmt.Errorf("creating droplet %q: %w", "bad2", apiErr(http.StatusUnprocessableEntity, 0, "creating this/these droplet(s) will exceed your GPU limit")),
+		errors.New("project assign failed"),
+	)
+
+	out := formatStructuredError(ui.Plain(io.Discard, io.Discard), err)
+
+	assert.Contains(t, out, `creating droplet "bad1"`)
+	assert.Contains(t, out, `creating droplet "bad2"`)
+	assert.Contains(t, out, "project assign failed")
+	assert.Equal(t, 2, strings.Count(out, "creating this/these droplet(s) will exceed your GPU limit"))
+	assert.Equal(t, 2, strings.Count(out, "status 422"))
+}
+
+func Test_checkErr_JoinedErrorsJSON(t *testing.T) {
+	defer func(a func()) { errAction = a }(errAction)
+	defer func() { viper.Set("output", "") }()
+
+	errAction = func() {}
+	viper.Set("output", "json")
+
+	old := os.Stdout
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	os.Stdout = w
+
+	checkErr(errors.Join(
+		fmt.Errorf("creating droplet %q: %w", "bad1", apiErr(http.StatusUnprocessableEntity, 0, "GPU limit")),
+		fmt.Errorf("creating droplet %q: %w", "bad2", apiErr(http.StatusUnprocessableEntity, 0, "GPU limit")),
+	))
+
+	require.NoError(t, w.Close())
+	os.Stdout = old
+	out, err := io.ReadAll(r)
+	require.NoError(t, err)
+
+	var payload outputErrors
+	require.NoError(t, json.Unmarshal(out, &payload))
+	require.Len(t, payload.Errors, 2)
+	assert.Contains(t, payload.Errors[0].Title, "bad1")
+	assert.Contains(t, payload.Errors[1].Title, "bad2")
+	assert.Equal(t, http.StatusUnprocessableEntity, payload.Errors[0].Status)
+	assert.Equal(t, http.StatusUnprocessableEntity, payload.Errors[1].Status)
+}
+
 func Test_checkErr_FlagValidationJSONKeepsErrorsEnvelope(t *testing.T) {
 	defer func(a func()) { errAction = a }(errAction)
 	defer func() { viper.Set("output", "") }()

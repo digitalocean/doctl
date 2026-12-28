@@ -417,11 +417,22 @@ func RunDropletCreate(c *CmdConfig) error {
 	}
 
 	if wait {
+		// Partial creates can leave Droplets running while --wait polls for up
+		// to the wait timeout. Surface IDs and failures first so a Ctrl-C (or a
+		// stall) during the wait cannot hide them the way ESC-28752 did.
+		// After warning, return a short pointer-to-warnings error so checkErr
+		// does not reprint the same create failures at the end.
+		createRetErr := createErr
+		if createErr != nil {
+			warnPartialCreateBeforeWait(createdList, createErr)
+			createRetErr = newPartialCreateWarnedError(createErr)
+		}
+
 		w, err := newWaiter(c)
 		if err != nil {
 			// Droplets may already exist (including after a partial create), so
 			// surface them before returning the waiter setup error.
-			return displayCreatedDroplets(c, createdList, createErr, err)
+			return displayCreatedDroplets(c, createdList, createRetErr, err)
 		}
 
 		var waitErr error
@@ -430,7 +441,11 @@ func RunDropletCreate(c *CmdConfig) error {
 			// The Droplets exist whether or not they reached active, so they
 			// are shown before the failure is reported: their IDs are the only
 			// handle the user has on a wait that timed out.
-			return displayCreatedDroplets(c, createdList, createErr, waitErr)
+			return displayCreatedDroplets(c, createdList, createRetErr, waitErr)
+		}
+
+		if createRetErr != nil {
+			return displayCreatedDroplets(c, createdList, createRetErr)
 		}
 	}
 
@@ -457,6 +472,66 @@ func displayCreatedDroplets(c *CmdConfig, created do.Droplets, errs ...error) er
 	}
 	return joined
 }
+
+// warnPartialCreateBeforeWait prints created Droplet IDs and short create
+// failure lines on stderr before --wait starts polling, so the user has that
+// information even if they interrupt the wait.
+func warnPartialCreateBeforeWait(created do.Droplets, createErr error) {
+	if len(created) > 0 {
+		parts := make([]string, 0, len(created))
+		for _, d := range created {
+			parts = append(parts, fmt.Sprintf("%s (%d)", d.Name, d.ID))
+		}
+		warn("some Droplet creates failed; waiting on successful create(s): %s", strings.Join(parts, ", "))
+	} else {
+		warn("some Droplet creates failed")
+	}
+	for _, err := range flattenErrors(createErr) {
+		warn("%s", shortStructuredMessage(err))
+	}
+}
+
+// shortStructuredMessage is the one-line form of err for warnings: title plus
+// reason when present, without the raw godo method/URL dump from Error().
+func shortStructuredMessage(err error) string {
+	se := resolveStructured(err)
+	title := se.Title()
+	if title == "" {
+		title = err.Error()
+	}
+	if reason := se.Reason(); reason != "" {
+		return title + ": " + reason
+	}
+	return title
+}
+
+// partialCreateWarnedError is returned after pre-wait warnings already listed
+// the create failures, so the final checkErr block does not repeat them.
+type partialCreateWarnedError struct {
+	n     int
+	cause error
+}
+
+func newPartialCreateWarnedError(createErr error) error {
+	if createErr == nil {
+		return nil
+	}
+	return &partialCreateWarnedError{n: len(flattenErrors(createErr)), cause: createErr}
+}
+
+func (e *partialCreateWarnedError) Error() string {
+	// Keep the create failures in Error() so --output json detail still has
+	// them; Title() stays short so text mode does not reprint after warnings.
+	return fmt.Sprintf("%d Droplet create(s) failed (see warnings above)\n%s", e.n, e.cause.Error())
+}
+func (e *partialCreateWarnedError) Unwrap() error { return e.cause }
+func (e *partialCreateWarnedError) Title() string {
+	return fmt.Sprintf("%d Droplet create(s) failed (see warnings above)", e.n)
+}
+func (e *partialCreateWarnedError) Reason() string    { return "" }
+func (e *partialCreateWarnedError) Status() int       { return 0 }
+func (e *partialCreateWarnedError) RequestID() string { return "" }
+func (e *partialCreateWarnedError) NextStep() string  { return "" }
 
 // waitForActiveDroplets polls until every Droplet is active, then returns them
 // re-read so that the network addresses assigned during boot are displayed.
