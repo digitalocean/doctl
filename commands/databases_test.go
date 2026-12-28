@@ -532,6 +532,60 @@ func TestDatabasesCreate(t *testing.T) {
 	})
 }
 
+func TestDatabasesCreateWithMySQLReplicationType(t *testing.T) {
+	// Verify the --mysql-replication-type flag is registered on `databases create` with empty default.
+	cmd := Databases()
+	createCmd, _, err := cmd.Find([]string{"create"})
+	if !assert.NoError(t, err) {
+		return
+	}
+	flag := createCmd.Flags().Lookup(doctl.ArgDatabaseMySQLReplicationType)
+	if !assert.NotNil(t, flag) {
+		return
+	}
+	assert.Equal(t, "", flag.DefValue)
+
+	r := &godo.DatabaseCreateRequest{
+		Name:                 "advanced-mysql-async",
+		Region:               "nyc3",
+		Version:              "8",
+		EngineSlug:           "advanced_mysql",
+		NumNodes:             2,
+		SizeSlug:             "db-s-2vcpu-4gb",
+		MySQLReplicationType: "async",
+	}
+
+	resp := do.Database{
+		Database: &godo.Database{
+			ID:                   "a09a5484-8ad7-4541-a42a-21481f7b55df",
+			Name:                 "advanced-mysql-async",
+			EngineSlug:           "advanced_mysql",
+			VersionSlug:          "8",
+			NumNodes:             2,
+			SizeSlug:             "db-s-2vcpu-4gb",
+			RegionSlug:           "nyc3",
+			Status:               "creating",
+			Connection:           testGODOConnection,
+			MySQLReplicationType: "async",
+		},
+	}
+
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		tm.databases.EXPECT().Create(r).Return(&resp, nil)
+
+		config.Args = append(config.Args, r.Name)
+		config.Doit.Set(config.NS, doctl.ArgRegionSlug, r.Region)
+		config.Doit.Set(config.NS, doctl.ArgSizeSlug, r.SizeSlug)
+		config.Doit.Set(config.NS, doctl.ArgVersion, r.Version)
+		config.Doit.Set(config.NS, doctl.ArgDatabaseEngine, r.EngineSlug)
+		config.Doit.Set(config.NS, doctl.ArgDatabaseNumNodes, r.NumNodes)
+		config.Doit.Set(config.NS, doctl.ArgDatabaseMySQLReplicationType, r.MySQLReplicationType)
+
+		err := RunDatabaseCreate(config)
+		assert.NoError(t, err)
+	})
+}
+
 func TestDatabasesCreateRestoreFromBackUp(t *testing.T) {
 	r := &godo.DatabaseCreateRequest{
 		Name:               testDBCluster.Name,
