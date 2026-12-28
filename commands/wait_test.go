@@ -148,6 +148,28 @@ func TestWaitTimesOut(t *testing.T) {
 	assert.Contains(t, buf.String(), "Timed out waiting for database (abc) to become online")
 }
 
+// A poll that never returns used to ignore --wait-timeout until the request
+// finished. The deadline must win even when Get/API stalls.
+func TestWaitTimesOutDuringStalledPoll(t *testing.T) {
+	var buf bytes.Buffer
+	w := recordingWaiter(&buf, 40*time.Millisecond)
+
+	start := time.Now()
+	err := w.wait(waitOp{
+		Activity: "Creating Droplet (web-01)",
+		Subject:  "Droplet (web-01) to become active",
+		Success:  "Droplet (web-01) is active",
+	}, func() (bool, string, error) {
+		time.Sleep(time.Hour)
+		return false, "", nil
+	})
+
+	var timeout *waitTimeoutError
+	require.ErrorAs(t, err, &timeout)
+	assert.Less(t, time.Since(start), 2*time.Second)
+	assert.Contains(t, buf.String(), "Timed out waiting for Droplet (web-01) to become active")
+}
+
 func TestWaitShowsPollDetail(t *testing.T) {
 	t.Run("a terminal carries the detail on its updating line", func(t *testing.T) {
 		var buf bytes.Buffer

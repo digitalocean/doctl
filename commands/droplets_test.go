@@ -15,6 +15,9 @@ package commands
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"testing"
@@ -22,6 +25,7 @@ import (
 
 	"github.com/digitalocean/doctl"
 	"github.com/digitalocean/doctl/do"
+	"github.com/digitalocean/doctl/internal/ui"
 	"github.com/digitalocean/godo"
 	"github.com/stretchr/testify/assert"
 )
@@ -115,6 +119,160 @@ func TestDropletCreate(t *testing.T) {
 
 		err := RunDropletCreate(config)
 		assert.NoError(t, err)
+	})
+}
+
+const (
+	testPartialCreateFailName = "research-h100-1"
+	testPartialCreateOKName   = "research-h100-2"
+	testPartialCreateOKID     = 623640220
+)
+
+func gpuPartialCreateBaseRequest() godo.DropletCreateRequest {
+	return godo.DropletCreateRequest{
+		Region:            "ams3",
+		Size:              "gpu-h100x1-80gb",
+		Image:             godo.DropletCreateImage{Slug: "image"},
+		SSHKeys:           []godo.DropletCreateSSHKey{},
+		Backups:           false,
+		IPv6:              false,
+		PrivateNetworking: false,
+	}
+}
+
+func gpuPartialCreateNamedRequest(name string) *godo.DropletCreateRequest {
+	req := gpuPartialCreateBaseRequest()
+	req.Name = name
+	return &req
+}
+
+func gpuPartialCreateOKDroplet(status string) *do.Droplet {
+	created := *testDroplet.Droplet
+	created.ID = testPartialCreateOKID
+	created.Name = testPartialCreateOKName
+	created.Status = status
+	return &do.Droplet{Droplet: &created}
+}
+
+func configureGPUPartialCreate(config *CmdConfig, names ...string) {
+	config.Args = append(config.Args, names...)
+	config.Doit.Set(config.NS, doctl.ArgRegionSlug, "ams3")
+	config.Doit.Set(config.NS, doctl.ArgSizeSlug, "gpu-h100x1-80gb")
+	config.Doit.Set(config.NS, doctl.ArgImage, "image")
+}
+
+func TestDropletCreatePartialFailureShowsSuccesses(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		failReq := gpuPartialCreateNamedRequest(testPartialCreateFailName)
+		okReq := gpuPartialCreateNamedRequest(testPartialCreateOKName)
+		okDroplet := gpuPartialCreateOKDroplet("")
+
+		tm.droplets.EXPECT().Create(failReq).Return(nil, errors.New("creating this/these droplet(s) will exceed your GPU limit"))
+		tm.droplets.EXPECT().Create(okReq).Return(okDroplet, nil)
+
+		var out bytes.Buffer
+		config.Out = &out
+		configureGPUPartialCreate(config, testPartialCreateFailName, testPartialCreateOKName)
+
+		err := RunDropletCreate(config)
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), testPartialCreateFailName)
+		assert.Contains(t, err.Error(), "GPU limit")
+		assert.Contains(t, out.String(), strconv.Itoa(testPartialCreateOKID))
+		assert.Contains(t, out.String(), testPartialCreateOKName)
+	})
+}
+
+func TestDropletCreateAllFailuresProducesNoTable(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		one := gpuPartialCreateNamedRequest(testPartialCreateFailName)
+		two := gpuPartialCreateNamedRequest(testPartialCreateOKName)
+
+		tm.droplets.EXPECT().Create(one).Return(nil, errors.New("creating this/these droplet(s) will exceed your GPU limit"))
+		tm.droplets.EXPECT().Create(two).Return(nil, errors.New("creating this/these droplet(s) will exceed your GPU limit"))
+
+		var out bytes.Buffer
+		config.Out = &out
+		configureGPUPartialCreate(config, testPartialCreateFailName, testPartialCreateOKName)
+
+		err := RunDropletCreate(config)
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), testPartialCreateFailName)
+		assert.Contains(t, err.Error(), testPartialCreateOKName)
+		assert.Contains(t, err.Error(), "GPU limit")
+		assert.Empty(t, out.String())
+
+		// Text-mode rendering must keep every sibling failure, not only the
+		// first leaf errors.As would pick from the join.
+		rendered := formatStructuredError(ui.Plain(io.Discard, io.Discard), err)
+		assert.Contains(t, rendered, testPartialCreateFailName)
+		assert.Contains(t, rendered, testPartialCreateOKName)
+	})
+}
+
+func TestDropletCreatePartialFailureProjectAssignErrorShowsSuccesses(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		projectUUID := "00000000-0000-4000-8000-000000000000"
+		failReq := gpuPartialCreateNamedRequest(testPartialCreateFailName)
+		okReq := gpuPartialCreateNamedRequest(testPartialCreateOKName)
+		okDroplet := gpuPartialCreateOKDroplet("")
+
+		tm.droplets.EXPECT().Create(failReq).Return(nil, errors.New("creating this/these droplet(s) will exceed your GPU limit"))
+		tm.droplets.EXPECT().Create(okReq).Return(okDroplet, nil)
+		tm.projects.EXPECT().Get(projectUUID).Return(&testProject, nil)
+		tm.projects.EXPECT().
+			AssignResources(projectUUID, []string{okDroplet.URN()}).
+			Return(do.ProjectResources{}, errors.New("project assign failed"))
+
+		var out bytes.Buffer
+		config.Out = &out
+		configureGPUPartialCreate(config, testPartialCreateFailName, testPartialCreateOKName)
+		config.Doit.Set(config.NS, doctl.ArgProjectID, projectUUID)
+
+		err := RunDropletCreate(config)
+		assert.Error(t, err)
+		assert.Contains(t, err.Error(), testPartialCreateFailName)
+		assert.Contains(t, err.Error(), "GPU limit")
+		assert.Contains(t, err.Error(), "project assign failed")
+		assert.Contains(t, out.String(), strconv.Itoa(testPartialCreateOKID))
+		assert.Contains(t, out.String(), testPartialCreateOKName)
+	})
+}
+
+func TestDropletCreatePartialFailureWithWaitShowsSuccesses(t *testing.T) {
+	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+		failReq := gpuPartialCreateNamedRequest(testPartialCreateFailName)
+		okReq := gpuPartialCreateNamedRequest(testPartialCreateOKName)
+		okDroplet := gpuPartialCreateOKDroplet("new")
+		active := gpuPartialCreateOKDroplet("active")
+
+		tm.droplets.EXPECT().Create(failReq).Return(nil, errors.New("creating this/these droplet(s) will exceed your GPU limit"))
+		tm.droplets.EXPECT().Create(okReq).Return(okDroplet, nil)
+		tm.droplets.EXPECT().Get(testPartialCreateOKID).Return(active, nil)
+
+		var out, errOut bytes.Buffer
+		withUIEnv(t, ui.Plain(&out, &errOut))
+		config.Out = &out
+		configureGPUPartialCreate(config, testPartialCreateFailName, testPartialCreateOKName)
+		config.Doit.Set(config.NS, doctl.ArgCommandWait, true)
+
+		err := RunDropletCreate(config)
+		assert.Error(t, err)
+		// Create failures were already warned before wait; text mode should
+		// point at those warnings instead of reprinting a full create block.
+		assert.Contains(t, err.Error(), "see warnings above")
+		assert.Contains(t, err.Error(), "GPU limit") // still in Error() for JSON detail
+		rendered := formatStructuredError(ui.Plain(io.Discard, io.Discard), err)
+		assert.Contains(t, rendered, "see warnings above")
+		assert.NotContains(t, rendered, "GPU limit")
+		assert.Contains(t, out.String(), strconv.Itoa(testPartialCreateOKID))
+		assert.Contains(t, out.String(), testPartialCreateOKName)
+
+		// Pre-wait warnings must name the success and the failure so a long
+		// --wait (or Ctrl-C during it) cannot hide them.
+		assert.Contains(t, errOut.String(), fmt.Sprintf("%s (%d)", testPartialCreateOKName, testPartialCreateOKID))
+		assert.Contains(t, errOut.String(), testPartialCreateFailName)
+		assert.Contains(t, errOut.String(), "GPU limit")
 	})
 }
 

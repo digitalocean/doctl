@@ -95,6 +95,10 @@ func newTestWaiter() waiter {
 
 // wait polls until the operation completes, the deadline passes, or poll fails,
 // reporting progress on stderr. The first poll happens immediately.
+//
+// Each poll runs under the remaining wait budget: a stalled Get/API call cannot
+// block past --wait-timeout. The in-flight request may continue until process
+// exit; canceling it would require threading context through every service.
 func (w waiter) wait(op waitOp, poll pollFunc) error {
 	interval := op.Interval
 	if w.interval > 0 {
@@ -120,14 +124,45 @@ func (w waiter) wait(op waitOp, poll pollFunc) error {
 
 	deadline := time.Now().Add(timeout)
 
+	type pollResult struct {
+		done   bool
+		detail string
+		err    error
+	}
+
 	for {
-		done, detail, err := poll()
-		if err != nil {
-			spinner.Fail("Failed while waiting for %s", op.Subject)
-			return err
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			spinner.Fail("Timed out waiting for %s", op.Subject)
+			return &waitTimeoutError{subject: op.Subject, timeout: timeout}
 		}
 
-		if done {
+		ch := make(chan pollResult, 1)
+		go func() {
+			done, detail, err := poll()
+			ch <- pollResult{done: done, detail: detail, err: err}
+		}()
+
+		// NewTimer (not time.After) so a fast poll does not leave a long-lived
+		// timer from the full remaining budget sitting until it fires.
+		timer := time.NewTimer(remaining)
+		var result pollResult
+		select {
+		case result = <-ch:
+			if !timer.Stop() {
+				<-timer.C
+			}
+		case <-timer.C:
+			spinner.Fail("Timed out waiting for %s", op.Subject)
+			return &waitTimeoutError{subject: op.Subject, timeout: timeout}
+		}
+
+		if result.err != nil {
+			spinner.Fail("Failed while waiting for %s", op.Subject)
+			return result.err
+		}
+
+		if result.done {
 			spinner.Succeed("%s", op.Success)
 			reportedOutcome = true
 
@@ -137,12 +172,12 @@ func (w waiter) wait(op waitOp, poll pollFunc) error {
 		// Reported on every pass, not only on change, so a plain stream keeps
 		// its heartbeat.
 		message := op.Activity
-		if detail != "" {
-			message = fmt.Sprintf("%s (%s)", message, detail)
+		if result.detail != "" {
+			message = fmt.Sprintf("%s (%s)", message, result.detail)
 		}
 		spinner.Message(message)
 
-		remaining := time.Until(deadline)
+		remaining = time.Until(deadline)
 		if remaining <= 0 {
 			spinner.Fail("Timed out waiting for %s", op.Subject)
 			return &waitTimeoutError{subject: op.Subject, timeout: timeout}
