@@ -351,10 +351,10 @@ func RunDropletCreate(c *CmdConfig) error {
 
 	var wg sync.WaitGroup
 	// Results are written by index rather than appended so that concurrent
-	// creates do not race, and so that output follows the order the names
-	// were given on the command line.
+	// creates do not race, and so that output and joined errors follow the
+	// order the names were given on the command line.
 	created := make([]*do.Droplet, len(c.Args))
-	errs := make(chan error, len(c.Args))
+	createErrors := make([]error, len(c.Args))
 	for i, name := range c.Args {
 		dcr := &godo.DropletCreateRequest{
 			Name:              name,
@@ -384,7 +384,7 @@ func RunDropletCreate(c *CmdConfig) error {
 
 			d, err := ds.Create(dcr)
 			if err != nil {
-				errs <- fmt.Errorf("creating droplet %q: %w", name, err)
+				createErrors[i] = fmt.Errorf("creating droplet %q: %w", name, err)
 				return
 			}
 
@@ -393,10 +393,9 @@ func RunDropletCreate(c *CmdConfig) error {
 	}
 
 	wg.Wait()
-	close(errs)
 
 	var createErr error
-	for err := range errs {
+	for _, err := range createErrors {
 		createErr = errors.Join(createErr, err)
 	}
 
@@ -413,14 +412,16 @@ func RunDropletCreate(c *CmdConfig) error {
 	// project the user asked for, with nothing recording that it was asked.
 	for _, createdDroplet := range createdList {
 		if err := c.moveToProject(projectUUID, createdDroplet); err != nil {
-			return err
+			return displayCreatedDroplets(c, createdList, createErr, err)
 		}
 	}
 
 	if wait {
 		w, err := newWaiter(c)
 		if err != nil {
-			return err
+			// Droplets may already exist (including after a partial create), so
+			// surface them before returning the waiter setup error.
+			return displayCreatedDroplets(c, createdList, createErr, err)
 		}
 
 		var waitErr error
@@ -429,11 +430,7 @@ func RunDropletCreate(c *CmdConfig) error {
 			// The Droplets exist whether or not they reached active, so they
 			// are shown before the failure is reported: their IDs are the only
 			// handle the user has on a wait that timed out.
-			if err := c.Display(&displayers.Droplet{Droplets: createdList}); err != nil {
-				return err
-			}
-
-			return errors.Join(createErr, waitErr)
+			return displayCreatedDroplets(c, createdList, createErr, waitErr)
 		}
 	}
 
@@ -441,15 +438,24 @@ func RunDropletCreate(c *CmdConfig) error {
 	// Show them before returning so their IDs are not lost behind the error
 	// (same idea as the wait-timeout path above).
 	if createErr != nil {
-		if len(createdList) > 0 {
-			if err := c.Display(&displayers.Droplet{Droplets: createdList}); err != nil {
-				return err
-			}
-		}
-		return createErr
+		return displayCreatedDroplets(c, createdList, createErr)
 	}
 
 	return c.Display(&displayers.Droplet{Droplets: createdList})
+}
+
+// displayCreatedDroplets prints any Droplets that already exist, then returns
+// the joined errors. Used when the command is failing but siblings may still
+// be running and billed — their IDs must not be lost behind the error.
+func displayCreatedDroplets(c *CmdConfig, created do.Droplets, errs ...error) error {
+	joined := errors.Join(errs...)
+	if len(created) == 0 {
+		return joined
+	}
+	if err := c.Display(&displayers.Droplet{Droplets: created}); err != nil {
+		return errors.Join(joined, err)
+	}
+	return joined
 }
 
 // waitForActiveDroplets polls until every Droplet is active, then returns them
