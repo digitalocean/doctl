@@ -184,7 +184,7 @@ func RunActivationsGet(c *CmdConfig) error {
 // activation.  This is done in conjunction with a request to print only logs or only the result, since,
 // otherwise, it is difficult to know what activation is being talked about.
 func makeBanner(writer io.Writer, activation whisk.Activation) {
-	end := time.UnixMilli(activation.End).Format("01/02 03:04:05")
+	end := time.UnixMilli(activation.End).Format("01/02 15:04:05")
 	init := text.NewStyled("=== ").Muted()
 	body := fmt.Sprintf("%s %s %s %s:%s", activation.ActivationID, displayers.GetActivationStatus(activation.StatusCode),
 		end, displayers.GetActivationFunctionName(activation), activation.Version)
@@ -229,7 +229,7 @@ func printResult(writer io.Writer, result *whisk.Result) {
 // printActivationRecord is a subroutine for printing the entire activation record
 func printActivationRecord(writer io.Writer, activation whisk.Activation) {
 	var msg string
-	date := time.UnixMilli(activation.Start).Format("2006-01-02 03:04:05")
+	date := time.UnixMilli(activation.Start).Format("2006-01-02 15:04:05")
 	toShow := ShownActivation{Activation: activation, Date: date}
 	bytes, err := json.MarshalIndent(toShow, "", "  ")
 	if err == nil {

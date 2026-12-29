@@ -253,9 +253,9 @@ func TestFunctionsList(t *testing.T) {
 	timestamps := []int64{1664538810000, 1664538820000, 1664538830000}
 	symbols := []string{"%DATE1%", "%DATE2%", "%DATE3%"}
 	dates := []string{
-		time.UnixMilli(timestamps[0]).Format("01/02 03:04:05"),
-		time.UnixMilli(timestamps[1]).Format("01/02 03:04:05"),
-		time.UnixMilli(timestamps[2]).Format("01/02 03:04:05"),
+		time.UnixMilli(timestamps[0]).Format("01/02 15:04:05"),
+		time.UnixMilli(timestamps[1]).Format("01/02 15:04:05"),
+		time.UnixMilli(timestamps[2]).Format("01/02 15:04:05"),
 	}
 
 	tests := []struct {
