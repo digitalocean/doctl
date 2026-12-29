@@ -49,6 +49,18 @@ var _ = suite("monitoring/uptime/alerts/get", func(t *testing.T, when spec.G, it
 		}))
 	})
 
+	it("selects a format column with a space in its name", func() {
+		cmd := exec.Command(builtBinaryPath,
+			"-t", "some-magic-token", "-u", server.URL,
+			"monitoring", "uptime", "alert", "get", "valid-check-uuid", "valid-alert-uuid",
+			"--format", "Name, Slack Channels",
+		)
+
+		output, err := cmd.CombinedOutput()
+		expect.NoError(err, string(output))
+		expect.Equal("Name                   Slack Channels\nexample.com is down    #alerts", strings.TrimSpace(string(output)))
+	})
+
 	it("returns the details of the uptime alert", func() {
 		cmd := exec.Command(builtBinaryPath,
 			"-t", "some-magic-token",

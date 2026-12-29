@@ -68,6 +68,21 @@ func TestDisplayerDisplay(t *testing.T) {
 	}
 }
 
+func TestDisplayerFormatKeepsSpacedSpellingOfCompactKey(t *testing.T) {
+	item := &testDisplayable{
+		cols:   []string{"DropletIDs"},
+		colMap: map[string]string{"DropletIDs": "Droplet IDs"},
+		kv:     []map[string]any{{"DropletIDs": "[42]"}},
+	}
+	var out bytes.Buffer
+	displayer := Displayer{
+		OutputType: "text", ColumnList: " , Droplet IDs, ", NoHeaders: true,
+		Item: item, Out: &out,
+	}
+	require.NoError(t, displayer.Display())
+	assert.Equal(t, "[42]\n", out.String())
+}
+
 // TestDisplayTextMatchesTabwriter pins the layout of unconstrained output to
 // what text/tabwriter produced, since scripts and the integration suite diff
 // it verbatim.
