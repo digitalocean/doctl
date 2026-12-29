@@ -1139,3 +1139,19 @@ func TestBreakValueRestoresSeparators(t *testing.T) {
 		assert.Equal(t, value, got, "breakValue must rejoin to the value it split")
 	}
 }
+
+// Scripts pair --format with --no-header, so a mistyped column has to fail there
+// too instead of printing <nil> for every row.
+func TestDisplayTextRejectsUnknownColumnWithoutHeaders(t *testing.T) {
+	item := &testDisplayable{
+		cols:   []string{"id"},
+		colMap: map[string]string{"id": "ID"},
+		kv:     []map[string]any{{"id": 1}},
+	}
+
+	var out, errOut bytes.Buffer
+
+	err := DisplayText(item, &out, true, []string{"id", "nope"}, ui.Detect(&out, &errOut))
+	assert.EqualError(t, err, `unknown column "nope"`)
+	assert.Empty(t, out.String())
+}
