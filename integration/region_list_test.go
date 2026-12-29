@@ -82,6 +82,20 @@ var _ = suite("compute/region/list", func(t *testing.T, when spec.G, it spec.S) 
 	})
 
 	when("passing no-header", func() {
+		it("rejects an unknown format column without writing rows", func() {
+			cmd := exec.Command(builtBinaryPath,
+				"-t", "some-magic-token", "-u", server.URL,
+				"compute", "region", "list", "--format", "Slug,Nope", "--no-header",
+			)
+
+			stdout, err := cmd.Output()
+			var exitErr *exec.ExitError
+			expect.ErrorAs(err, &exitErr)
+			expect.Equal(1, exitErr.ExitCode())
+			expect.Contains(string(exitErr.Stderr), `unknown column "Nope"`)
+			expect.Empty(stdout)
+		})
+
 		it("displays only values, no headers", func() {
 			cmd := exec.Command(builtBinaryPath,
 				"-t", "some-magic-token",
