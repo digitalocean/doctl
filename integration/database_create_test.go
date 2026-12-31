@@ -46,16 +46,25 @@ var _ = suite("database/create", func(t *testing.T, when spec.G, it spec.S) {
 				expect.NoError(err)
 
 				request := struct {
-					Name    string   `json:"name"`
-					Engine  string   `json:"engine"`
-					Version string   `json:"version"`
-					Region  string   `json:"region"`
-					Nodes   int      `json:"num_nodes"`
-					Tags    []string `json:"tags"`
+					Name                 string   `json:"name"`
+					Engine               string   `json:"engine"`
+					Version              string   `json:"version"`
+					Region               string   `json:"region"`
+					Nodes                int      `json:"num_nodes"`
+					Tags                 []string `json:"tags"`
+					MySQLReplicationType string   `json:"mysql_replication_type"`
 				}{}
 
 				err = json.Unmarshal(reqBody, &request)
 				expect.NoError(err)
+
+				var rawBody map[string]any
+				err = json.Unmarshal(reqBody, &rawBody)
+				expect.NoError(err)
+				if request.MySQLReplicationType == "" {
+					_, exists := rawBody["mysql_replication_type"]
+					expect.False(exists, "mysql_replication_type should be omitted when flag is not passed")
+				}
 
 				t, err := template.New("response").Parse(databaseCreateResponse)
 				expect.NoError(err)
@@ -139,6 +148,34 @@ var _ = suite("database/create", func(t *testing.T, when spec.G, it spec.S) {
 		})
 	})
 
+	when("--mysql-replication-type is passed", func() {
+		it("sends mysql_replication_type and outputs it in json", func() {
+			cmd := exec.Command(builtBinaryPath,
+				"-t", "some-magic-token",
+				"-u", server.URL,
+				"databases",
+				"create",
+				"my-advanced-mysql",
+				"--engine", "advanced_mysql",
+				"--num-nodes", "2",
+				"--region", "nyc3",
+				"--size", "biggest",
+				"--version", "8",
+				"--mysql-replication-type", "async",
+				"-o", "json",
+			)
+
+			output, err := cmd.Output()
+			expect.NoError(err, fmt.Sprintf("received error output: %s", output))
+
+			var got []map[string]any
+			expect.NoError(json.Unmarshal(output, &got), fmt.Sprintf("unexpected json output: %s", output))
+			expect.Len(got, 1)
+			expect.Equal("advanced_mysql", got[0]["engine"])
+			expect.Equal("async", got[0]["mysql_replication_type"])
+		})
+	})
+
 })
 
 const (
@@ -174,7 +211,8 @@ some-id    my-database-name    mysql     what-version    100                nyc3
     "maintenance_window": null,
     "size": "biggest",
     "tags": ["{{.Tags}}"],
-	"storage_size_mib": 100
+	"storage_size_mib": 100{{if .MySQLReplicationType}},
+	"mysql_replication_type": "{{.MySQLReplicationType}}"{{end}}
   }
 }`
 
