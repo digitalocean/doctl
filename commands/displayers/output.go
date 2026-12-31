@@ -194,17 +194,19 @@ func DisplayText(item Displayable, out io.Writer, noHeaders bool, includeCols []
 		cols = includeCols
 	}
 
-	var headers []string
-	if !noHeaders {
-		headers = make([]string, 0, len(cols))
-		for _, k := range cols {
-			col := item.ColMap()[k]
-			if col == "" {
-				return fmt.Errorf("unknown column %q", k)
-			}
-
-			headers = append(headers, col)
+	// Columns are checked even when the headers are dropped, so that a mistyped
+	// --format fails instead of printing <nil> values.
+	headers := make([]string, 0, len(cols))
+	for _, k := range cols {
+		col := item.ColMap()[k]
+		if col == "" {
+			return fmt.Errorf("unknown column %q", k)
 		}
+
+		headers = append(headers, col)
+	}
+	if noHeaders {
+		headers = nil
 	}
 
 	kv := item.KV()
