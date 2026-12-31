@@ -56,7 +56,7 @@ func (a *Activation) KV() []map[string]any {
 
 	for _, actv := range a.Activations {
 		o := map[string]any{
-			"Datetime":     time.UnixMilli(actv.Start).Format("01/02 03:04:05"),
+			"Datetime":     time.UnixMilli(actv.Start).Format("01/02 15:04:05"),
 			"Status":       GetActivationStatus(actv.StatusCode),
 			"Kind":         getActivationAnnotationValue(actv, "kind"),
 			"Version":      actv.Version,

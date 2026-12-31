@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/apache/openwhisk-client-go/whisk"
+	"github.com/digitalocean/doctl/commands/displayers"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -113,15 +114,15 @@ var (
 	timestamps  = []int64{1664538810000, 1664538820000, 1664538830000, 1664538840000, 1664538850000, 1664538860000}
 	actvSymbols = []string{"%START1%", "%START2%", "%START3%"}
 	actvDates   = []string{
-		time.UnixMilli(timestamps[0]).Format("2006-01-02 03:04:05"),
-		time.UnixMilli(timestamps[2]).Format("2006-01-02 03:04:05"),
-		time.UnixMilli(timestamps[4]).Format("2006-01-02 03:04:05"),
+		time.UnixMilli(timestamps[0]).Format("2006-01-02 15:04:05"),
+		time.UnixMilli(timestamps[2]).Format("2006-01-02 15:04:05"),
+		time.UnixMilli(timestamps[4]).Format("2006-01-02 15:04:05"),
 	}
 	bannerSymbols = []string{"%END1%", "%END2%", "%END3%"}
 	bannerDates   = []string{
-		time.UnixMilli(timestamps[1]).Format("01/02 03:04:05"),
-		time.UnixMilli(timestamps[3]).Format("01/02 03:04:05"),
-		time.UnixMilli(timestamps[5]).Format("01/02 03:04:05"),
+		time.UnixMilli(timestamps[1]).Format("01/02 15:04:05"),
+		time.UnixMilli(timestamps[3]).Format("01/02 15:04:05"),
+		time.UnixMilli(timestamps[5]).Format("01/02 15:04:05"),
 	}
 )
 
@@ -315,6 +316,25 @@ Hello stranger!
 			})
 		})
 	}
+}
+
+func TestActivationTimesUse24HourClock(t *testing.T) {
+	afternoon := time.Date(2022, time.September, 30, 14, 5, 6, 0, time.Local).UnixMilli()
+	activation := whisk.Activation{ActivationID: "activation-1", Start: afternoon, End: afternoon}
+
+	buf := &bytes.Buffer{}
+	makeBanner(buf, activation)
+	assert.Contains(t, buf.String(), " 09/30 14:05:06 ")
+
+	buf.Reset()
+	printActivationRecord(buf, activation)
+	assert.Contains(t, buf.String(), `"date": "2022-09-30 14:05:06"`)
+
+	activations := &displayers.Activation{Activations: []whisk.Activation{activation}}
+	assert.Equal(t, "09/30 14:05:06", activations.KV()[0]["Datetime"])
+
+	functions := &displayers.Functions{Info: []whisk.Action{{Name: "hello", Namespace: "my-namespace", Updated: afternoon}}}
+	assert.Equal(t, "09/30 14:05:06", functions.KV()[0]["Update"])
 }
 
 func TestActivationsList(t *testing.T) {
