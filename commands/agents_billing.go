@@ -208,6 +208,59 @@ func isZeroBalancePauseReason(reason string) bool {
 	return normalizePauseReason(reason) == pauseReasonZeroBalance
 }
 
+// pauseReasonLowCreditBalance is the advisory pause harness-api applies to idle
+// sessions when a team's credit balance runs low. Unlike zero_balance nothing
+// is refused: the next message resumes the session. godo has no constant for
+// it yet. Not to be confused with the deprecated "low_balance", which is an old
+// spelling of zero_balance.
+const pauseReasonLowCreditBalance = "low_credit_balance"
+
+// isLowCreditPauseReason reports whether a low credit balance, rather than an
+// exhausted one, is what paused a session.
+func isLowCreditPauseReason(reason string) bool {
+	return normalizePauseReason(reason) == pauseReasonLowCreditBalance
+}
+
+// pauseReasonLookupTimeout bounds the session read behind livePauseReason. It
+// runs on the stream goroutine, so a slow API must not hold back the notice.
+// Overridable in tests.
+var pauseReasonLookupTimeout = 3 * time.Second
+
+// livePauseReason returns the reason to show for a pause the stream just
+// announced. The session.paused event schema has no value for a low credit
+// pause, so harness-api streams it as "manual" while the session itself
+// carries the real reason. Telling users they paused a session they did not
+// touch is worse than one extra read, so a "manual" pause is checked against
+// the session. Any failure keeps the streamed reason.
+func livePauseReason(ctx context.Context, svc do.HostedAgentsService, sessionID, streamed string) string {
+	if normalizePauseReason(streamed) != string(godo.HostedAgentSessionPauseReasonManual) {
+		return streamed
+	}
+
+	// Buffered so a read that outlives the timeout can still finish and exit.
+	found := make(chan string, 1)
+	go func() {
+		sess, err := svc.GetSession(sessionID)
+		if err != nil || sess == nil || sess.HostedAgentSession == nil {
+			found <- ""
+			return
+		}
+		found <- string(sess.PauseReason)
+	}()
+
+	timer := time.NewTimer(pauseReasonLookupTimeout)
+	defer timer.Stop()
+	select {
+	case reason := <-found:
+		if isLowCreditPauseReason(reason) {
+			return reason
+		}
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+	return streamed
+}
+
 // filterByPauseReason narrows a page of sessions to one pause reason.
 //
 // ListSessions accepts only page_size, page_token, status, name, and
@@ -261,6 +314,14 @@ func renderPauseNotice(w io.Writer, subject, reason string) {
 		fmt.Fprintf(w, "\n%s %s\n", colorize("⏸", colWarning),
 			boldColor("Paused by the prepayment gate", colWarning))
 		fmt.Fprintf(w, "  %s\n", colorize(prepayShortfall+". Your work is saved. Add funds, then send any message to continue.", colMuted))
+		fmt.Fprintf(w, "  %s\n", colorize(prepayTopUpURL, colMuted))
+		fmt.Fprintln(w, colorize(runSeparator, colMuted))
+		return
+	}
+	if isLowCreditPauseReason(reason) {
+		fmt.Fprintf(w, "\n%s %s\n", colorize("⏸", colWarning),
+			boldColor("Paused because your credit balance is low", colWarning))
+		fmt.Fprintf(w, "  %s\n", colorize("Your work is saved. Send any message to continue. Add funds to avoid being blocked when your credit runs out.", colMuted))
 		fmt.Fprintf(w, "  %s\n", colorize(prepayTopUpURL, colMuted))
 		fmt.Fprintln(w, colorize(runSeparator, colMuted))
 		return

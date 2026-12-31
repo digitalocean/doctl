@@ -1754,6 +1754,11 @@ func printSessionShowCard(w io.Writer, sess *do.HostedAgentSession) {
 		// launch resumes a paused session on the way in, so the same line is
 		// the right next step whether this one is awake or not.
 		body.WriteString(cardRow("launch", agentCLI+" launch "+ref))
+		if isLowCreditPauseReason(string(sess.PauseReason)) {
+			// After launch, not before it: this pause does not block a resume.
+			body.WriteString(cardRow("add funds", prepayTopUpURL))
+			body.WriteString(cardRow("balance", prepayBalanceCmd))
+		}
 	}
 
 	renderAgentCard(w, body.String())
