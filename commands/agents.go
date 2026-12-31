@@ -559,7 +559,7 @@ func Agents() *Command {
 	AddStringFlag(cmdList, doctl.ArgAgentStatus, "", "", "Filter by session status (e.g. SESSION_STATUS_READY, SESSION_STATUS_DESTROYED)")
 	AddStringFlag(cmdList, doctl.ArgAgentName, "", "", "Filter by session name")
 	AddStringFlag(cmdList, doctl.ArgAgentParentSessionID, "", "", "Filter to forked children of this parent session ID or name")
-	AddStringFlag(cmdList, doctl.ArgAgentPausedBy, "", "", "Filter to paused sessions with this pause reason: zero-balance (paused by the prepayment gate), idle, or manual. Implies --status SESSION_STATUS_PAUSED. The API has no pause-reason filter, so this is applied to each returned page: a page can come back empty while later pages still hold matches.")
+	AddStringFlag(cmdList, doctl.ArgAgentPausedBy, "", "", "Filter to paused sessions with this pause reason: zero-balance (paused by the prepayment gate), low-credit-balance (paused because credit is running low), idle, or manual. Implies --status SESSION_STATUS_PAUSED. The API has no pause-reason filter, so this is applied to each returned page: a page can come back empty while later pages still hold matches.")
 	cmdList.Example = agentCLI + ` list --page-size 10 --status SESSION_STATUS_READY; ` + agentCLI + ` list --name demo-agent; ` + agentCLI + ` list --parent-session-id sess_abc123; ` + agentCLI + ` list --paused-by zero-balance`
 
 	CmdBuilder(cmd, RunAgentsShow, "show <session>",
@@ -3559,6 +3559,12 @@ func attachToSession(c *CmdConfig, sess *do.HostedAgentSession) error {
 	// below has nothing left in its own catching_up window to redo.
 	replayHistoryBeforeAttach(ctx, svc, sessionID, c.Out, pending, cursor, thinking, warmup)
 
+	// History replays a low credit pause under its streamed reason, "manual".
+	// If that pause is still in effect, say what it really is.
+	if sess.Status == godo.HostedAgentSessionStatusPaused && isLowCreditPauseReason(string(sess.PauseReason)) {
+		renderPauseNotice(c.Out, pauseSubjectSession, string(sess.PauseReason))
+	}
+
 	go streamWithReconnect(ctx, svc, sessionID, c.Out, pending, cursor, thinking, warmup)
 
 	return runAttach(c, svc, sessionID, os.Stdin, state, warmup, thinking)
@@ -4416,6 +4422,11 @@ const (
 	// cause; these say what doctl is doing about it.
 	msgPausedStayingAttached = "Staying attached while the session is paused — add funds and send a message to pick up where it left off."
 	msgPausedStoppedWatching = "Stopped watching the paused session. Your work is saved — add funds, then re-attach to continue."
+
+	// The same two lines for a low credit pause, which needs no top-up to
+	// continue.
+	msgLowCreditStayingAttached = "Staying attached while the session is paused — send a message to pick up where it left off."
+	msgLowCreditStoppedWatching = "Stopped watching the paused session. Your work is saved — re-attach to continue."
 )
 
 // giveUpMessage explains an exhausted reconnect budget in terms of what the
@@ -4429,6 +4440,9 @@ const (
 func giveUpMessage(pausedBy string) string {
 	if isZeroBalancePauseReason(pausedBy) {
 		return msgPausedStoppedWatching
+	}
+	if isLowCreditPauseReason(pausedBy) {
+		return msgLowCreditStoppedWatching
 	}
 	return msgReconnectFailed
 }
@@ -5249,13 +5263,14 @@ func streamWithReconnect(
 		}
 
 		connectedAt := streamClock()
-		superseded, pause := drainStream(stream, out, pending, cursor, thinking, warmup, dedup)
+		superseded, pause := drainStreamResolving(stream, out, pending, cursor, thinking, warmup, dedup,
+			func(reason string) string { return livePauseReason(ctx, svc, sessionID, reason) })
 		// Only a connection that saw the session pause or resume has anything
 		// to say about it. A connection that dropped before delivering an event
 		// knows nothing, and must not report a paused session as running again.
 		if pause.observed {
 			pausedBy = pause.reason
-			if !isZeroBalancePauseReason(pausedBy) {
+			if !isZeroBalancePauseReason(pausedBy) && !isLowCreditPauseReason(pausedBy) {
 				// Resumed, or paused for some other reason. Reopen the latch so
 				// a balance pause later in this attach is explained again
 				// rather than treated as the same episode.
@@ -5285,6 +5300,10 @@ func streamWithReconnect(
 		if isZeroBalancePauseReason(pausedBy) && !balanceExplained {
 			balanceExplained = true
 			fmt.Fprintf(out, "\n%s\n", colorize(msgPausedStayingAttached, colMuted))
+		}
+		if isLowCreditPauseReason(pausedBy) && !balanceExplained {
+			balanceExplained = true
+			fmt.Fprintf(out, "\n%s\n", colorize(msgLowCreditStayingAttached, colMuted))
 		}
 
 		// An interactive attach ends only when the user detaches (ctx cancel,
@@ -5422,6 +5441,14 @@ func renderReplayTruncated(w io.Writer, sessionID string) {
 // reason already known here — so the caller can explain the silence instead of
 // reporting it as a connection failure.
 func drainStream(stream *godo.HostedAgentSessionStream, out io.Writer, pending *pendingHITL, cursor *eventCursor, thinking *thinkingState, warmup *warmupState, dedup *tokenDeduper) (superseded bool, pause pauseOutcome) {
+	return drainStreamResolving(stream, out, pending, cursor, thinking, warmup, dedup, nil)
+}
+
+// drainStreamResolving is drainStream with a hook that can correct a streamed
+// pause reason before it is shown (see livePauseReason). Only the live stream
+// passes one: a pause replayed from history may be long over, so the session's
+// current reason says nothing about it.
+func drainStreamResolving(stream *godo.HostedAgentSessionStream, out io.Writer, pending *pendingHITL, cursor *eventCursor, thinking *thinkingState, warmup *warmupState, dedup *tokenDeduper, resolveReason func(string) string) (superseded bool, pause pauseOutcome) {
 	acc := &msgAccumulator{}
 	// Scoped to one connection: a reconnect resumes from the cursor set past
 	// the pause event, so the pause is not replayed and cannot double-print.
@@ -5462,6 +5489,9 @@ func drainStream(stream *godo.HostedAgentSessionStream, out io.Writer, pending *
 		// line, rather than being dropped on the floor by the stream ending.
 		tools.flush(out)
 		dedup.reset()
+		if resolveReason != nil {
+			reason = resolveReason(reason)
+		}
 		if paused.note(reason) {
 			renderPauseNotice(out, subject, reason)
 		}
