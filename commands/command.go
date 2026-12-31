@@ -202,6 +202,8 @@ func cmdBuilderWithInit(parent *Command, cr CmdRunner, cliText, shortdesc string
 		if prettyAgentErrors {
 			err = beautifyAgentErrorFor(cfg, err)
 		}
+		// Before checkErr, which exits on an error.
+		recordAskHistory(cmd, err)
 		checkErr(err)
 
 		if c.owesClosingLine(reported.wrote.Load(), uiEnv()) {
