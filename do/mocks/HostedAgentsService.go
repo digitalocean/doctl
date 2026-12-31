@@ -763,6 +763,21 @@ func (mr *MockHostedAgentsServiceMockRecorder) StartProviderAuth(provider any) *
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StartProviderAuth", reflect.TypeOf((*MockHostedAgentsService)(nil).StartProviderAuth), provider)
 }
 
+// SteerTurn mocks base method.
+func (m *MockHostedAgentsService) SteerTurn(sessionID, runID, text string) (do.HostedAgentSteerTurnResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "SteerTurn", sessionID, runID, text)
+	ret0, _ := ret[0].(do.HostedAgentSteerTurnResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// SteerTurn indicates an expected call of SteerTurn.
+func (mr *MockHostedAgentsServiceMockRecorder) SteerTurn(sessionID, runID, text any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SteerTurn", reflect.TypeOf((*MockHostedAgentsService)(nil).SteerTurn), sessionID, runID, text)
+}
+
 // StreamExecInSandbox mocks base method.
 func (m *MockHostedAgentsService) StreamExecInSandbox(ctx context.Context, sessionID string, body *godo.HostedAgentSandboxExecRequest, emit func(do.SandboxExecEvent) error) error {
 	m.ctrl.T.Helper()

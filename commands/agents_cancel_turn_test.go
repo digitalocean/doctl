@@ -308,7 +308,7 @@ func TestRequestTurnCancel(t *testing.T) {
 			assert.Equal(t, tc.wantOut, out.String())
 			assert.Equal(t, tc.wantReclaim, thinking.claimTurnCancel())
 			if tc.outcome == do.HostedAgentCancelTurnUnsupported {
-				assert.Equal(t, defaultThinkingLabel, thinking.frameLabel())
+				assert.Equal(t, defaultThinkingLabel+" · "+queueTurnHint, thinking.frameLabel(), "the cancel hint retires; Tab still queues")
 			}
 			if tc.wantHintAfter {
 				assert.Contains(t, thinking.frameLabel(), cancellingTurnTag, "re-claimed by the assertion above")
@@ -322,13 +322,13 @@ func TestThinkingFrameLabel(t *testing.T) {
 	assert.Equal(t, defaultThinkingLabel, thinking.frameLabel(), "no turn open")
 
 	thinking.startTurn("run-1")
-	assert.Equal(t, defaultThinkingLabel+" · "+cancelTurnHint, thinking.frameLabel())
+	assert.Equal(t, defaultThinkingLabel+" · "+cancelTurnHint+" · "+queueTurnHint, thinking.frameLabel())
 
 	thinking.claimTurnCancel()
-	assert.Equal(t, defaultThinkingLabel+" · "+cancellingTurnTag, thinking.frameLabel())
+	assert.Equal(t, defaultThinkingLabel+" · "+cancellingTurnTag+" · "+queueTurnHint, thinking.frameLabel())
 
 	thinking.startTurn("run-2")
-	assert.Equal(t, defaultThinkingLabel+" · "+cancelTurnHint, thinking.frameLabel(), "a new turn is cancellable again")
+	assert.Equal(t, defaultThinkingLabel+" · "+cancelTurnHint+" · "+queueTurnHint, thinking.frameLabel(), "a new turn is cancellable again")
 
 	thinking.setTurnRunning(false)
 	assert.Equal(t, defaultThinkingLabel, thinking.frameLabel(), "turn ended")
@@ -339,6 +339,6 @@ func TestThinkingFrameLabel(t *testing.T) {
 
 	thinking.startTurn("run-3")
 	thinking.markCancelUnsupported()
-	assert.Equal(t, defaultThinkingLabel, thinking.frameLabel(), "unsupported agents get no hint")
+	assert.Equal(t, defaultThinkingLabel+" · "+queueTurnHint, thinking.frameLabel(), "unsupported agents get no cancel hint")
 	assert.Equal(t, "", thinking.claimTurnCancel())
 }

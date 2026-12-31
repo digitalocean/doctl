@@ -78,6 +78,13 @@ type HostedAgentsService interface {
 	// was running), Unsupported that the session's agent has no turn-level
 	// interrupt.
 	CancelTurn(sessionID, runID string) (HostedAgentCancelTurnResult, error)
+	// SteerTurn adds text to the in-flight turn named by runID without
+	// stopping it. runID is required: a steer is typed against one turn. The
+	// outcome is an answer, not an error: NoTurn means that turn is no longer
+	// running (nothing was sent), Unsupported that the session's agent cannot
+	// take a message mid-turn (nothing was sent). Where a steered message
+	// landed follows on the event stream as run.steered.
+	SteerTurn(sessionID, runID, text string) (HostedAgentSteerTurnResult, error)
 	// ExecInSandbox runs one command inside the session's sandbox and returns
 	// the buffered result. It takes its own context rather
 	// than the package-wide context.TODO(): the call blocks for as long as the
@@ -381,6 +388,51 @@ func (s *hostedAgentsService) CancelTurn(sessionID, runID string) (HostedAgentCa
 	if res.RunID == "" {
 		// A server that predates the response field echoes nothing; a named
 		// cancel still knows its own target.
+		res.RunID = runID
+	}
+	return res, nil
+}
+
+// HostedAgentSteerTurnOutcome is the answer to a SteerTurn.
+type HostedAgentSteerTurnOutcome string
+
+const (
+	HostedAgentSteerTurnSteered     HostedAgentSteerTurnOutcome = "steered"
+	HostedAgentSteerTurnNoTurn      HostedAgentSteerTurnOutcome = "no_turn"
+	HostedAgentSteerTurnUnsupported HostedAgentSteerTurnOutcome = "unsupported"
+)
+
+// HostedAgentSteerTurnResult is what a SteerTurn came back as, and the turn it
+// was aimed at (always the runID passed in).
+type HostedAgentSteerTurnResult struct {
+	Outcome HostedAgentSteerTurnOutcome `json:"outcome"`
+	RunID   string                      `json:"run_id,omitempty"`
+}
+
+// SteerTurn goes through the godo client's generic request path because godo
+// has no method for POST .../steer yet, the same way CancelTurn started.
+func (s *hostedAgentsService) SteerTurn(sessionID, runID, text string) (HostedAgentSteerTurnResult, error) {
+	if sessionID == "" {
+		return HostedAgentSteerTurnResult{}, errors.New("hosted agents: session id is required")
+	}
+	if runID == "" {
+		return HostedAgentSteerTurnResult{}, errors.New("hosted agents: run id is required to steer a turn")
+	}
+	ctx := context.TODO()
+	path := fmt.Sprintf("/v2/agents/sessions/%s/steer", url.PathEscape(sessionID))
+	reqBody := struct {
+		RunID string `json:"run_id"`
+		Text  string `json:"text"`
+	}{RunID: runID, Text: text}
+	req, err := s.client.NewRequest(ctx, http.MethodPost, path, reqBody)
+	if err != nil {
+		return HostedAgentSteerTurnResult{}, err
+	}
+	var res HostedAgentSteerTurnResult
+	if _, err := s.client.Do(ctx, req, &res); err != nil {
+		return HostedAgentSteerTurnResult{}, err
+	}
+	if res.RunID == "" {
 		res.RunID = runID
 	}
 	return res, nil
