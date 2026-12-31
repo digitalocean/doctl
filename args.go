@@ -518,6 +518,8 @@ const (
 	ArgDatabaseNumNodes = "num-nodes"
 	// ArgDatabaseStorageSizeMib is the amount of disk space, in MiB, that should be allocated to the database cluster
 	ArgDatabaseStorageSizeMib = "storage-size-mib"
+	// ArgDatabaseMySQLReplicationType is the replication topology for an Advanced MySQL database cluster
+	ArgDatabaseMySQLReplicationType = "mysql-replication-type"
 	// ArgDatabaseMaintenanceDay is the new day for the maintenance window
 	ArgDatabaseMaintenanceDay = "day"
 	// ArgDatabaseMaintenanceHour is the new hour for the maintenance window

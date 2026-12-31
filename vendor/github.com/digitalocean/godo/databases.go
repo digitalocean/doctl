@@ -250,6 +250,7 @@ type Database struct {
 	StorageAutoscale         *DatabaseStorageAutoscale  `json:"storage_autoscale,omitempty"`
 	MetricsEndpoints         []*ServiceAddress          `json:"metrics_endpoints,omitempty"`
 	DOSettings               *DOSettings                `json:"do_settings,omitempty"`
+	MySQLReplicationType     string                     `json:"mysql_replication_type,omitempty"`
 }
 
 // DatabaseCA represents a database ca.
@@ -370,20 +371,21 @@ type DatabaseCreateFirewallRule struct {
 
 // DatabaseCreateRequest represents a request to create a database cluster
 type DatabaseCreateRequest struct {
-	Name               string                        `json:"name,omitempty"`
-	EngineSlug         string                        `json:"engine,omitempty"`
-	Version            string                        `json:"version,omitempty"`
-	SizeSlug           string                        `json:"size,omitempty"`
-	Region             string                        `json:"region,omitempty"`
-	NumNodes           int                           `json:"num_nodes,omitempty"`
-	PrivateNetworkUUID string                        `json:"private_network_uuid"`
-	Tags               []string                      `json:"tags,omitempty"`
-	BackupRestore      *DatabaseBackupRestore        `json:"backup_restore,omitempty"`
-	ProjectID          string                        `json:"project_id"`
-	StorageSizeMib     uint64                        `json:"storage_size_mib,omitempty"`
-	StorageAutoscale   *DatabaseStorageAutoscale     `json:"storage_autoscale,omitempty"`
-	Rules              []*DatabaseCreateFirewallRule `json:"rules"`
-	DOSettings         *DOSettings                   `json:"do_settings,omitempty"`
+	Name                 string                        `json:"name,omitempty"`
+	EngineSlug           string                        `json:"engine,omitempty"`
+	Version              string                        `json:"version,omitempty"`
+	SizeSlug             string                        `json:"size,omitempty"`
+	Region               string                        `json:"region,omitempty"`
+	NumNodes             int                           `json:"num_nodes,omitempty"`
+	PrivateNetworkUUID   string                        `json:"private_network_uuid"`
+	Tags                 []string                      `json:"tags,omitempty"`
+	BackupRestore        *DatabaseBackupRestore        `json:"backup_restore,omitempty"`
+	ProjectID            string                        `json:"project_id"`
+	StorageSizeMib       uint64                        `json:"storage_size_mib,omitempty"`
+	StorageAutoscale     *DatabaseStorageAutoscale     `json:"storage_autoscale,omitempty"`
+	Rules                []*DatabaseCreateFirewallRule `json:"rules"`
+	DOSettings           *DOSettings                   `json:"do_settings,omitempty"`
+	MySQLReplicationType string                        `json:"mysql_replication_type,omitempty"`
 }
 
 // DatabaseResizeRequest can be used to initiate a database resize operation.

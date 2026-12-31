@@ -98,6 +98,7 @@ You can customize the configuration using the listed flags, all of which are opt
 	AddIntFlag(cmdDatabaseCreate, doctl.ArgDatabaseStorageSizeMib, "", 0, storageSizeMiBDetails)
 	AddStringFlag(cmdDatabaseCreate, doctl.ArgDatabaseEngine, "", defaultDatabaseEngine, "The database's engine. Possible values are: `pg`, `mysql`, `advanced_pg`, `advanced_mysql`, `redis`, `valkey`, `mongodb`, `kafka` and `opensearch`.",
 		flagHint("run doctl databases options engines"))
+	AddStringFlag(cmdDatabaseCreate, doctl.ArgDatabaseMySQLReplicationType, "", "", "The replication topology for an Advanced MySQL database cluster. Possible values are: `async` or `group-replication`.")
 	AddStringFlag(cmdDatabaseCreate, doctl.ArgVersion, "", "", "The database engine's version, such as 14 for PostgreSQL version 14.",
 		flagHint("run doctl databases options versions --engine pg"))
 	AddStringFlag(cmdDatabaseCreate, doctl.ArgPrivateNetworkUUID, "", "", "The UUID of a VPC to create the database cluster in. The command uses the region's default VPC if excluded.")
@@ -352,6 +353,12 @@ func buildDatabaseCreateRequestFromArgs(c *CmdConfig) (*godo.DatabaseCreateReque
 		return nil, err
 	}
 	r.StorageSizeMib = uint64(storageSizeMibInt)
+
+	mysqlReplicationType, err := c.Doit.GetString(c.NS, doctl.ArgDatabaseMySQLReplicationType)
+	if err != nil {
+		return nil, err
+	}
+	r.MySQLReplicationType = mysqlReplicationType
 
 	return r, nil
 }

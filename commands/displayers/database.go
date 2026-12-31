@@ -66,17 +66,18 @@ func (d *Databases) Cols() []string {
 
 func (d *Databases) ColMap() map[string]string {
 	return map[string]string{
-		"ID":         "ID",
-		"Name":       "Name",
-		"Engine":     "Engine",
-		"Version":    "Version",
-		"NumNodes":   "Number of Nodes",
-		"Region":     "Region",
-		"Status":     "Status",
-		"Size":       "Size",
-		"StorageMib": "Storage (MiB)",
-		"URI":        "URI",
-		"Created":    "Created At",
+		"ID":                   "ID",
+		"Name":                 "Name",
+		"Engine":               "Engine",
+		"Version":              "Version",
+		"NumNodes":             "Number of Nodes",
+		"Region":               "Region",
+		"Status":               "Status",
+		"Size":                 "Size",
+		"StorageMib":           "Storage (MiB)",
+		"URI":                  "URI",
+		"Created":              "Created At",
+		"MySQLReplicationType": "MySQL Replication Type",
 	}
 }
 
@@ -85,17 +86,18 @@ func (d *Databases) KV() []map[string]any {
 
 	for _, db := range d.Databases {
 		o := map[string]any{
-			"ID":         db.ID,
-			"Name":       db.Name,
-			"Engine":     db.EngineSlug,
-			"Version":    db.VersionSlug,
-			"NumNodes":   db.NumNodes,
-			"Region":     db.RegionSlug,
-			"Status":     db.Status,
-			"Size":       db.SizeSlug,
-			"StorageMib": db.StorageSizeMib,
-			"URI":        db.Connection.URI,
-			"Created":    db.CreatedAt,
+			"ID":                   db.ID,
+			"Name":                 db.Name,
+			"Engine":               db.EngineSlug,
+			"Version":              db.VersionSlug,
+			"NumNodes":             db.NumNodes,
+			"Region":               db.RegionSlug,
+			"Status":               db.Status,
+			"Size":                 db.SizeSlug,
+			"StorageMib":           db.StorageSizeMib,
+			"URI":                  db.Connection.URI,
+			"Created":              db.CreatedAt,
+			"MySQLReplicationType": db.MySQLReplicationType,
 		}
 		out = append(out, o)
 	}
