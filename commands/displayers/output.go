@@ -97,10 +97,18 @@ func (d *Displayer) Display() error {
 		return d.Item.JSON(d.Out)
 	case "text":
 		var cols []string
-		for _, c := range strings.Split(strings.Join(strings.Fields(d.ColumnList), ""), ",") {
-			if c != "" {
-				cols = append(cols, c)
+		for _, field := range strings.Split(d.ColumnList, ",") {
+			field = strings.TrimSpace(field)
+			if field == "" {
+				continue
 			}
+
+			// Prefer the key advertised by --help (e.g. "Slack Channels").
+			// Preserve spaced spellings of compact keys, such as "Droplet IDs".
+			if compact := strings.Join(strings.Fields(field), ""); compact != field && d.Item.ColMap()[field] == "" {
+				field = compact
+			}
+			cols = append(cols, field)
 		}
 
 		return DisplayText(d.Item, d.Out, d.NoHeaders, cols, d.UI,
