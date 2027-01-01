@@ -79,6 +79,32 @@ func TestLoadBalancerCreateWithMalformedForwardingRulesArgs(t *testing.T) {
 	})
 }
 
+func TestLoadBalancerCreateWithInvalidKeyValueArgs(t *testing.T) {
+	tests := []struct {
+		flag  string
+		value string
+		want  string
+	}{
+		{doctl.ArgHealthCheck, "protocol:http,port:80,check_interval_seconds:30s", `invalid value "30s" for check_interval_seconds`},
+		{doctl.ArgHealthCheck, "protocol:http,port:80,healthy_threshold:five", `invalid value "five" for healthy_threshold`},
+		{doctl.ArgForwardingRules, "entry_protocol:tcp,entry_port:3306,target_protocol:tcp,target_port:3306,tls_passthrough:yes", `invalid value "yes" for tls_passthrough`},
+		{doctl.ArgStickySessions, "type:cookies,cookie_name:DO-LB,cookie_ttl_seconds:5m", `invalid value "5m" for cookie_ttl_seconds`},
+		{doctl.ArgGlobalLoadBalancerSettings, "target_protocol:http,target_port:80,region_priorities:nyc1=high", `invalid value "nyc1=high" for region_priorities`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.want, func(t *testing.T) {
+			// No API call is expected: the mock fails the test on one.
+			withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
+				config.Doit.Set(config.NS, tt.flag, tt.value)
+
+				err := RunLoadBalancerCreate(config)
+				assert.ErrorContains(t, err, tt.want)
+			})
+		})
+	}
+}
+
 func TestLoadBalancerCreate(t *testing.T) {
 	withTestClient(t, func(config *CmdConfig, tm *tcMocks) {
 		vpcUUID := "00000000-0000-4000-8000-000000000000"
