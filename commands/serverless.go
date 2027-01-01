@@ -174,10 +174,15 @@ func RunServerlessInstall(c *CmdConfig) error {
 		status = do.ErrServerlessNotInstalled
 	} else {
 		if err := c.initServices(c); err != nil {
-			return err
+			var missingToken *doctl.MissingAccessTokenErr
+			if !errors.As(err, &missingToken) {
+				return err
+			}
+			serverless = do.NewServerlessService(nil, getServerlessDirectory(), "")
+		} else {
+			credsLeafDir = hashAccessToken(c)
+			serverless = c.Serverless()
 		}
-		credsLeafDir = hashAccessToken(c)
-		serverless = c.Serverless()
 		status = serverless.CheckServerlessStatus()
 	}
 	switch status {
